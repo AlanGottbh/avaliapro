@@ -29,8 +29,8 @@ st.set_page_config(
 
 # --- CSS leve e profissional ---
 st.markdown(
-    """
-    <style>
+    .block-container { padding-top: 3.8rem; padding-bottom: 2rem; }
+.stMetric { border: 1px solid rgba(148, 163, 184, 0.35); border-radius: 8px; padding: 10px 14px; }
     .block-container { padding-top: 1.4rem; padding-bottom: 2rem; }
     .stMetric { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 10px 14px; }
     </style>
