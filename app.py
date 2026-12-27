@@ -5,7 +5,10 @@ Interface passo a passo intuitiva para Engenharia de Avaliações (CAIXA).
 import io
 import os
 import json
+import re
+import unicodedata
 import urllib.parse
+import urllib.request
 import pandas as pd
 import numpy as np
 import matplotlib.pyplot as plt
@@ -25,6 +28,8 @@ from integracao_ia import extrair_imovel_de_pdf_e_fotos
 # Suporte opcional ao Google Drive (não quebra o app se as libs não estiverem instaladas)
 try:
     from google.oauth2 import service_account
+    from google.oauth2.credentials import Credentials as OAuthCredentials
+    from google.auth.transport.requests import Request as GoogleAuthRequest
     from googleapiclient.discovery import build
     from googleapiclient.http import MediaIoBaseDownload, MediaIoBaseUpload
     DRIVE_LIBS_OK = True
@@ -82,6 +87,7 @@ st.markdown(
 # ==============================================================================
 COLUNAS_ID_SISREN = ["Endereço", "Complemento", "Bairro", "Informante", "Telefone"]
 PASTA_DRIVE_PADRAO = "AvaliaPro_Bases"
+PASTA_CALCULOS_LAUDOS = "Calculos_Laudos"
 
 ESCALAS_CAIXA_DESC = {
     "PADRAO": {
@@ -303,24 +309,130 @@ def sugerir_valor_avaliando_por_coluna(col_name, df_trab, dados_ia):
 
 
 # ==============================================================================
-# CONECTOR GOOGLE DRIVE (OPCIONAL VIA SERVICE ACCOUNT NOS SECRETS)
+# CONECTOR GOOGLE DRIVE (OAUTH 2.0 COM ESCOLHA DE CONTA + FALLBACK SERVICE ACCOUNT)
 # ==============================================================================
+OAUTH_SCOPES = [
+    "https://www.googleapis.com/auth/drive",
+    "https://www.googleapis.com/auth/userinfo.email",
+]
+
+
+def _obter_config_oauth():
+    if not hasattr(st, "secrets"):
+        return None, None, "https://avaliapro.streamlit.app/"
+    cid = st.secrets.get("GOOGLE_CLIENT_ID", "")
+    csec = st.secrets.get("GOOGLE_CLIENT_SECRET", "")
+    ruri = st.secrets.get("GOOGLE_REDIRECT_URI", "https://avaliapro.streamlit.app/")
+    return cid, csec, ruri
+
+
+def gerar_url_login_google():
+    cid, _, ruri = _obter_config_oauth()
+    if not cid:
+        return None
+    params = {
+        "client_id": cid,
+        "redirect_uri": ruri,
+        "response_type": "code",
+        "scope": " ".join(OAUTH_SCOPES),
+        "access_type": "offline",
+        "prompt": "select_account consent",
+    }
+    return "https://accounts.google.com/o/oauth2/v2/auth?" + urllib.parse.urlencode(params)
+
+
+def processar_retorno_oauth():
+    """Captura o ?code= retornado pelo Google após escolher a conta e salva a sessão do Drive."""
+    if not DRIVE_LIBS_OK:
+        return
+    qp = st.query_params
+    if "code" not in qp:
+        return
+    auth_code = qp["code"]
+    cid, csec, ruri = _obter_config_oauth()
+    if not cid or not csec:
+        return
+    try:
+        payload = urllib.parse.urlencode({
+            "code": auth_code,
+            "client_id": cid,
+            "client_secret": csec,
+            "redirect_uri": ruri,
+            "grant_type": "authorization_code",
+        }).encode("utf-8")
+        req = urllib.request.Request(
+            "https://oauth2.googleapis.com/token",
+            data=payload,
+            headers={"Content-Type": "application/x-www-form-urlencoded"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            tok = json.loads(resp.read().decode("utf-8"))
+
+        creds = OAuthCredentials(
+            token=tok.get("access_token"),
+            refresh_token=tok.get("refresh_token"),
+            token_uri="https://oauth2.googleapis.com/token",
+            client_id=cid,
+            client_secret=csec,
+            scopes=OAUTH_SCOPES,
+        )
+        st.session_state["drive_creds"] = creds
+
+        # Busca o e-mail da conta conectada para exibir na tela
+        try:
+            u_req = urllib.request.Request(
+                "https://www.googleapis.com/oauth2/v2/userinfo",
+                headers={"Authorization": f"Bearer {creds.token}"},
+            )
+            with urllib.request.urlopen(u_req, timeout=10) as u_resp:
+                u_info = json.loads(u_resp.read().decode("utf-8"))
+                st.session_state["drive_email"] = u_info.get("email", "Conta Google conectada")
+        except Exception:
+            st.session_state["drive_email"] = "Conta Google conectada"
+
+        st.query_params.clear()
+        st.session_state["oauth_msg_ok"] = f"Google Drive conectado na conta: **{st.session_state['drive_email']}**"
+    except Exception as exc:
+        st.query_params.clear()
+        st.session_state["oauth_msg_err"] = f"Não foi possível concluir o login do Google Drive: {exc}"
+
+
 def obter_servico_drive():
-    """Retorna cliente do Google Drive se configurado em st.secrets['GCP_SERVICE_ACCOUNT']."""
+    """Retorna cliente do Google Drive usando a conta logada (OAuth) ou fallback Service Account."""
     if not DRIVE_LIBS_OK:
         return None, "Bibliotecas do Google Drive ainda não instaladas no requirements.txt."
-    if not hasattr(st, "secrets") or "GCP_SERVICE_ACCOUNT" not in st.secrets:
-        return None, "Credencial GCP_SERVICE_ACCOUNT não configurada nos Secrets do Streamlit."
-    try:
-        raw_info = st.secrets["GCP_SERVICE_ACCOUNT"]
-        info = dict(raw_info) if not isinstance(raw_info, str) else json.loads(raw_info)
-        creds = service_account.Credentials.from_service_account_info(
-            info, scopes=["https://www.googleapis.com/auth/drive"]
-        )
-        service = build("drive", "v3", credentials=creds, cache_discovery=False)
-        return service, None
-    except Exception as exc:
-        return None, f"Erro ao autenticar no Drive: {exc}"
+
+    # 1) Prioridade: Conta Google escolhida pelo usuário via OAuth 2.0
+    creds = st.session_state.get("drive_creds")
+    if creds is not None:
+        try:
+            if creds.expired and creds.refresh_token:
+                creds.refresh(GoogleAuthRequest())
+                st.session_state["drive_creds"] = creds
+            service = build("drive", "v3", credentials=creds, cache_discovery=False)
+            return service, None
+        except Exception as exc:
+            st.session_state["drive_creds"] = None
+            return None, f"Sessão do Drive expirou. Clique em Conectar novamente ({exc})."
+
+    # 2) Fallback: Service Account (se configurada)
+    if hasattr(st, "secrets") and "GCP_SERVICE_ACCOUNT" in st.secrets:
+        try:
+            raw_info = st.secrets["GCP_SERVICE_ACCOUNT"]
+            info = dict(raw_info) if not isinstance(raw_info, str) else json.loads(raw_info)
+            sa_creds = service_account.Credentials.from_service_account_info(
+                info, scopes=["https://www.googleapis.com/auth/drive"]
+            )
+            service = build("drive", "v3", credentials=sa_creds, cache_discovery=False)
+            return service, None
+        except Exception as exc:
+            return None, f"Erro ao autenticar via Conta de Serviço: {exc}"
+
+    cid, csec, _ = _obter_config_oauth()
+    if cid and csec:
+        return None, "Clique no botão abaixo para escolher em qual conta Google criar/usar as pastas."
+    return None, "Configure GOOGLE_CLIENT_ID e GOOGLE_CLIENT_SECRET nos Secrets do Streamlit."
 
 
 def drive_garantir_pasta(service, nome_pasta=PASTA_DRIVE_PADRAO, parent_id=None):
@@ -328,20 +440,20 @@ def drive_garantir_pasta(service, nome_pasta=PASTA_DRIVE_PADRAO, parent_id=None)
     q = f"mimeType='application/vnd.google-apps.folder' and name='{nome_pasta}' and trashed=false"
     if parent_id:
         q += f" and '{parent_id}' in parents"
-    resp = service.files().list(q=q, fields="files(id, name)", pageSize=10).execute()
+    resp = service.files().list(q=q, fields="files(id, name)", pageSize=10, supportsAllDrives=True, includeItemsFromAllDrives=True).execute()
     arquivos = resp.get("files", [])
     if arquivos:
         return arquivos[0]["id"], False
     meta = {"name": nome_pasta, "mimeType": "application/vnd.google-apps.folder"}
     if parent_id:
         meta["parents"] = [parent_id]
-    pasta = service.files().create(body=meta, fields="id").execute()
+    pasta = service.files().create(body=meta, fields="id", supportsAllDrives=True).execute()
     return pasta["id"], True
 
 
 def drive_listar_planilhas(service, folder_id):
     q = f"'{folder_id}' in parents and trashed=false and (name contains '.xlsx' or mimeType='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')"
-    resp = service.files().list(q=q, fields="files(id, name, modifiedTime)", orderBy="modifiedTime desc", pageSize=50).execute()
+    resp = service.files().list(q=q, fields="files(id, name, modifiedTime)", orderBy="modifiedTime desc", pageSize=50, supportsAllDrives=True, includeItemsFromAllDrives=True).execute()
     return resp.get("files", [])
 
 
@@ -356,25 +468,173 @@ def drive_baixar_bytes(service, file_id):
     return buf
 
 
-def drive_salvar_planilha(service, folder_id, nome_arquivo, df_para_salvar):
+def _sanitizar_nome_arquivo(texto, fallback="Calculo_Avaliando"):
+    """Limpa endereço ou nome de cidade para virar nome de arquivo/pasta válido no Drive e Windows."""
+    t = str(texto or "").strip()
+    if not t:
+        return fallback
+    t = unicodedata.normalize("NFKD", t).encode("ascii", "ignore").decode("ascii")
+    t = re.sub(r'[\\/:*?"<>|]+', " ", t)
+    t = re.sub(r"\s+", "_", t).strip("._ ")
+    return t[:110] if t else fallback
+
+
+def gerar_excel_calculo_laudo(df_origem, res, col_y, meta, av_valores, eq_laudo, modo_sw):
+    """Cria planilha separada apenas para o laudo específico: Dados Usados + Resumo/Equação/Diagnósticos."""
+    venc = res["vencedor"]
+    diag = res["diagnosticos"]
+    av_p = res["avaliando_pred"] or {}
+    vars_ativas = res["vars_ativas"]
+
+    # Aba 1: Dados e Variáveis Usadas (padrão SisReN)
+    df_dados = pd.DataFrame(index=df_origem.index)
+    mapa_id = {
+        "Endereço": ("ENDERE",),
+        "Complemento": ("COMPLEMENTO",),
+        "Bairro": ("BAIRRO",),
+        "Informante": ("INFORMANTE", "FONTE", "IMOBILI"),
+        "Telefone": ("TELEFONE", "FONE", "CONTATO"),
+    }
+    for col_alvo, chaves in mapa_id.items():
+        col_achada = next((c for c in df_origem.columns if any(k in c.upper() for k in chaves)), None)
+        df_dados[col_alvo] = df_origem[col_achada].values if col_achada else ""
+
+    for v in vars_ativas:
+        if v in df_origem.columns:
+            df_dados[v] = _normalizar_num_ptbr(df_origem[v]).values
+    if col_y in df_origem.columns:
+        df_dados[col_y] = _normalizar_num_ptbr(df_origem[col_y]).values
+
+    cols_num = [v for v in vars_ativas if v in df_dados.columns] + ([col_y] if col_y in df_dados.columns else [])
+    df_dados = df_dados.dropna(subset=cols_num).reset_index(drop=True)
+
+    # Aba 2: Resumo do Avaliando + Equação Pronta + Diagnósticos
+    linhas_resumo = [
+        ("Software Alvo", modo_sw),
+        ("Endereço do Avaliando", meta.get("endereco", "")),
+        ("Bairro", meta.get("bairro", "")),
+        ("Cidade", meta.get("cidade", "")),
+        ("Tipologia", meta.get("tipologia", "")),
+        ("Área Principal (m²)", meta.get("area_principal", "")),
+        ("Valor Unitário Mediana (R$/m²)", round(av_p.get("vu_mediana", 0.0), 2) if av_p else ""),
+        ("Valor Total Mediana (R$)", round(av_p.get("valor_total_mediana", 0.0), 2) if av_p.get("valor_total_mediana") else ""),
+        ("Amplitude IC 80% (%)", round(av_p.get("amplitude_ic80_pct", 0.0), 2) if av_p else ""),
+        ("Grau de Precisão", av_p.get("grau_precisao", "")),
+        ("Campo de Arbítrio Inferior (R$)", round(av_p.get("arbitrio_inf", 0.0), 2) if av_p else ""),
+        ("Campo de Arbítrio Superior (R$)", round(av_p.get("arbitrio_sup", 0.0), 2) if av_p else ""),
+        ("R² (Modelo)", round(float(venc["r2"]), 4)),
+        ("R² Ajustado", round(float(venc["r2_adj"]), 4)),
+        ("AICc (Akaike)", round(float(venc["aicc"]), 2)),
+        ("Significância Máxima (%)", round(float(venc["max_sig_pct"]), 2)),
+        ("FIV Máximo", round(float(diag["max_vif"]), 2)),
+        ("Amostras Utilizadas (n)", res["micro"]["n_valido"]),
+        ("Shapiro-Wilk (p)", diag.get("shapiro_p", "")),
+        ("Breusch-Pagan (p)", diag.get("bp_p", "")),
+        ("Durbin-Watson", diag.get("durbin_watson", "")),
+        ("Variável Dependente (Transf.)", venc.get("transf_y", "y")),
+        ("Intercepto (β₀)", round(float(venc["model"].params["const"]), 8)),
+        ("Equação Pronta para Laudo", eq_laudo),
+        ("Defesa Técnica", res.get("defesa_texto", "")),
+    ]
+    df_resumo = pd.DataFrame(linhas_resumo, columns=["Item", "Valor / Descrição"])
+
+    # Aba 3: Coeficientes e Variáveis Usadas
+    df_coefs = pd.DataFrame([
+        {
+            "Variável": v,
+            "Valor no Avaliando": av_valores.get(v, ""),
+            "Transformação": venc["transf_x"][v],
+            "Coeficiente (β)": float(venc["model"].params[v]),
+            "Significância (%)": round(venc["pvals_pct"][v], 2),
+            "FIV / VIF": venc["vifs"][v],
+        }
+        for v in vars_ativas
+    ])
+
     buf = io.BytesIO()
-    df_para_salvar.to_excel(buf, index=False)
-    buf.seek(0)
+    with pd.ExcelWriter(buf, engine="openpyxl") as writer:
+        df_dados.to_excel(writer, sheet_name="Dados_Usados", index=False)
+        df_resumo.to_excel(writer, sheet_name="Equacao_e_Resumo", index=False)
+        df_coefs.to_excel(writer, sheet_name="Coeficientes", index=False)
+    return buf.getvalue()
+
+
+def mesclar_sem_duplicatas(df_existente, df_novos):
+    """Concatena novos dados na Planilha-Mãe evitando linhas duplicadas (mesmo Endereço + Valor Unitário)."""
+    if df_existente is None or len(df_existente) == 0:
+        return df_novos.copy().reset_index(drop=True)
+    if df_novos is None or len(df_novos) == 0:
+        return df_existente.copy().reset_index(drop=True)
+
+    df_comb = pd.concat([df_existente, df_novos], ignore_index=True)
+    col_end = next((c for c in df_comb.columns if "ENDERE" in c.upper()), None)
+    col_vu = next((c for c in df_comb.columns if "VALOR UNIT" in c.upper()), None)
+    if col_end and col_vu:
+        k_end = df_comb[col_end].astype(str).str.strip().str.lower()
+        k_vu = _normalizar_num_ptbr(df_comb[col_vu]).round(2).astype(str)
+        df_comb["_dedup_key"] = k_end + "||" + k_vu
+        # Mantém linhas sem endereço intactas, deduplica apenas quando endereço foi informado
+        tem_end = k_end.isin(["", "nan", "none"]) == False
+        dup_mask = tem_end & df_comb.duplicated(subset=["_dedup_key"], keep="last")
+        df_comb = df_comb[~dup_mask].drop(columns=["_dedup_key"]).reset_index(drop=True)
+    return df_comb
+
+
+def drive_salvar_bytes(service, folder_id, nome_arquivo, arquivo_bytes):
+    """Salva ou atualiza um arquivo .xlsx em bytes dentro de uma pasta do Google Drive."""
+    buf = io.BytesIO(arquivo_bytes)
     media = MediaIoBaseUpload(
         buf,
         mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         resumable=True,
     )
-    # Verifica se já existe para atualizar em vez de duplicar
     q = f"'{folder_id}' in parents and name='{nome_arquivo}' and trashed=false"
-    existentes = service.files().list(q=q, fields="files(id)").execute().get("files", [])
+    existentes = service.files().list(q=q, fields="files(id)", supportsAllDrives=True, includeItemsFromAllDrives=True).execute().get("files", [])
     if existentes:
         fid = existentes[0]["id"]
-        service.files().update(fileId=fid, media_body=media).execute()
+        service.files().update(fileId=fid, media_body=media, supportsAllDrives=True).execute()
         return fid, "atualizada"
-    meta = {"name": nome_arquivo, "parents": [folder_id]}
-    criado = service.files().create(body=meta, media_body=media, fields="id").execute()
+    meta_f = {"name": nome_arquivo, "parents": [folder_id]}
+    criado = service.files().create(body=meta_f, media_body=media, fields="id", supportsAllDrives=True).execute()
     return criado["id"], "criada"
+
+
+def drive_salvar_planilha(service, folder_id, nome_arquivo, df_para_salvar):
+    buf = io.BytesIO()
+    df_para_salvar.to_excel(buf, index=False)
+    return drive_salvar_bytes(service, folder_id, nome_arquivo, buf.getvalue())
+
+
+def drive_garantir_arvore_cidade(service, cidade):
+    """Garante a estrutura: AvaliaPro_Bases / <Cidade> / Calculos_Laudos no Google Drive."""
+    parent_drive_id = st.secrets.get("DRIVE_FOLDER_ID", None) if hasattr(st, "secrets") else None
+    root_id, _ = drive_garantir_pasta(service, PASTA_DRIVE_PADRAO, parent_id=parent_drive_id)
+    nome_cidade = _sanitizar_nome_arquivo(cidade, fallback="Geral").replace("_", " ")
+    cidade_id, _ = drive_garantir_pasta(service, nome_cidade, parent_id=root_id)
+    calculos_id, _ = drive_garantir_pasta(service, PASTA_CALCULOS_LAUDOS, parent_id=cidade_id)
+    return root_id, cidade_id, calculos_id, nome_cidade
+
+
+def drive_alimentar_planilha_mae(service, cidade, tipologia, df_novos, origem_tag=""):
+    """Alimenta automaticamente a Planilha-Mãe da cidade/tipologia no Drive mesclando sem duplicatas."""
+    _, cidade_id, _, nome_cidade = drive_garantir_arvore_cidade(service, cidade)
+    nome_mae = f"Planilha_Mae_{_sanitizar_nome_arquivo(nome_cidade, 'Geral')}_{tipologia}.xlsx"
+    q = f"'{cidade_id}' in parents and name='{nome_mae}' and trashed=false"
+    existentes = service.files().list(q=q, fields="files(id, name)", supportsAllDrives=True, includeItemsFromAllDrives=True).execute().get("files", [])
+
+    df_add = df_novos.copy()
+    if origem_tag and "Origem_Dado" not in df_add.columns:
+        df_add["Origem_Dado"] = origem_tag
+
+    if existentes:
+        buf_old = drive_baixar_bytes(service, existentes[0]["id"])
+        df_old, _, _ = ler_planilha_mae(buf_old)
+        df_final = mesclar_sem_duplicatas(df_old, df_add)
+    else:
+        df_final = df_add.reset_index(drop=True)
+
+    _, acao = drive_salvar_planilha(service, cidade_id, nome_mae, df_final)
+    return nome_mae, nome_cidade, len(df_final), acao
 
 
 # ==============================================================================
@@ -386,6 +646,7 @@ def inicializar_estado():
         "modo_software": "SisReN",
         "modo_avaliando": None,  # "rascunho" ou "manual"
         "avaliando_meta": {
+            "endereco": "",
             "cidade": "",
             "bairro": "",
             "tipologia": "Casa",
@@ -394,6 +655,8 @@ def inicializar_estado():
             "valor_financiado": 0.0,
             "obs_equacao": "",
         },
+        "calculo_salvo_drive": False,
+        "info_salvamento_drive": "",
         "dados_rascunho_ia": {},
         "df_pesquisa": None,
         "origem_pesquisa": "",
@@ -419,9 +682,12 @@ def resetar_novo_calculo():
     st.session_state["ultimo_resultado"] = None
     st.session_state["ultimo_col_y"] = None
     st.session_state["ultimo_df_trab"] = None
+    st.session_state["calculo_salvo_drive"] = False
+    st.session_state["info_salvamento_drive"] = ""
 
 
 inicializar_estado()
+processar_retorno_oauth()
 
 
 # ==============================================================================
@@ -434,6 +700,27 @@ with st.sidebar:
     if st.button("➕ Novo Cálculo", type="primary", use_container_width=True):
         resetar_novo_calculo()
         st.rerun()
+
+    st.divider()
+    # Status e Login com Escolha de Conta do Google Drive
+    st.markdown("**☁️ Google Drive (Bases & Laudos)**")
+    if st.session_state.get("oauth_msg_ok"):
+        st.success(st.session_state.pop("oauth_msg_ok"))
+    if st.session_state.get("oauth_msg_err"):
+        st.error(st.session_state.pop("oauth_msg_err"))
+
+    if st.session_state.get("drive_creds") is not None:
+        st.caption(f"✅ Conectado: **{st.session_state.get('drive_email', 'Conta Google')}**")
+        if st.button("🔄 Trocar Conta / Desconectar", use_container_width=True):
+            st.session_state["drive_creds"] = None
+            st.session_state["drive_email"] = ""
+            st.rerun()
+    else:
+        auth_url_sb = gerar_url_login_google()
+        if auth_url_sb and DRIVE_LIBS_OK:
+            st.link_button("🔐 Conectar Drive (Escolher Conta)", auth_url_sb, use_container_width=True)
+        else:
+            st.caption("Drive ainda não conectado (veja Etapa 3).")
 
     st.divider()
     secret_key = st.secrets.get("GEMINI_API_KEY", "") if hasattr(st, "secrets") else ""
@@ -608,6 +895,8 @@ elif st.session_state["etapa"] == 2:
                     st.session_state["dados_rascunho_ia"] = dados_ia or {}
                     meta = st.session_state["avaliando_meta"]
                     if isinstance(dados_ia, dict):
+                        if dados_ia.get("endereco"):
+                            meta["endereco"] = str(dados_ia["endereco"])
                         if dados_ia.get("cidade"):
                             meta["cidade"] = str(dados_ia["cidade"])
                         if dados_ia.get("bairro"):
@@ -637,6 +926,11 @@ elif st.session_state["etapa"] == 2:
     if st.session_state["modo_avaliando"] in ("rascunho", "manual"):
         st.subheader("📝 Identificação do Imóvel Avaliando")
         meta = st.session_state["avaliando_meta"]
+        meta["endereco"] = st.text_input(
+            "Endereço completo do imóvel avaliando (será o nome da planilha final do laudo)",
+            value=meta.get("endereco", ""),
+            placeholder="Ex.: Rua Maristela Gomes de Freitas Cardoso, 140",
+        )
         c1, c2, c3, c4 = st.columns(4)
         meta["cidade"] = c1.text_input("Cidade", value=meta["cidade"], placeholder="Ex.: Santana do Paraíso")
         meta["bairro"] = c2.text_input("Bairro", value=meta["bairro"], placeholder="Ex.: Cidade Nova")
@@ -695,43 +989,55 @@ elif st.session_state["etapa"] == 3:
     with fonte_tab1:
         service, err_drive = obter_servico_drive()
         if service is None:
-            st.info(
-                f"☁️ **Integração automática com Google Drive (pasta `{PASTA_DRIVE_PADRAO}`):** {err_drive}\n\n"
-                "Enquanto não conecta o Drive nos Secrets, você pode usar normalmente as abas **Subir Excel (.xlsx)** ou **Colar do SisReN** ao lado."
-            )
-            with st.expander("Como ativar a pasta automática do Drive no AvaliaPro (1 vez só)"):
-                st.markdown(
-                    f"""
-                    1. No GitHub, adicione `google-api-python-client` e `google-auth` no arquivo `requirements.txt`.
-                    2. Crie uma **Conta de Serviço** no Google Cloud (API do Google Drive ativada), baixe o JSON e compartilhe uma pasta do seu Drive (ou deixe o robô criar `{PASTA_DRIVE_PADRAO}`) com o e-mail da conta de serviço.
-                    3. Nos **Secrets** do Streamlit Cloud, cole o JSON dentro de `[GCP_SERVICE_ACCOUNT]`.
-                    """
+            auth_url = gerar_url_login_google()
+            if auth_url and DRIVE_LIBS_OK:
+                st.info(
+                    "☁️ **Escolha em qual conta Google (Empresa, Pessoal ou Escola) você quer criar/abrir a pasta `AvaliaPro_Bases`:**"
                 )
-        else:
-            parent_drive_id = st.secrets.get("DRIVE_FOLDER_ID", None) if hasattr(st, "secrets") else None
-            folder_id, criada_agora = drive_garantir_pasta(service, PASTA_DRIVE_PADRAO, parent_id=parent_drive_id)
-            if criada_agora:
-                st.success(f"Pasta **`{PASTA_DRIVE_PADRAO}`** criada automaticamente no Google Drive!")
-            arquivos_drive = drive_listar_planilhas(service, folder_id)
-            if not arquivos_drive:
-                st.warning(f"A pasta `{PASTA_DRIVE_PADRAO}` ainda não tem nenhuma Planilha-Mãe salva. Suba um Excel na aba ao lado e salve no Drive no final.")
+                st.link_button(
+                    "🔐 Conectar Google Drive (Escolher Conta)",
+                    auth_url,
+                    type="primary",
+                    use_container_width=True,
+                )
             else:
-                # Tenta destacar automaticamente a planilha da mesma cidade
-                cidade_busca = (meta["cidade"] or "").strip().lower()
+                st.info(
+                    f"☁️ **Integração automática com Google Drive (pasta `{PASTA_DRIVE_PADRAO}`):** {err_drive}\n\n"
+                    "Enquanto não conecta o Drive nos Secrets, você pode usar normalmente as abas **Subir Excel (.xlsx)** ou **Colar do SisReN** ao lado."
+                )
+                with st.expander("Como ativar o Login com Escolha de Conta no AvaliaPro (1 vez só)"):
+                    st.markdown(
+                        """
+                        1. Suba o `requirements.txt` atualizado no GitHub (com `google-api-python-client` e `google-auth`).
+                        2. No Google Cloud (**console.cloud.google.com**), ative a **Google Drive API**, configure a **Tela de permissão OAuth** (Externo + adicione seu e-mail e o do seu sócio em Usuários de teste) e crie um **ID do cliente OAuth (Aplicativo da Web)** com URI de redirecionamento `https://avaliapro.streamlit.app/`.
+                        3. Nos **Secrets** do Streamlit Cloud, adicione `GOOGLE_CLIENT_ID` e `GOOGLE_CLIENT_SECRET`.
+                        """
+                    )
+        else:
+            _, cidade_id, _, nome_cidade_drv = drive_garantir_arvore_cidade(service, meta.get("cidade") or "Geral")
+            st.caption(f"📁 Pasta ativa no Drive: **`{PASTA_DRIVE_PADRAO} / {nome_cidade_drv}`** (subpasta `{PASTA_CALCULOS_LAUDOS}` criada automaticamente)")
+            arquivos_drive = drive_listar_planilhas(service, cidade_id)
+            if not arquivos_drive:
+                st.warning(
+                    f"A pasta **`{nome_cidade_drv}`** ainda não tem nenhuma Planilha-Mãe salva. "
+                    "Assim que você subir um Excel, colar do SisReN, importar laudos PDF ou adicionar anúncios nas abas ao lado, o robô cria e alimenta a Planilha-Mãe aqui automaticamente."
+                )
+            else:
+                tip_busca = (meta.get("tipologia") or "").strip().lower()
                 sugerido_idx = 0
                 for i, arq in enumerate(arquivos_drive):
-                    if cidade_busca and cidade_busca in arq["name"].lower():
+                    if tip_busca and tip_busca in arq["name"].lower():
                         sugerido_idx = i
                         break
                 nomes_arq = [a["name"] for a in arquivos_drive]
-                escolha_drive = st.selectbox("Planilhas-Mãe encontradas na pasta do Drive:", nomes_arq, index=sugerido_idx)
+                escolha_drive = st.selectbox(f"Planilhas-Mãe em `{nome_cidade_drv}`:", nomes_arq, index=sugerido_idx)
                 if st.button("📥 Carregar Planilha-Mãe do Drive", type="primary"):
                     arq_sel = next(a for a in arquivos_drive if a["name"] == escolha_drive)
                     with st.spinner(f"Baixando {escolha_drive} do Google Drive..."):
                         buf_d = drive_baixar_bytes(service, arq_sel["id"])
                         df_d, _, aba_d = ler_planilha_mae(buf_d, sheet_name=meta["tipologia"])
                         st.session_state["df_pesquisa"] = df_d
-                        st.session_state["origem_pesquisa"] = f"Google Drive ({escolha_drive} • aba {aba_d})"
+                        st.session_state["origem_pesquisa"] = f"Google Drive ({nome_cidade_drv}/{escolha_drive})"
                     st.success(f"Carregadas **{len(df_d)} amostras** de `{escolha_drive}`!")
 
     with fonte_tab2:
@@ -745,6 +1051,13 @@ elif st.session_state["etapa"] == 3:
                 st.session_state["df_pesquisa"] = df_x
                 st.session_state["origem_pesquisa"] = f"Excel ({arq_xlsx.name} • aba {aba_esc})"
                 st.success(f"Base carregada: **{len(df_x)} amostras** válidas!")
+                srv_auto, _ = obter_servico_drive()
+                if srv_auto is not None:
+                    try:
+                        nm_m, nm_c, tot_m, ac_m = drive_alimentar_planilha_mae(srv_auto, meta.get("cidade") or "Geral", meta["tipologia"], df_x, origem_tag=f"Excel: {arq_xlsx.name}")
+                        st.info(f"☁️ Planilha-Mãe `{nm_c}/{nm_m}` {ac_m} automaticamente no Drive (**{tot_m}** amostras acumuladas).")
+                    except Exception as e_drv:
+                        st.warning(f"Aviso ao sincronizar Drive: {e_drv}")
 
     with fonte_tab3:
         st.caption("No SisReN, selecione a tabela inteira, dê Ctrl+C e cole aqui. O robô já pré-configura Endereço → Telefone → Variáveis → Valor Unitário.")
@@ -800,6 +1113,13 @@ elif st.session_state["etapa"] == 3:
                     st.session_state["df_pesquisa"] = df_limpo
                     st.session_state["origem_pesquisa"] = "Colagem direta do SisReN"
                     st.success(f"Tabela higienizada carregada com **{len(df_limpo)} amostras**!")
+                    srv_auto, _ = obter_servico_drive()
+                    if srv_auto is not None:
+                        try:
+                            nm_m, nm_c, tot_m, ac_m = drive_alimentar_planilha_mae(srv_auto, meta.get("cidade") or "Geral", meta["tipologia"], df_limpo, origem_tag="SisReN")
+                            st.info(f"☁️ Planilha-Mãe `{nm_c}/{nm_m}` {ac_m} automaticamente no Drive (**{tot_m}** amostras).")
+                        except Exception as e_drv:
+                            st.warning(f"Aviso ao sincronizar Drive: {e_drv}")
             except Exception as exc:
                 st.error(f"Não consegui ler o texto colado: {exc}")
 
@@ -828,6 +1148,13 @@ elif st.session_state["etapa"] == 3:
                     st.session_state["df_pesquisa"] = df_lote
                 st.session_state["origem_pesquisa"] = "Laudos PDF extraídos"
                 st.success(f"{len(df_lote)} laudo(s) adicionado(s) à base!")
+                srv_auto, _ = obter_servico_drive()
+                if srv_auto is not None:
+                    try:
+                        nm_m, nm_c, tot_m, ac_m = drive_alimentar_planilha_mae(srv_auto, meta.get("cidade") or "Geral", meta["tipologia"], df_lote, origem_tag="Laudo PDF")
+                        st.info(f"☁️ Planilha-Mãe `{nm_c}/{nm_m}` {ac_m} automaticamente no Drive (**{tot_m}** amostras).")
+                    except Exception as e_drv:
+                        st.warning(f"Aviso ao sincronizar Drive: {e_drv}")
 
     # ------------------------------------------------------------------
     # BLOCO B E C: BUSCAR NOVOS DADOS + TENTAR COMPLETAR DADOS EXISTENTES
@@ -866,6 +1193,13 @@ elif st.session_state["etapa"] == 3:
                         else:
                             st.session_state["df_pesquisa"] = nova_linha
                         st.success("✅ Nova amostra adicionada à base de pesquisa!")
+                        srv_auto, _ = obter_servico_drive()
+                        if srv_auto is not None:
+                            try:
+                                nm_m, nm_c, tot_m, ac_m = drive_alimentar_planilha_mae(srv_auto, meta.get("cidade") or "Geral", meta["tipologia"], nova_linha, origem_tag="Busca Web IA")
+                                st.info(f"☁️ Planilha-Mãe `{nm_c}/{nm_m}` {ac_m} automaticamente no Drive (**{tot_m}** amostras).")
+                            except Exception as e_drv:
+                                st.warning(f"Aviso ao sincronizar Drive: {e_drv}")
 
     with col_acao2:
         with st.expander("🧩 Tentar completar dados existentes (KML IBGE, PGV, Polo)", expanded=False):
@@ -1055,6 +1389,8 @@ elif st.session_state["etapa"] == 4:
                 st.session_state["ultimo_col_y"] = col_vu
                 st.session_state["ultimo_df_trab"] = df_trab.copy()
                 st.session_state["av_valores_vars"] = dict(av_valores)
+                st.session_state["calculo_salvo_drive"] = False
+                st.session_state["info_salvamento_drive"] = ""
                 st.session_state["etapa"] = 5
                 st.rerun()
 
@@ -1188,52 +1524,98 @@ elif st.session_state["etapa"] == 5:
         with st.expander("🎓 Defesa Técnica e Acadêmica (Pronta para o Laudo CAIXA)", expanded=False):
             st.text_area("Justificativa metodológica:", value=res["defesa_texto"], height=240, key="wiz_defesa")
 
-        # Downloads e Salvamento no Drive
+        # Geração automática da planilha exclusiva do laudo (nomeada com o endereço)
+        nome_arq_laudo = f"{_sanitizar_nome_arquivo(meta.get('endereco') or meta.get('bairro') or 'Calculo_Laudo')}.xlsx"
+        xlsx_laudo_dedicado = gerar_excel_calculo_laudo(
+            df_origem=st.session_state["ultimo_df_trab"],
+            res=res,
+            col_y=st.session_state["ultimo_col_y"],
+            meta=meta,
+            av_valores=st.session_state["av_valores_vars"],
+            eq_laudo=eq_laudo,
+            modo_sw=modo_sw,
+        )
+
+        # Salvamento automático no Google Drive (se conectado):
+        # 1) Planilha exclusiva do laudo em AvaliaPro_Bases/<Cidade>/Calculos_Laudos/<Endereço>.xlsx
+        # 2) Alimenta a Planilha-Mãe da cidade com a base usada + o próprio avaliando calculado
+        service_save, _ = obter_servico_drive()
+        if service_save is not None and not st.session_state.get("calculo_salvo_drive"):
+            try:
+                _, _, calculos_id, nome_cid_drv = drive_garantir_arvore_cidade(service_save, meta.get("cidade") or "Geral")
+                _, ac_laudo = drive_salvar_bytes(service_save, calculos_id, nome_arq_laudo, xlsx_laudo_dedicado)
+
+                # Monta linha do imóvel avaliado para alimentar também a Planilha-Mãe
+                df_feed = st.session_state["df_pesquisa"].copy()
+                if av_p and meta.get("endereco"):
+                    linha_av = {
+                        "Endereço": meta.get("endereco", ""),
+                        "Complemento": meta.get("tipologia", ""),
+                        "Bairro": meta.get("bairro", ""),
+                        "Informante": "Último Cálculo AvaliaPro",
+                        "Telefone": "",
+                        st.session_state["ultimo_col_y"]: round(float(av_p["vu_mediana"]), 2),
+                    }
+                    for v_k, v_val in st.session_state["av_valores_vars"].items():
+                        if v_k != "AREA_PRINCIPAL":
+                            linha_av[v_k] = v_val
+                    df_feed = mesclar_sem_duplicatas(df_feed, pd.DataFrame([linha_av]))
+
+                nm_mae, _, tot_mae, ac_mae = drive_alimentar_planilha_mae(
+                    service_save,
+                    meta.get("cidade") or "Geral",
+                    meta["tipologia"],
+                    df_feed,
+                    origem_tag="Último Cálculo",
+                )
+                st.session_state["calculo_salvo_drive"] = True
+                st.session_state["info_salvamento_drive"] = (
+                    f"☁️ **Salvo automaticamente no Google Drive:**  \n"
+                    f"• Planilha do laudo: `{PASTA_DRIVE_PADRAO}/{nome_cid_drv}/{PASTA_CALCULOS_LAUDOS}/{nome_arq_laudo}` ({ac_laudo})  \n"
+                    f"• Planilha-Mãe alimentada: `{PASTA_DRIVE_PADRAO}/{nome_cid_drv}/{nm_mae}` ({ac_mae} — **{tot_mae}** amostras)"
+                )
+            except Exception as exc_drv:
+                st.warning(f"Não foi possível salvar automaticamente no Drive: {exc_drv}")
+
+        if st.session_state.get("info_salvamento_drive"):
+            st.success(st.session_state["info_salvamento_drive"])
+
+        # Downloads e Salvamento
         st.divider()
-        st.subheader("⬇️ Exportar e Salvar")
+        st.subheader("⬇️ Exportar Planilhas")
         c_e1, c_e2, c_e3 = st.columns(3)
+
+        c_e1.download_button(
+            f"⬇️ Planilha do Laudo ({nome_arq_laudo})",
+            data=xlsx_laudo_dedicado,
+            file_name=nome_arq_laudo,
+            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            type="primary",
+            use_container_width=True,
+        )
 
         xlsx_sisren = gerar_excel_padrao_sisren(
             st.session_state["ultimo_df_trab"],
             res["vars_ativas"],
             st.session_state["ultimo_col_y"],
         )
-        c_e1.download_button(
-            "⬇️ Baixar Padrão SisReN (.xlsx)",
-            data=xlsx_sisren,
-            file_name=f"Padrao_SisReN_{meta['cidade'] or 'Modelo'}.xlsx",
-            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            type="primary",
-            use_container_width=True,
-        )
-
-        xlsx_comp = exportar_planilha_vencedora(res, st.session_state["ultimo_col_y"])
         c_e2.download_button(
-            f"⬇️ Baixar Cálculo Completo ({modo_sw})",
-            data=xlsx_comp,
-            file_name=f"Calculo_Vencedor_{modo_sw}.xlsx",
+            "⬇️ Tabela Limpa Padrão SisReN (.xlsx)",
+            data=xlsx_sisren,
+            file_name=f"Padrao_SisReN_{_sanitizar_nome_arquivo(meta.get('cidade') or 'Modelo')}.xlsx",
             mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             use_container_width=True,
         )
 
-        service_save, _ = obter_servico_drive()
-        if service_save is not None:
-            nome_padrao_mae = f"Planilha_Mae_{(meta['cidade'] or 'Base').replace(' ', '_')}_{meta['tipologia']}.xlsx"
-            if c_e3.button("☁️ Salvar Planilha-Mãe no Drive", use_container_width=True):
-                parent_id = st.secrets.get("DRIVE_FOLDER_ID", None) if hasattr(st, "secrets") else None
-                fid_pasta, _ = drive_garantir_pasta(service_save, PASTA_DRIVE_PADRAO, parent_id=parent_id)
-                _, acao = drive_salvar_planilha(service_save, fid_pasta, nome_padrao_mae, st.session_state["df_pesquisa"])
-                st.success(f"Planilha `{nome_padrao_mae}` {acao} na pasta `{PASTA_DRIVE_PADRAO}` do Drive!")
-        else:
-            buf_mae = io.BytesIO()
-            st.session_state["df_pesquisa"].to_excel(buf_mae, index=False)
-            c_e3.download_button(
-                "💾 Baixar Planilha-Mãe Atualizada (.xlsx)",
-                data=buf_mae.getvalue(),
-                file_name=f"Planilha_Mae_{(meta['cidade'] or 'Base').replace(' ', '_')}_{meta['tipologia']}.xlsx",
-                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                use_container_width=True,
-            )
+        buf_mae = io.BytesIO()
+        st.session_state["df_pesquisa"].to_excel(buf_mae, index=False)
+        c_e3.download_button(
+            "💾 Baixar Planilha-Mãe Atualizada (.xlsx)",
+            data=buf_mae.getvalue(),
+            file_name=f"Planilha_Mae_{_sanitizar_nome_arquivo(meta.get('cidade') or 'Base')}_{meta['tipologia']}.xlsx",
+            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            use_container_width=True,
+        )
 
         st.divider()
         b_voltar, b_novo = st.columns(2)
