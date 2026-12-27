@@ -66,7 +66,7 @@ def extrair_imovel_de_pdf_e_fotos(
     pdf_bytes: bytes = None,
     fotos_bytes: list = None,
     texto_extra: str = "",
-    modelo: str = "gemini-2.5-flash",
+    modelo: str = "gemini-3.5-flash-lite",
 ) -> dict:
     """Envia PDF (laudo rascunho ou pronto) + fotos opcionais ao Gemini e retorna JSON estruturado."""
     client = genai.Client(api_key=api_key)
