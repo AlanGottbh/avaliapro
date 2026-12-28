@@ -4,6 +4,7 @@ Interface passo a passo intuitiva para Engenharia de Avaliações (CAIXA).
 """
 import io
 import os
+import time
 import json
 import re
 import base64
@@ -1328,6 +1329,8 @@ IMÓVEIS PARA INVESTIGAR NO MODO DETETIVE:
 
         if callback_progresso:
             callback_progresso((b_idx + 1) / total_lotes)
+        if b_idx < total_lotes - 1:
+            time.sleep(1.2)
 
     # Recalcula campos deriváveis após preenchimento web
     df = padronizar_para_planilha_mae(df, cidade_default=cidade_padrao, tipologia_default=tipologia_padrao)
@@ -1436,6 +1439,34 @@ def _obter_config_oauth():
     csec = st.secrets.get("GOOGLE_CLIENT_SECRET", "")
     ruri = st.secrets.get("GOOGLE_REDIRECT_URI", "https://avaliapro.streamlit.app/")
     return cid, csec, ruri
+
+
+EMAILS_EMPRESA_PADRAO = {"valiantservicosdeengenharia@gmail.com"}
+
+
+def _obter_emails_empresa_autorizados():
+    """Retorna o conjunto de e-mails Google autorizados a usar a chave paga da empresa nos Secrets."""
+    autorizados = set(EMAILS_EMPRESA_PADRAO)
+    if hasattr(st, "secrets") and "EMPRESA_EMAILS_AUTORIZADOS" in st.secrets:
+        raw = st.secrets["EMPRESA_EMAILS_AUTORIZADOS"]
+        if isinstance(raw, (list, tuple, set)):
+            itens = raw
+        else:
+            itens = re.split(r"[,;\n]+", str(raw))
+        custom = {str(e).strip().lower() for e in itens if str(e).strip()}
+        if custom:
+            autorizados = custom
+    return autorizados
+
+
+def _usuario_eh_empresa():
+    """Retorna True somente se o usuário estiver autenticado no Drive com um e-mail autorizado da empresa."""
+    if st.session_state.get("drive_creds") is None:
+        return False
+    email_logado = str(st.session_state.get("drive_email") or "").strip().lower()
+    if not email_logado:
+        return False
+    return email_logado in _obter_emails_empresa_autorizados()
 
 
 COOKIE_DRIVE_NOME = "avaliapro_drive_tok"
@@ -2263,13 +2294,41 @@ with st.sidebar:
             st.caption("Drive ainda não conectado (veja Etapa 3).")
 
     st.divider()
+    st.markdown("**🔑 Chave API Gemini (IA)**")
     secret_key = st.secrets.get("GEMINI_API_KEY", "") if hasattr(st, "secrets") else ""
-    api_key = st.text_input(
-        "🔑 Chave API Gemini",
-        value=secret_key or os.environ.get("GEMINI_API_KEY", ""),
-        type="password",
-        help="Usada para ler rascunhos em PDF, fotos e anúncios. Os cálculos estatísticos rodam em Python puro.",
-    )
+    empresa_autorizada = _usuario_eh_empresa()
+
+    if empresa_autorizada and secret_key:
+        st.success("✅ **Chave da Empresa ativa** (uso exclusivo da conta autorizada).")
+        api_key = secret_key
+        with st.expander("Usar outra chave temporariamente", expanded=False):
+            chave_override = st.text_input(
+                "Chave alternativa (opcional)",
+                value="",
+                type="password",
+                key="sb_key_override",
+            )
+            if chave_override.strip():
+                api_key = chave_override.strip()
+    else:
+        api_key = st.text_input(
+            "Cole a Chave API Gemini da sua empresa",
+            value="",
+            type="password",
+            placeholder="AIza... (gerada no Google AI Studio)",
+            key="sb_key_parceiro",
+            help="Cada empresa utiliza a própria chave/cota do Google AI Studio para recursos de IA. Os cálculos estatísticos (NBR 14.653) rodam grátis em Python puro.",
+        ).strip()
+        if st.session_state.get("drive_creds") is None:
+            st.caption(
+                "🔒 **É da Valiant?** Conecte o Google Drive da empresa acima para liberar a chave paga automaticamente.  \n"
+                "🤝 **Outra empresa?** Gere sua própria chave em [aistudio.google.com/apikey](https://aistudio.google.com/apikey)."
+            )
+        else:
+            st.caption(
+                "🤝 **Conta parceira conectada:** cada empresa utiliza a própria chave da API do Gemini. "
+                "Crie ou gerencie a sua em [aistudio.google.com/apikey](https://aistudio.google.com/apikey)."
+            )
 
     if isinstance(st.session_state["etapa"], int) and st.session_state["etapa"] > 0:
         st.caption(f"Software ativo: **{st.session_state['modo_software']}**")
