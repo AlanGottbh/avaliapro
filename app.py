@@ -115,7 +115,7 @@ ESCALAS_CAIXA_DESC = {
 }
 
 IGNORA_COLUNAS_VAR = (
-    "ID", "DADO", "ENDERE", "COMPLEMENTO", "BAIRRO", "INFORMANTE", "TELEFONE",
+    "HABILITADO", "STATUS", "ID", "DADO", "ENDERE", "COMPLEMENTO", "BAIRRO", "INFORMANTE", "TELEFONE",
     "FONE", "CONTATO", "LINK", "ORIGEM", "FONTE", "OBSERVA", "ARQUIVO", "CIDADE",
     "UF", "CEP", "TIPOLOGIA", "LATITUDE", "LONGITUDE", "VALOR TOTAL", "VALOR UNIT",
     "DATA", "CD_SETOR", "RASTREIO",
@@ -123,6 +123,8 @@ IGNORA_COLUNAS_VAR = (
 
 # Planilha-Mãe Padrão Universal (SisReN + SisDEA Web + Variáveis Fixas e Coringas CAIXA/NBR)
 COLUNAS_PLANILHA_MAE_PADRAO = [
+    # Controle SisReN (False = linha marcada com '*' / desabilitada)
+    "Habilitado",
     # Identificação (Padrão SisReN)
     "Endereço",
     "Complemento",
@@ -188,6 +190,7 @@ COLUNAS_TEXTO_MAE = {
 
 # Mapeamento inteligente de sinônimos (Excel antigo, SisReN, SisDEA Web, Gemini IA) -> Coluna Canônica
 SINONIMOS_PLANILHA_MAE = {
+    "Habilitado": ["habilitado", "ativo", "usar_dado", "status_dado"],
     "Endereço": ["endereco", "endereço", "logradouro", "rua", "end"],
     "Complemento": ["complemento", "compl", "numero", "número", "bloco", "apto"],
     "Bairro": ["bairro", "setor_bairro"],
@@ -213,9 +216,9 @@ SINONIMOS_PLANILHA_MAE = {
     "Testada / Frente (m)": ["testada / frente (m)", "testada", "frente", "frente (m)"],
     "Topografia": ["topografia", "relevo", "perfil terreno"],
     "Situação na Quadra": ["situação na quadra", "situacao na quadra", "esquina", "situacao quadra"],
-    "Relação Terreno/Construção": ["relação terreno/construção", "relacao terreno/construcao", "relacao_terreno", "terreno/construcao", "indice terreno"],
-    "Padrão de Acabamento": ["padrão de acabamento", "padrao de acabamento", "padrao_acabamento", "padrao", "padrão", "acabamento"],
-    "Estado de Conservação": ["estado de conservação", "estado de conservacao", "estado_conservacao", "conservacao", "conservação", "foc"],
+    "Relação Terreno/Construção": ["relação terreno/construção", "relacao terreno/construcao", "relacao terreno/construca", "relacao_terreno", "terreno/construcao", "terreno/construca", "indice terreno"],
+    "Padrão de Acabamento": ["padrão de acabamento", "padrao de acabamento", "padrao acabamento", "padrão acabamento", "padrao_acabamento", "padrao", "padrão", "acabamento"],
+    "Estado de Conservação": ["estado de conservação", "estado de conservacao", "estado conservacao", "estado conservação", "estado_conservacao", "conservacao", "conservação", "foc"],
     "Idade Aparente": ["idade aparente", "idade_aparente", "idade"],
     "Nº de Pavimentos": ["nº de pavimentos", "numero de pavimentos", "pavimentos", "qtd pavimentos"],
     "Andar": ["andar", "pavimento"],
@@ -751,7 +754,24 @@ def gerar_excel_padrao_sisren(df_origem, vars_ativas, col_y):
 
 def _norm_colname(s):
     s = unicodedata.normalize("NFKD", str(s or "")).encode("ascii", "ignore").decode("ascii")
+    s = re.sub(r"^[\*\s]+", "", s)
     return re.sub(r"\s+", " ", s.lower().strip())
+
+
+def _parse_bool_habilitado(serie):
+    """Converte coluna Habilitado (bool, 0/1, '*' ou DESABILITADO) para série booleana limpa."""
+    def _conv(v):
+        if pd.isna(v):
+            return True
+        if isinstance(v, (bool, np.bool_)):
+            return bool(v)
+        s = str(v).strip().lower()
+        if s in ("", "nan", "none", "true", "1", "sim", "s", "habilitado", "ok", "ativo"):
+            return True
+        if "*" in s or s in ("false", "0", "nao", "não", "n", "desabilitado", "inativo"):
+            return False
+        return True
+    return serie.apply(_conv).astype(bool)
 
 
 def padronizar_para_planilha_mae(df_in, cidade_default="", tipologia_default="", origem_default=""):
@@ -776,21 +796,27 @@ def padronizar_para_planilha_mae(df_in, cidade_default="", tipologia_default="",
 
     df_out = pd.DataFrame(index=df.index)
     for c in COLUNAS_PLANILHA_MAE_PADRAO:
-        df_out[c] = np.nan if c not in COLUNAS_TEXTO_MAE else ""
+        if c == "Habilitado":
+            df_out[c] = True
+        else:
+            df_out[c] = np.nan if c not in COLUNAS_TEXTO_MAE else ""
 
+    rev_sorted = sorted(rev_map.items(), key=lambda kv: len(kv[0]), reverse=True)
     extras = []
     for col_orig in df.columns:
         cn = _norm_colname(col_orig)
         canon = rev_map.get(cn)
         if canon is None:
-            # Tentativa por substring controlada para casos como "Valor Unitário (R$/m²)"
-            for k_syn, k_can in rev_map.items():
-                if len(k_syn) >= 5 and k_syn in cn:
+            # Substring controlada priorizando correspondência mais longa (evita 'estado' capturar 'estado conservacao')
+            for k_syn, k_can in rev_sorted:
+                if len(k_syn) >= 5 and k_syn != "estado" and k_syn in cn:
                     canon = k_can
                     break
         if canon is not None:
             serie_orig = df[col_orig]
-            if canon in COLUNAS_TEXTO_MAE:
+            if canon == "Habilitado":
+                df_out[canon] = _parse_bool_habilitado(serie_orig).values
+            elif canon in COLUNAS_TEXTO_MAE:
                 atual = df_out[canon].astype(str).str.strip()
                 novo = serie_orig.fillna("").astype(str).str.strip()
                 df_out[canon] = np.where(atual.isin(["", "nan", "None"]), novo, atual)
@@ -1406,7 +1432,10 @@ IMÓVEIS PARA INVESTIGAR NO MODO DETETIVE:
 
 
 def ler_planilha_mae(file_or_bytes, sheet_name=None):
-    """Lê Excel detectando automaticamente a linha de cabeçalho e calculando Valor Unitário se necessário."""
+    """
+    Lê Excel detectando automaticamente a linha de cabeçalho, calculando Valor Unitário se necessário
+    e reconhecendo itens e variáveis desabilitados com '*' (padrão SisReN).
+    """
     xls = pd.ExcelFile(file_or_bytes)
     aba = sheet_name if (sheet_name and sheet_name in xls.sheet_names) else xls.sheet_names[0]
     df_test = pd.read_excel(xls, sheet_name=aba, nrows=6, header=None)
@@ -1417,8 +1446,37 @@ def ler_planilha_mae(file_or_bytes, sheet_name=None):
             hdr_row = r_idx
             break
     df = pd.read_excel(xls, sheet_name=aba, skiprows=hdr_row)
-    df.columns = [str(c).replace("\n", " ").strip() for c in df.columns]
+    raw_cols = [str(c).replace("\n", " ").strip() for c in df.columns]
+    df.columns = raw_cols
     df = df.dropna(how="all").reset_index(drop=True)
+
+    # 1) Detecta variáveis marcadas com '*' no cabeçalho (ex.: '* Dormitórios', '* Estado Conservação')
+    rev_map_ast = {}
+    for canon, syns in SINONIMOS_PLANILHA_MAE.items():
+        rev_map_ast[_norm_colname(canon)] = canon
+        for sy in syns:
+            rev_map_ast[_norm_colname(sy)] = canon
+    rev_sorted_ast = sorted(rev_map_ast.items(), key=lambda kv: len(kv[0]), reverse=True)
+    vars_desab_ast = []
+    for c_orig in raw_cols:
+        if c_orig.lstrip().startswith("*"):
+            cn = _norm_colname(c_orig)
+            canon = rev_map_ast.get(cn)
+            if canon is None:
+                for k_syn, k_can in rev_sorted_ast:
+                    if len(k_syn) >= 5 and k_syn != "estado" and k_syn in cn:
+                        canon = k_can
+                        break
+            vars_desab_ast.append(canon or c_orig.lstrip("* ").strip())
+
+    # 2) Detecta linhas desabilitadas com '*' na coluna Dado (ou Status_SisReN_SisDEA == DESABILITADO)
+    if "Habilitado" not in df.columns:
+        col_dado = next((c for c in df.columns if _norm_colname(c) in ("dado", "dad", "n dado", "no dado", "item", "id")), None)
+        col_st = next((c for c in df.columns if "status" in _norm_colname(c)), None)
+        if col_dado is not None and df[col_dado].astype(str).str.contains(r"\*", regex=True, na=False).any():
+            df["Habilitado"] = ~df[col_dado].astype(str).str.contains(r"\*", regex=True, na=False)
+        elif col_st is not None and df[col_st].astype(str).str.upper().str.contains("DESABILITAD", na=False).any():
+            df["Habilitado"] = ~df[col_st].astype(str).str.upper().str.contains("DESABILITAD", na=False)
 
     col_vt = next((c for c in df.columns if "VALOR TOTAL" in c.upper()), None)
     col_vu = next((c for c in df.columns if "VALOR UNIT" in c.upper()), None)
@@ -1437,6 +1495,7 @@ def ler_planilha_mae(file_or_bytes, sheet_name=None):
     if col_vu:
         df = df[df[col_vu].notna()].reset_index(drop=True)
     df = padronizar_para_planilha_mae(df)
+    df.attrs["vars_desabilitadas_ast"] = sorted(set(vars_desab_ast))
     return df, xls.sheet_names, aba
 
 
@@ -2033,11 +2092,363 @@ def _extrair_indices_usados_modelo(df_trab, res, col_y):
     return list(df_tmp.dropna(subset=cols_req).index)[:n_reg]
 
 
+def _aplicar_transf_sisren(arr, transf):
+    """Aplica transformação matemática padrão SisReN (x, ln(x), 1/x, x², sqrt(x))."""
+    a = np.asarray(arr, dtype=float)
+    t = str(transf or "x").strip().lower()
+    if t in ("ln(x)", "ln(y)", "ln"):
+        if np.any(a <= 0):
+            return None
+        return np.log(a)
+    if t in ("1/x", "1/y"):
+        if np.any(np.abs(a) < 1e-12):
+            return None
+        return 1.0 / a
+    if t in ("x²", "y²", "x^2", "y^2"):
+        return a ** 2
+    if t in ("sqrt(x)", "sqrt(y)", "√x", "√y"):
+        if np.any(a < 0):
+            return None
+        return np.sqrt(a)
+    return a
+
+
+def _inv_transf_y_sisren(yhat, transf_y):
+    """Inverte a transformação da variável dependente Y para retornar à escala original (R$/m²)."""
+    y = np.asarray(yhat, dtype=float)
+    t = str(transf_y or "y").strip().lower()
+    if t in ("ln(y)", "ln(x)", "ln"):
+        return np.exp(np.clip(y, -50.0, 50.0))
+    if t in ("1/y", "1/x"):
+        return 1.0 / np.where(np.abs(y) < 1e-12, np.nan, y)
+    if t in ("y²", "x²", "y^2", "x^2"):
+        return np.sqrt(np.maximum(y, 0.0))
+    if t in ("sqrt(y)", "sqrt(x)"):
+        return np.maximum(y, 0.0) ** 2
+    return y
+
+
+def _escolher_melhor_transf_sisren(df_clean, vars_x, col_y, sig_limite=20.0):
+    """
+    Busca de transformações fiel ao SisReN (x, ln(x), 1/x, x² para X; ln(y), y, 1/y para Y)
+    em álgebra matricial vetorizada, priorizando:
+      1) Enquadramento na NBR 14.653-2 (Grau III <= 9,9% > Meta > Geral <= 29,9%);
+      2) Maior Coeficiente de Determinação (R² / R² ajustado), exatamente como o SisReN.
+    """
+    from scipy import stats as sp_stats
+
+    y_raw = df_clean[col_y].values.astype(float)
+    n = len(y_raw)
+    k = len(vars_x)
+    dof = n - k - 1
+    if dof <= 1:
+        return None
+
+    ty_opts = []
+    for ty in ("ln(y)", "y", "1/y"):
+        yv = _aplicar_transf_sisren(y_raw, ty)
+        if yv is not None and np.all(np.isfinite(yv)) and np.std(yv) > 1e-10:
+            ty_opts.append((ty, yv))
+    if not ty_opts:
+        return None
+
+    tx_opts = {}
+    for v in vars_x:
+        xv = df_clean[v].values.astype(float)
+        opts = []
+        for tx in ("ln(x)", "x", "1/x", "x²"):
+            tv = _aplicar_transf_sisren(xv, tx)
+            if tv is not None and np.all(np.isfinite(tv)) and np.std(tv) > 1e-10:
+                opts.append((tx, tv))
+        if not opts:
+            return None
+        tx_opts[v] = opts
+
+    total_grid = len(ty_opts)
+    for v in vars_x:
+        total_grid *= len(tx_opts[v])
+
+    ones = np.ones(n)
+    best = None
+
+    def _eval_fast(ty, yv, tx_names, cols_arr):
+        Xmat = np.column_stack([ones] + cols_arr)
+        try:
+            xtx = Xmat.T @ Xmat
+            xtx_inv = np.linalg.inv(xtx)
+            beta = xtx_inv @ (Xmat.T @ yv)
+            yhat = Xmat @ beta
+            resid = yv - yhat
+            sse = float(np.dot(resid, resid))
+            ym = yv - yv.mean()
+            sst = float(np.dot(ym, ym))
+            if sst <= 1e-12 or sse <= 1e-12:
+                return None
+            r2 = 1.0 - sse / sst
+            s2 = sse / dof
+            cov_diag = np.diag(xtx_inv)
+            if np.any(cov_diag <= 0):
+                return None
+            se = np.sqrt(s2 * cov_diag)
+            tvals = beta[1:] / se[1:]
+            pvals_pct = 2.0 * (1.0 - sp_stats.t.cdf(np.abs(tvals), df=dof)) * 100.0
+            max_sig = float(np.max(pvals_pct))
+            rank_key = (
+                1 if max_sig <= 9.9 else 0,
+                1 if max_sig <= sig_limite else 0,
+                1 if max_sig <= 29.9 else 0,
+                round(r2, 5) if max_sig <= 29.9 else round(r2 - (max_sig - 29.9) * 0.004, 5),
+                -max_sig,
+            )
+            return (rank_key, ty, dict(zip(vars_x, tx_names)), r2, max_sig)
+        except Exception:
+            return None
+
+    if total_grid <= 1600:
+        lists_x = [tx_opts[v] for v in vars_x]
+        for ty, yv in ty_opts:
+            for combo in itertools.product(*lists_x):
+                ev = _eval_fast(ty, yv, [c[0] for c in combo], [c[1] for c in combo])
+                if ev is not None and (best is None or ev[0] > best[0]):
+                    best = ev
+    else:
+        for ty, yv in ty_opts:
+            for start_idx in (0, 1):
+                cur = [tx_opts[v][min(start_idx, len(tx_opts[v]) - 1)] for v in vars_x]
+                for _ in range(3):
+                    changed = False
+                    for idx_v, v in enumerate(vars_x):
+                        best_local = None
+                        for cand_opt in tx_opts[v]:
+                            trial = list(cur)
+                            trial[idx_v] = cand_opt
+                            ev = _eval_fast(ty, yv, [c[0] for c in trial], [c[1] for c in trial])
+                            if ev is not None and (best_local is None or ev[0] > best_local[0][0]):
+                                best_local = (ev, cand_opt)
+                        if best_local is not None and best_local[1][0] != cur[idx_v][0]:
+                            cur[idx_v] = best_local[1]
+                            changed = True
+                        if best_local is not None and (best is None or best_local[0][0] > best[0]):
+                            best = best_local[0]
+                    if not changed:
+                        break
+    return best
+
+
+def _construir_resultado_sisren(df_base, vars_x, col_y, avaliando=None, modo="SisReN", transf_forcada=None, sig_limite=20.0):
+    """
+    Ajusta o modelo estatístico completo com statsmodels seguindo exatamente o SisReN
+    (x, ln(x), 1/x, x² em X; ln(y), y, 1/y em Y) e devolve o dicionário padronizado
+    100% compatível com a Etapa 5, gráficos, Kit de Replicação e exportação Excel.
+    """
+    import statsmodels.api as sm
+    from scipy import stats as sp_stats
+    try:
+        from statsmodels.stats.outliers_influence import variance_inflation_factor
+    except Exception:
+        variance_inflation_factor = None
+    try:
+        from statsmodels.stats.diagnostic import het_breuschpagan
+    except Exception:
+        het_breuschpagan = None
+    try:
+        from statsmodels.stats.stattools import durbin_watson
+    except Exception:
+        durbin_watson = None
+
+    k = len(vars_x)
+    n_min_g1 = 3 * (k + 1)
+    n_min_g2 = 4 * (k + 1)
+    n_min_g3 = 6 * (k + 1)
+
+    df_num = df_base.copy()
+    for c in vars_x + [col_y]:
+        if c not in df_num.columns:
+            return {"sucesso": False, "erro": f"Coluna ausente: {c}"}
+        df_num[c] = _normalizar_num_ptbr(df_num[c])
+
+    var_gargalo = ""
+    n_nulos_max = 0
+    for c in vars_x:
+        nn = int(df_num[c].isna().sum())
+        if nn > n_nulos_max:
+            n_nulos_max = nn
+            var_gargalo = c
+
+    df_clean = df_num.dropna(subset=vars_x + [col_y]).copy()
+    n_val = len(df_clean)
+    micro = {
+        "n_valido": n_val,
+        "k": k,
+        "n_min_g1": n_min_g1,
+        "n_min_g2": n_min_g2,
+        "n_min_g3": n_min_g3,
+        "var_gargalo": var_gargalo if n_nulos_max > 0 else "",
+    }
+    if n_val < n_min_g1:
+        return {"sucesso": False, "erro": "MICRONUMEROSIDADE", "micro": micro}
+
+    if transf_forcada is not None:
+        ty, tx_map = transf_forcada
+    else:
+        best_t = _escolher_melhor_transf_sisren(df_clean, vars_x, col_y, sig_limite=sig_limite)
+        if best_t is None:
+            return {"sucesso": False, "erro": "TRANSFORMACAO_INVALIDA", "micro": micro}
+        _, ty, tx_map, _, _ = best_t
+
+    y_raw = df_clean[col_y].astype(float)
+    y_t_arr = _aplicar_transf_sisren(y_raw.values, ty)
+    if y_t_arr is None or not np.all(np.isfinite(y_t_arr)):
+        return {"sucesso": False, "erro": "Y_INVALIDO", "micro": micro}
+    y_t = pd.Series(y_t_arr, index=df_clean.index, name=col_y)
+
+    X_dict = {}
+    for v in vars_x:
+        xv_t = _aplicar_transf_sisren(df_clean[v].values, tx_map[v])
+        if xv_t is None or not np.all(np.isfinite(xv_t)):
+            return {"sucesso": False, "erro": f"X_INVALIDO_{v}", "micro": micro}
+        X_dict[v] = xv_t
+    X_df = pd.DataFrame(X_dict, index=df_clean.index)
+    X_const = sm.add_constant(X_df, has_constant="add")
+
+    model = sm.OLS(y_t, X_const).fit()
+    y_pred_orig = _inv_transf_y_sisren(model.fittedvalues.values, ty)
+    y_raw_vals = y_raw.values.astype(float)
+
+    ss_res_orig = float(np.sum((y_raw_vals - y_pred_orig) ** 2))
+    ss_tot_orig = float(np.sum((y_raw_vals - np.mean(y_raw_vals)) ** 2))
+    r2_orig = max(0.0, 1.0 - ss_res_orig / ss_tot_orig) if ss_tot_orig > 1e-12 else 0.0
+
+    p_params = k + 2
+    aicc = float(model.aic) + (2.0 * p_params * (p_params + 1.0)) / max(1.0, (n_val - p_params - 1.0))
+
+    pvals_pct = {v: round(float(model.pvalues[v]) * 100.0, 2) for v in vars_x}
+    max_sig_pct = max(pvals_pct.values()) if pvals_pct else 100.0
+
+    vifs = {}
+    if k >= 2 and variance_inflation_factor is not None:
+        X_mat_v = X_const.values
+        for i_v, v in enumerate(vars_x, start=1):
+            try:
+                vifs[v] = round(float(variance_inflation_factor(X_mat_v, i_v)), 2)
+            except Exception:
+                vifs[v] = 1.0
+    else:
+        for v in vars_x:
+            vifs[v] = 1.0
+    max_vif = max(vifs.values()) if vifs else 1.0
+
+    infl = model.get_influence()
+    resid_stud = np.asarray(infl.resid_studentized_internal, dtype=float)
+    try:
+        shapiro_p = round(float(sp_stats.shapiro(model.resid)[1]), 4) if 3 <= n_val <= 5000 else None
+    except Exception:
+        shapiro_p = None
+    try:
+        bp_p = round(float(het_breuschpagan(model.resid, X_const)[1]), 4) if het_breuschpagan is not None else None
+    except Exception:
+        bp_p = None
+    try:
+        dw_val = round(float(durbin_watson(model.resid)), 2) if durbin_watson is not None else 2.0
+    except Exception:
+        dw_val = 2.0
+
+    g_reg = "Grau III" if max_sig_pct <= 10.0 else ("Grau II" if max_sig_pct <= 20.0 else ("Grau I" if max_sig_pct <= 30.0 else "Fora NBR"))
+    g_dados = "Grau III" if n_val >= n_min_g3 else ("Grau II" if n_val >= n_min_g2 else "Grau I")
+
+    av_pred = None
+    if avaliando:
+        try:
+            x_av_vals = [1.0]
+            extrap = []
+            for v in vars_x:
+                vv = float(avaliando.get(v, float(df_clean[v].median())))
+                vmin = float(df_clean[v].min())
+                vmax = float(df_clean[v].max())
+                if vv < vmin:
+                    extrap.append(f"{v} ({vv:g} < mín {vmin:g})")
+                elif vv > vmax:
+                    extrap.append(f"{v} ({vv:g} > máx {vmax:g})")
+                vt_av = _aplicar_transf_sisren([vv], tx_map[v])
+                if vt_av is None or not np.isfinite(vt_av[0]):
+                    raise ValueError(f"Valor inválido do avaliando em {v}")
+                x_av_vals.append(float(vt_av[0]))
+
+            sf = model.get_prediction(np.array([x_av_vals])).summary_frame(alpha=0.20)
+            vu_med = float(_inv_transf_y_sisren(sf["mean"].iloc[0], ty))
+            vu_lo = float(_inv_transf_y_sisren(sf["mean_ci_lower"].iloc[0], ty))
+            vu_hi = float(_inv_transf_y_sisren(sf["mean_ci_upper"].iloc[0], ty))
+            if vu_lo > vu_hi:
+                vu_lo, vu_hi = vu_hi, vu_lo
+            amp_ic80 = ((vu_hi - vu_lo) / vu_med) * 100.0 if vu_med > 0 else 99.0
+            g_prec = "Grau III" if amp_ic80 <= 30.0 else ("Grau II" if amp_ic80 <= 40.0 else ("Grau I" if amp_ic80 <= 50.0 else "Fora NBR"))
+            area_p = float(avaliando.get("AREA_PRINCIPAL") or 0.0)
+            v_tot = vu_med * area_p if area_p > 0 else 0.0
+            av_pred = {
+                "vu_mediana": round(vu_med, 2),
+                "vu_min_ic80": round(vu_lo, 2),
+                "vu_max_ic80": round(vu_hi, 2),
+                "valor_total_mediana": round(v_tot, 2),
+                "amplitude_ic80_pct": round(amp_ic80, 2),
+                "grau_precisao": g_prec,
+                "arbitrio_inf": round((v_tot if v_tot > 0 else vu_med) * 0.85, 2),
+                "arbitrio_sup": round((v_tot if v_tot > 0 else vu_med) * 1.15, 2),
+                "extrapolacoes": extrap,
+            }
+        except Exception:
+            av_pred = None
+
+    defesa = (
+        f"Modelo de Regressão Linear Múltipla ({modo} / ABNT NBR 14.653-2) ajustado por Mínimos Quadrados Ordinários "
+        f"com n = {n_val} dados efetivos e k = {k} variáveis independentes ({', '.join(vars_x)}). "
+        f"Transformação da dependente: {ty}; R² = {float(model.rsquared):.4f} (R² ajustado = {float(model.rsquared_adj):.4f}, "
+        f"F = {float(model.fvalue):.2f}, p = {float(model.f_pvalue)*100:.2f}%). "
+        f"Significância máxima dos regressores: {max_sig_pct:.2f}% ({g_reg} — Tabela 1, item 6); "
+        f"Amostragem: {g_dados} (Tabela 1, item 3); FIV máximo = {max_vif:.2f}."
+        + (
+            f" Intervalo de confiança de 80% com amplitude de {av_pred['amplitude_ic80_pct']:.2f}% ({av_pred['grau_precisao']} — Tabela 2)."
+            if av_pred
+            else ""
+        )
+    )
+
+    return {
+        "sucesso": True,
+        "vars_ativas": list(vars_x),
+        "micro": micro,
+        "vencedor": {
+            "model": model,
+            "r2": float(model.rsquared),
+            "r2_adj": float(model.rsquared_adj),
+            "r2_orig": float(r2_orig),
+            "aicc": float(aicc),
+            "transf_x": dict(tx_map),
+            "transf_y": ty,
+            "pvals_pct": pvals_pct,
+            "max_sig_pct": float(max_sig_pct),
+            "vifs": vifs,
+            "y_raw": y_raw,
+            "y_pred_orig": y_pred_orig,
+        },
+        "diagnosticos": {
+            "max_vif": float(max_vif),
+            "g_reg": g_reg,
+            "g_dados": g_dados,
+            "shapiro_p": shapiro_p,
+            "bp_p": bp_p,
+            "durbin_watson": dw_val,
+            "resid_stud": resid_stud,
+            "moran": None,
+        },
+        "avaliando_pred": av_pred,
+        "defesa_texto": defesa,
+        "nota_interacao": "",
+    }
+
+
 def _pontuar_modelo_nbr(res, n_dados_desab=0, sig_limite=30.0):
     """
-    Calcula pontuação técnica aderente à ABNT NBR 14.653-2 para ranquear modelos.
-    Modelos fora da norma (Sig. Máx > 30% ou FIV >= 10) recebem penalização severa
-    para nunca ficarem acima de modelos enquadrados.
+    Calcula pontuação técnica aderente à ABNT NBR 14.653-2 + SisReN para ranquear modelos.
     """
     venc = res["vencedor"]
     diag = res["diagnosticos"]
@@ -2050,23 +2461,22 @@ def _pontuar_modelo_nbr(res, n_dados_desab=0, sig_limite=30.0):
     shapiro_p = diag.get("shapiro_p")
     bp_p = diag.get("bp_p")
     n_extrap = len(av_p.get("extrapolacoes") or [])
+    n_val = int(res["micro"]["n_valido"])
+    k = len(res["vars_ativas"])
 
     score = 0.0
-    # 1. Fundamentação — Significância máxima dos regressores (Tabela 1, item 6)
-    if sig_max <= 10.0:
-        score += 45.0
+    if sig_max <= 9.9:
+        score += 50.0
     elif sig_max <= 20.0:
-        score += 30.0
-    elif sig_max <= 30.0:
+        score += 32.0
+    elif sig_max <= 29.9:
         score += 15.0
     else:
-        # Fora da norma ABNT NBR 14.653-2 (> 30%)
-        score -= 80.0 + min(40.0, (sig_max - 30.0) * 0.5)
+        score -= 90.0 + min(50.0, (sig_max - 30.0) * 0.6)
 
     if sig_max <= sig_limite:
-        score += 10.0
+        score += 12.0
 
-    # 2. Precisão — Amplitude IC 80% (Tabela 2)
     if ic_amp <= 30.0:
         score += 25.0
     elif ic_amp <= 40.0:
@@ -2076,7 +2486,6 @@ def _pontuar_modelo_nbr(res, n_dados_desab=0, sig_limite=30.0):
     else:
         score -= 15.0
 
-    # 3. Multicolinearidade (FIV < 5 ideal, < 10 aceitável)
     if fiv_max < 5.0:
         score += 15.0
     elif fiv_max < 10.0:
@@ -2084,19 +2493,21 @@ def _pontuar_modelo_nbr(res, n_dados_desab=0, sig_limite=30.0):
     else:
         score -= 35.0
 
-    # 4. Poder explicativo (R² ajustado)
-    score += max(0.0, min(1.0, r2_adj)) * 25.0
+    score += max(0.0, min(1.0, r2_adj)) * 45.0
 
-    # 5. Pressupostos (Normalidade e Homocedasticidade)
+    if n_val >= 6 * (k + 1):
+        score += 8.0
+    elif n_val >= 4 * (k + 1):
+        score += 4.0
+
     if shapiro_p is not None and shapiro_p > 0.05:
-        score += 5.0
+        score += 4.0
     if bp_p is not None and bp_p > 0.05:
-        score += 5.0
+        score += 4.0
 
-    # 6. Parcimônia e preservação de dados
-    score += min(len(res["vars_ativas"]), 5) * 1.2
-    score -= n_dados_desab * 1.1
-    score -= n_extrap * 4.0
+    score += min(k, 5) * 1.4
+    score -= n_dados_desab * 0.12
+    score -= n_extrap * 3.5
 
     return round(score, 2)
 
@@ -2110,8 +2521,8 @@ def _enquadramento_nbr(res, sig_limite=30.0):
     n_val = int(res["micro"]["n_valido"])
     k = len(res["vars_ativas"])
     motivos = []
-    if sig_max > 30.0:
-        motivos.append(f"Significância máxima ({sig_max:.2f}%) acima do limite normativo de 30%")
+    if sig_max > 29.9:
+        motivos.append(f"Significância máxima ({sig_max:.2f}%) acima do limite normativo de 29,9%")
     if fiv_max >= 10.0:
         motivos.append(f"Multicolinearidade severa (FIV = {fiv_max:.2f} ≥ 10)")
     if n_val < 3 * (k + 1):
@@ -2138,63 +2549,6 @@ def _formatar_mapa_desabilitados(lista_desab):
     return mapa
 
 
-def _selecionar_candidatos_poda(res_cur, idx_usados, var_alvo=""):
-    """
-    Seleciona até 6 índices candidatos para testar desabilitação combinando:
-      - Top 3 por |DFBETA| na variável de pior significância (ataca exatamente quem derruba o t-stat/p-valor);
-      - Top 2 por |Resíduo Studentizado| (outliers);
-      - Top 1 por Distância de Cook (alta alavancagem).
-    """
-    n_obs = len(idx_usados)
-    if n_obs == 0:
-        return []
-
-    rs_arr = np.asarray(res_cur["diagnosticos"].get("resid_stud", []), dtype=float)
-    if len(rs_arr) != n_obs:
-        return []
-
-    posicoes = []
-    motivos_pos = {}
-
-    # 1) DFBETA dirigido para a variável de pior significância
-    try:
-        model = res_cur["vencedor"]["model"]
-        infl = model.get_influence()
-        dfbetas = np.asarray(infl.dfbetas, dtype=float)
-        exog_names = list(model.model.exog_names)
-        if var_alvo and var_alvo in exog_names and dfbetas.shape[0] == n_obs:
-            col_j = exog_names.index(var_alvo)
-            dfb_col = np.abs(dfbetas[:, col_j])
-            top_dfb = np.argsort(dfb_col)[::-1][:3]
-            for p in top_dfb:
-                p_int = int(p)
-                if p_int not in posicoes:
-                    posicoes.append(p_int)
-                    motivos_pos[p_int] = f"Influência na significância de '{var_alvo}'"
-        # Cook's Distance (alta alavancagem geral)
-        cooks_d = np.asarray(infl.cooks_distance[0], dtype=float)
-        if len(cooks_d) == n_obs:
-            p_cook = int(np.argmax(cooks_d))
-            if p_cook not in posicoes:
-                posicoes.append(p_cook)
-                motivos_pos[p_cook] = "Alta influência (Cook)"
-    except Exception:
-        pass
-
-    # 2) Maiores resíduos studentizados (outliers)
-    top_res = np.argsort(np.abs(rs_arr))[::-1][:3]
-    for p in top_res:
-        p_int = int(p)
-        if p_int not in posicoes:
-            posicoes.append(p_int)
-            motivos_pos[p_int] = "Outlier / Resíduo elevado"
-
-    out = []
-    for p in posicoes[:6]:
-        out.append((idx_usados[p], round(float(rs_arr[p]), 2), motivos_pos.get(p, "Ajuste estatístico")))
-    return out
-
-
 def _podar_dados_para_eficiencia(
     df_inicial,
     comb,
@@ -2202,114 +2556,188 @@ def _podar_dados_para_eficiencia(
     av_sub,
     modo_sw,
     res_inicial,
-    max_desab=6,
-    sig_limite=20.0,
-    max_testes_por_passo=5,
+    max_desab=14,
+    sig_limite=9.9,
+    max_testes_por_passo=8,
 ):
     """
-    Habilita/desabilita iterativamente dados completos (até 20% da amostra ou `max_desab`,
-    respeitando rigorosamente a micronumerosidade 3*(k+1)) usando busca dirigida:
-      - Se alguma variável está fora da meta/norma (Sig > sig_limite), testa os dados de maior
-        DFBETA/Cook/Resíduo e desabilita o dado que MAIS reduz a significância máxima;
-      - Se todas as variáveis já estão na meta, só desabilita outliers relevantes que melhorem o Score NBR.
+    Poda rápida híbrida (DFBETA na variável de pior significância + |Resíduo Studentizado| + Cook)
+    sem trava artificial de penalidade, permitindo até 35% da amostra (respeitando n >= 3*(k+1)).
     """
-    candidatos = []
-    df_cur = df_inicial.copy()
-    res_cur = res_inicial
-    n_ini = res_cur["micro"]["n_valido"]
-    lim_rem = min(int(max_desab), max(1, int(n_ini * 0.20)))
+    import statsmodels.api as sm
+
+    venc_ini = res_inicial["vencedor"]
+    ty_cur = venc_ini.get("transf_y", "ln(y)")
+    tx_cur = dict(venc_ini.get("transf_x") or {v: "x" for v in comb})
+
+    df_num = df_inicial.copy()
+    for c in comb + [col_y]:
+        df_num[c] = _normalizar_num_ptbr(df_num[c])
+    df_sub = df_num.dropna(subset=comb + [col_y]).copy()
+
+    n_ini = len(df_sub)
+    k = len(comb)
+    n_min_abs = 3 * (k + 1)
+    lim_rem = min(int(max_desab), max(1, int(n_ini * 0.35)), max(0, n_ini - n_min_abs))
+    if lim_rem <= 0:
+        return []
+
+    def _fit_ols_fast(d_cur, ty, tx_map):
+        y_a = _aplicar_transf_sisren(d_cur[col_y].values, ty)
+        if y_a is None or not np.all(np.isfinite(y_a)):
+            return None
+        X_d = {}
+        for v in comb:
+            xa = _aplicar_transf_sisren(d_cur[v].values, tx_map[v])
+            if xa is None or not np.all(np.isfinite(xa)) or np.std(xa) <= 1e-10:
+                return None
+            X_d[v] = xa
+        X_f = sm.add_constant(pd.DataFrame(X_d, index=d_cur.index), has_constant="add")
+        y_s = pd.Series(y_a, index=d_cur.index)
+        return sm.OLS(y_s, X_f).fit()
+
     removidos = []
+    checkpoints = []
 
-    for _ in range(lim_rem):
-        n_comp_cur = int(df_cur[comb + [col_y]].dropna().shape[0])
-        if n_comp_cur - 1 < 3 * (len(comb) + 1):
-            break  # Trava absoluta de micronumerosidade NBR 14.653-2
-
-        idx_usados = _extrair_indices_usados_modelo(df_cur, res_cur, col_y)
-        pvals_cur = res_cur["vencedor"].get("pvals_pct") or {}
-        var_pior = max(pvals_cur, key=lambda k: pvals_cur[k]) if pvals_cur else ""
-        sig_cur = float(pvals_cur.get(var_pior, res_cur["vencedor"].get("max_sig_pct", 100.0))) if var_pior else float(res_cur["vencedor"].get("max_sig_pct", 100.0))
-        sc_cur = _pontuar_modelo_nbr(res_cur, n_dados_desab=len(removidos), sig_limite=sig_limite)
-
-        cands_obs = _selecionar_candidatos_poda(res_cur, idx_usados, var_alvo=var_pior)[:max_testes_por_passo]
-        if not cands_obs:
+    for passo in range(lim_rem):
+        if len(df_sub) - 1 < n_min_abs:
             break
 
-        # Se já atingiu Grau III (<= 9,9%) e o maior resíduo é baixo (< 1,85σ), encerra a poda
-        max_abs_res = max(abs(r_v) for _, r_v, _ in cands_obs)
-        if sig_cur <= min(9.9, sig_limite) and max_abs_res < 1.85:
+        if passo > 0 and passo % 4 == 0:
+            bt = _escolher_melhor_transf_sisren(df_sub, comb, col_y, sig_limite=sig_limite)
+            if bt is not None:
+                _, ty_cur, tx_cur, _, _ = bt
+
+        m_cur = _fit_ols_fast(df_sub, ty_cur, tx_cur)
+        if m_cur is None:
             break
 
-        melhor_passo = None
-        for idx_drop, val_res, mot_drop in cands_obs:
-            df_next = df_cur.drop(index=[idx_drop])
-            try:
-                res_next = rodar_simulacao_cientifica(
-                    df_base=df_next,
-                    vars_x=comb,
-                    col_y=col_y,
-                    avaliando=av_sub,
-                    modo=modo_sw,
-                )
-            except Exception:
-                continue
-            if not res_next or not res_next.get("sucesso"):
-                continue
+        pvals = {v: float(m_cur.pvalues[v]) * 100.0 for v in comb}
+        var_pior = max(pvals, key=pvals.get)
+        max_sig_cur = pvals[var_pior]
+        r2a_cur = float(m_cur.rsquared_adj)
 
-            sig_next = float(res_next["vencedor"].get("max_sig_pct", 100.0))
-            fiv_next = float(res_next["diagnosticos"].get("max_vif", 99.0))
-            at_norma, at_meta, _ = _enquadramento_nbr(res_next, sig_limite=sig_limite)
-            sc_next = _pontuar_modelo_nbr(res_next, n_dados_desab=len(removidos) + 1, sig_limite=sig_limite)
+        try:
+            infl = m_cur.get_influence()
+            rs = np.asarray(infl.resid_studentized_internal, dtype=float)
+            cooks = np.asarray(infl.cooks_distance[0], dtype=float)
+            dfbetas = np.asarray(infl.dfbetas, dtype=float)
+        except Exception:
+            break
 
-            # Critério de escolha do melhor dado a desabilitar neste passo
-            if sig_cur > sig_limite:
-                # Prioridade: enquadrar na norma / reduzir ao máximo a pior significância (mantendo FIV < 10)
-                ganho_sig = sig_cur - sig_next
-                chave_cmp = (
-                    1 if at_meta else 0,
-                    1 if at_norma else 0,
-                    1 if fiv_next < 10.0 else 0,
-                    ganho_sig,
-                    sc_next,
+        if max_sig_cur <= min(9.9, sig_limite) and r2a_cur >= 0.92 and float(np.max(np.abs(rs))) < 1.80:
+            break
+
+        pos_cands = []
+        motivos_pos = {}
+        exog_names = list(m_cur.model.exog_names)
+        if var_pior in exog_names and dfbetas.shape[0] == len(df_sub):
+            col_j = exog_names.index(var_pior)
+            for p in np.argsort(np.abs(dfbetas[:, col_j]))[::-1][:4]:
+                p = int(p)
+                if p not in pos_cands:
+                    pos_cands.append(p)
+                    motivos_pos[p] = f"Influência em '{var_pior}'"
+        for p in np.argsort(np.abs(rs))[::-1][:4]:
+            p = int(p)
+            if p not in pos_cands:
+                pos_cands.append(p)
+                motivos_pos[p] = "Outlier / Resíduo elevado"
+        for p in np.argsort(cooks)[::-1][:2]:
+            p = int(p)
+            if p not in pos_cands:
+                pos_cands.append(p)
+                motivos_pos[p] = "Alta influência (Cook)"
+
+        melhor_p = None
+        for p in pos_cands[:max_testes_por_passo]:
+            idx_drop = df_sub.index[p]
+            df_try = df_sub.drop(index=[idx_drop])
+            m_try = _fit_ols_fast(df_try, ty_cur, tx_cur)
+            if m_try is None:
+                continue
+            max_sig_try = max(float(m_try.pvalues[v]) * 100.0 for v in comb)
+            r2a_try = float(m_try.rsquared_adj)
+
+            if max_sig_cur > sig_limite:
+                ganho_sig = max_sig_cur - max_sig_try
+                key_try = (
+                    1 if max_sig_try <= sig_limite else 0,
+                    1 if max_sig_try <= 29.9 else 0,
+                    round(ganho_sig, 3) if max_sig_try > sig_limite else 0.0,
+                    round(r2a_try, 5),
                 )
-                aceitavel = (ganho_sig > 0.5) or (sc_next > sc_cur + 1.0)
+                aceitavel = (ganho_sig > 0.25) or (r2a_try > r2a_cur + 0.005)
             else:
-                # Já está dentro da meta: só remove se melhorar score NBR de fato
-                chave_cmp = (1 if at_meta else 0, 1 if at_norma else 0, sc_next, -sig_next)
-                aceitavel = (sc_next > sc_cur + 1.5) and (abs(val_res) >= 1.65 or sig_next < sig_cur - 2.0)
+                key_try = (
+                    1 if max_sig_try <= sig_limite else 0,
+                    1 if max_sig_try <= 29.9 else 0,
+                    round(r2a_try, 5),
+                    -max_sig_try,
+                )
+                aceitavel = (max_sig_try <= sig_limite) and (
+                    (r2a_try > r2a_cur + 0.004) or (abs(float(rs[p])) >= 1.90)
+                )
 
-            if aceitavel:
-                if melhor_passo is None or chave_cmp > melhor_passo["chave_cmp"]:
-                    melhor_passo = {
-                        "chave_cmp": chave_cmp,
-                        "idx_drop": idx_drop,
-                        "val_res": val_res,
-                        "mot_drop": mot_drop,
-                        "df_next": df_next,
-                        "res_next": res_next,
-                        "sc_next": sc_next,
-                        "at_norma": at_norma,
-                        "at_meta": at_meta,
-                    }
+            if aceitavel and (melhor_p is None or key_try > melhor_p[0]):
+                melhor_p = (key_try, idx_drop, round(float(rs[p]), 2), motivos_pos.get(p, "Ajuste estatístico"), df_try, max_sig_try, r2a_try)
 
-        if melhor_passo is None:
-            break  # Nenhum dado melhorou significativamente o modelo neste passo
+        if melhor_p is None:
+            break
 
-        removidos.append((melhor_passo["idx_drop"], melhor_passo["val_res"], melhor_passo["mot_drop"]))
-        df_cur = melhor_passo["df_next"]
-        res_cur = melhor_passo["res_next"]
-        candidatos.append({
-            "score": melhor_passo["sc_next"],
-            "vars": list(comb),
-            "av_valores": dict(av_sub),
-            "res": res_cur,
-            "df_trab_usado": df_cur.copy(),
-            "outliers_desabilitados": list(removidos),
-            "atende_norma": melhor_passo["at_norma"],
-            "atende_meta": melhor_passo["at_meta"],
-        })
+        _, idx_drop, val_r, mot_d, df_sub, ms_new, r2a_new = melhor_p
+        removidos.append((idx_drop, val_r, mot_d))
+        checkpoints.append((df_sub.copy(), list(removidos), ms_new, r2a_new))
 
-    return candidatos
+    if not checkpoints:
+        return []
+
+    selecionados = []
+    vistos_n = set()
+
+    def _add_cp(cp):
+        if cp is not None and len(cp[0]) not in vistos_n:
+            vistos_n.add(len(cp[0]))
+            selecionados.append(cp)
+
+    prim_meta = next((c for c in checkpoints if c[2] <= sig_limite), None)
+    _add_cp(prim_meta)
+
+    cps_g3_amostra = [c for c in checkpoints if len(c[0]) >= 6 * (k + 1) and c[2] <= 29.9]
+    if cps_g3_amostra:
+        _add_cp(max(cps_g3_amostra, key=lambda c: (1 if c[2] <= 9.9 else 0, c[3])))
+
+    cps_norma = [c for c in checkpoints if c[2] <= 29.9]
+    if cps_norma:
+        _add_cp(max(cps_norma, key=lambda c: (1 if c[2] <= 9.9 else 0, c[3])))
+    else:
+        _add_cp(checkpoints[-1])
+
+    candidatos_finais = []
+    for df_cp, rem_cp, _, _ in selecionados[:3]:
+        res_cp = _construir_resultado_sisren(
+            df_base=df_cp,
+            vars_x=comb,
+            col_y=col_y,
+            avaliando=av_sub,
+            modo=modo_sw,
+            sig_limite=sig_limite,
+        )
+        if res_cp and res_cp.get("sucesso"):
+            at_norma, at_meta, _ = _enquadramento_nbr(res_cp, sig_limite=sig_limite)
+            sc_cp = _pontuar_modelo_nbr(res_cp, n_dados_desab=len(rem_cp), sig_limite=sig_limite)
+            candidatos_finais.append({
+                "score": sc_cp,
+                "vars": list(comb),
+                "av_valores": dict(av_sub),
+                "res": res_cp,
+                "df_trab_usado": df_cp.copy(),
+                "outliers_desabilitados": list(rem_cp),
+                "atende_norma": at_norma,
+                "atende_meta": at_meta,
+            })
+
+    return candidatos_finais
 
 
 def otimizar_modelos_nbr(
@@ -2323,18 +2751,18 @@ def otimizar_modelos_nbr(
     min_vars=2,
     max_vars=5,
     permitir_desabilitar_dados=True,
-    max_dados_desab=6,
-    sig_limite=20.0,
+    max_dados_desab=14,
+    sig_limite=9.9,
     exigir_var_terreno=False,
     callback_progresso=None,
 ):
     """
-    Roda múltiplas simulações combinando:
-      1) Habilitação/desabilitação de variáveis da Planilha-Mãe (exigindo variável de terreno para Casas);
-      2) Habilitação/desabilitação dirigida de dados completos via DFBETA / Cook / Resíduo
-         para enquadrar variáveis fora da norma (respeitando micronumerosidade 3*(k+1) e limite de 20% da amostra);
-      3) Filtro normativo ABNT NBR 14.653-2 (Sig. Máx <= 30% e FIV < 10).
-    Retorna: (top_modelos, diag_otimizacao) — incluindo alerta explícito se precisar de mais dados.
+    Roda múltiplas simulações fiéis ao SisReN + ABNT NBR 14.653-2 combinando:
+      1) Habilitação/desabilitação de variáveis (exigindo variável de terreno para Casas);
+      2) Transformações SisReN (x, ln(x), 1/x, x² em X e ln(y), y, 1/y em Y);
+      3) Habilitação/desabilitação dirigida de dados completos via DFBETA / Resíduo / Cook
+         (até 35% da amostra / `max_dados_desab`, respeitando micronumerosidade n >= 3*(k+1));
+      4) Filtro normativo ABNT NBR 14.653-2 (Sig. Máx <= 29,9% e FIV < 10).
     """
     vars_obrig = [v for v in (vars_obrigatorias or []) if v in vars_candidatas]
     vars_terreno_disp = [v for v in vars_candidatas if _eh_variavel_terreno(v)]
@@ -2354,8 +2782,7 @@ def otimizar_modelos_nbr(
 
     y_num = _normalizar_num_ptbr(df_trab[col_y])
 
-    # Pré-seleção inteligente se houver muitas variáveis candidatas (mantém obrigatórias + variáveis de terreno + melhores)
-    if len(vars_candidatas) > 9:
+    if len(vars_candidatas) > 10:
         scores_v = []
         for v in vars_candidatas:
             s_v = _normalizar_num_ptbr(df_trab[v])
@@ -2385,7 +2812,6 @@ def otimizar_modelos_nbr(
     k_max = min(max_vars, len(pool_vars))
     obrig_terreno_cnt = sum(1 for v in vars_obrig if _eh_variavel_terreno(v))
 
-    # Gera combinações válidas em micronumerosidade (respeitando obrigatoriedade de terreno para Casas)
     combos_validas = []
     for k in range(k_min, k_max + 1):
         r_opt = k - len(vars_obrig)
@@ -2396,9 +2822,9 @@ def otimizar_modelos_nbr(
             if exigir_var_terreno:
                 n_terr = sum(1 for v in comb if _eh_variavel_terreno(v))
                 if n_terr == 0:
-                    continue  # Casas SEMPRE precisam de Área Terreno ou Relação Terreno/Construção
+                    continue
                 if n_terr > 1 and obrig_terreno_cnt <= 1:
-                    continue  # Evita colocar Área Terreno e Relação Terreno/Construção juntas (multicolinearidade)
+                    continue
             n_comp = int(df_trab[comb + [col_y]].dropna().shape[0])
             if n_comp >= 3 * (len(comb) + 1):
                 combos_validas.append((comb, n_comp))
@@ -2419,31 +2845,29 @@ def otimizar_modelos_nbr(
             "dados_sugeridos_buscar": max(5, n_nec - n_total + 4),
         }
 
-    # Prioriza combinações com boa completude e limita a 45 na Fase 1
     combos_validas.sort(key=lambda x: (x[1], len(x[0])), reverse=True)
-    combos_testar = [c for c, _ in combos_validas[:45]]
+    combos_testar = [c for c, _ in combos_validas[:50]]
 
-    # Pré-calcula valores do avaliando para todas as variáveis do pool
     av_cache = {"AREA_PRINCIPAL": float(meta.get("area_principal") or 100.0)}
     for v in pool_vars:
         av_cache[v] = sugerir_valor_avaliando_por_coluna(v, df_trab, dados_ia, meta=meta)
 
     resultados = []
-    total_etapas = len(combos_testar) + (8 if permitir_desabilitar_dados else 0)
+    total_etapas = len(combos_testar) + (10 if permitir_desabilitar_dados else 0)
     feito = 0
 
-    # FASE 1: Combinações de variáveis (todos os dados habilitados)
     for comb in combos_testar:
         av_sub = {"AREA_PRINCIPAL": av_cache["AREA_PRINCIPAL"]}
         for v in comb:
             av_sub[v] = av_cache[v]
         try:
-            res_c = rodar_simulacao_cientifica(
+            res_c = _construir_resultado_sisren(
                 df_base=df_trab,
                 vars_x=comb,
                 col_y=col_y,
                 avaliando=av_sub,
                 modo=modo_sw,
+                sig_limite=sig_limite,
             )
             if res_c and res_c.get("sucesso"):
                 at_norma, at_meta, _ = _enquadramento_nbr(res_c, sig_limite=sig_limite)
@@ -2462,16 +2886,14 @@ def otimizar_modelos_nbr(
             pass
         feito += 1
         if callback_progresso:
-            callback_progresso(min(0.65, feito / max(1, total_etapas)))
+            callback_progresso(min(0.60, feito / max(1, total_etapas)))
 
-    # FASE 2: Desabilitação dirigida de dados completos (DFBETA + Cook + Resíduo) nos 8 melhores modelos da Fase 1
     if permitir_desabilitar_dados and max_dados_desab > 0 and resultados:
         resultados.sort(key=lambda x: (x["atende_norma"], x["score"]), reverse=True)
         top_fase1 = list(resultados[:5])
-        # Também inclui os 3 modelos de maior R² ajustado que ficaram fora da norma (para tentar trazê-los para <= 30% podando dados!)
         por_r2 = sorted(resultados, key=lambda x: float(x["res"]["vencedor"].get("r2_adj", 0.0)), reverse=True)
         for cand_r2 in por_r2:
-            if len(top_fase1) >= 8:
+            if len(top_fase1) >= 10:
                 break
             if all(set(cand_r2["vars"]) != set(t["vars"]) for t in top_fase1):
                 top_fase1.append(cand_r2)
@@ -2487,7 +2909,7 @@ def otimizar_modelos_nbr(
                 res_inicial=item["res"],
                 max_desab=max_dados_desab,
                 sig_limite=sig_limite,
-                max_testes_por_passo=4,
+                max_testes_por_passo=8,
             )
             novos_podados.extend(cands_p)
             feito += 1
@@ -2496,7 +2918,6 @@ def otimizar_modelos_nbr(
 
         resultados.extend(novos_podados)
 
-    # Separa rigorosamente modelos APROVADOS na NBR (Sig <= 30% e FIV < 10) dos reprovados
     aprovados_norma = [r for r in resultados if r["atende_norma"]]
     aprovados_meta = [r for r in aprovados_norma if r["atende_meta"]]
 
@@ -2505,7 +2926,7 @@ def otimizar_modelos_nbr(
     top_unicos = []
     vistos_keys = set()
     for r in aprovados_norma:
-        chave_r = (tuple(sorted(r["vars"])), tuple(sorted([it[0] for it in r["outliers_desabilitados"]])))
+        chave_r = (tuple(sorted(r["vars"])), len(r["outliers_desabilitados"]))
         if chave_r not in vistos_keys:
             vistos_keys.add(chave_r)
             top_unicos.append(r)
@@ -2523,18 +2944,18 @@ def otimizar_modelos_nbr(
         if melhor_reprov:
             sig_m = float(melhor_reprov["res"]["vencedor"].get("max_sig_pct", 100.0))
             fiv_m = float(melhor_reprov["res"]["diagnosticos"].get("max_vif", 99.0))
-            det_pior = f" (melhor tentativa com terreno ficou com Sig. Máx. = {sig_m:.2f}% e FIV = {fiv_m:.2f})."
+            det_pior = f" (melhor tentativa ficou com Sig. Máx. = {sig_m:.2f}% e FIV = {fiv_m:.2f})."
         motivo_alerta = (
             f"Mesmo testando {len(combos_testar)} combinações de variáveis"
             + (" (mantendo variável de terreno obrigatória para Casas)" if exigir_var_terreno else "")
-            + f" e desabilitando dados de maior influência (DFBETA/Resíduo), nenhum modelo atendeu à ABNT NBR 14.653-2 (Sig. ≤ 30% e FIV < 10){det_pior} "
+            + f" e desabilitando dados influentes (DFBETA/Resíduo/Cook), nenhum modelo atendeu à ABNT NBR 14.653-2 (Sig. ≤ 29,9% e FIV < 10){det_pior} "
             "A base atual precisa de **mais dados comparáveis e homogêneos** na região do imóvel avaliando."
         )
         dados_sug = max(8, int(n_base * 0.30))
     elif len(aprovados_meta) == 0:
         motivo_alerta = (
-            f"Foram encontrados {len(top_unicos)} modelo(s) válidos na norma (Sig. ≤ 30%, Grau I), "
-            f"mas nenhum atingiu a meta mais rígida escolhida (≤ {int(sig_limite)}%). "
+            f"Foram encontrados {len(top_unicos)} modelo(s) válidos na norma (Sig. ≤ 29,9%, Grau I/II), "
+            f"mas nenhum atingiu a meta mais rígida escolhida (≤ {sig_limite:.1f}%). "
             "Para subir o Grau de Fundamentação, busque mais amostras semelhantes na Etapa 3."
         )
         dados_sug = 6
@@ -2632,8 +3053,10 @@ def montar_auditoria_replicacao(df_base_completa, df_trab, res, col_y):
                     rec["Motivo_Status"] = f"Desabilitado — {val_om[1]} (Resíduo {float(val_om[0]):+.2f}σ)"
                 else:
                     rec["Motivo_Status"] = f"Desabilitado — Removido na otimização (Resíduo {float(val_om):+.2f}σ)"
+            elif "Habilitado" in df_full.columns and not bool(row.get("Habilitado", True)):
+                rec["Motivo_Status"] = "Desabilitado — Marcado com '*' (Habilitado = False) na base"
             elif idx_row not in idx_trab_set:
-                rec["Motivo_Status"] = "Desabilitado — Fora do filtro de bairro"
+                rec["Motivo_Status"] = "Desabilitado — Fora do filtro de bairro ou desabilitado"
             else:
                 falt_cols = []
                 for c_r in cols_req_all:
@@ -3043,6 +3466,7 @@ def inicializar_estado():
         "diag_otimizacao_nbr": None,
         "total_combos_testadas": 0,
         "outliers_desabilitados_map": {},
+        "vars_desabilitadas_asterisco": [],
     }
     for k, v in defaults.items():
         if k not in st.session_state:
@@ -3082,6 +3506,7 @@ def resetar_novo_calculo():
     st.session_state["diag_otimizacao_nbr"] = None
     st.session_state["total_combos_testadas"] = 0
     st.session_state["outliers_desabilitados_map"] = {}
+    st.session_state["vars_desabilitadas_asterisco"] = []
 
 
 inicializar_estado()
@@ -3732,6 +4157,9 @@ elif st.session_state["etapa"] == 3:
 
             if st.button("✅ Carregar Excel na Base", type="primary", key="wiz_btn_xlsx"):
                 df_x, _, _ = ler_planilha_mae(arq_xlsx, sheet_name=aba_esc)
+                vars_ast_x = list(df_x.attrs.get("vars_desabilitadas_ast") or [])
+                if vars_ast_x:
+                    st.session_state["vars_desabilitadas_asterisco"] = sorted(set(vars_ast_x))
                 _integrar_dados_importados(df_x, modo_x, f"Excel ({arq_xlsx.name})", salvar_no_drive=salvar_drv_x)
                 st.rerun()
 
@@ -3741,12 +4169,30 @@ elif st.session_state["etapa"] == 3:
         if texto_sisren.strip():
             try:
                 df_raw = pd.read_csv(io.StringIO(texto_sisren.strip()), sep="\t", header=None, dtype=str)
+                primeira_linha_str = [str(x).strip() for x in df_raw.iloc[0].tolist()] if len(df_raw) > 0 else []
+                tem_cabecalho_colado = any(
+                    any(k in s.upper() for k in ("ENDERE", "VALOR UNIT", "AREA", "ÁREA", "BAIRRO"))
+                    for s in primeira_linha_str
+                )
+                vars_ast_coladas = []
+                if tem_cabecalho_colado and len(df_raw) > 1:
+                    for idx_h, h_txt in enumerate(primeira_linha_str):
+                        if h_txt.lstrip().startswith("*"):
+                            vars_ast_coladas.append(idx_h)
+                    df_raw = df_raw.iloc[1:].reset_index(drop=True)
+
                 col0_sample = df_raw.iloc[:5, 0].astype(str).str.replace("*", "", regex=False).str.strip()
                 tem_col_dado = col0_sample.str.isdigit().mean() >= 0.8
+                habilitado_series = pd.Series([True] * len(df_raw), index=df_raw.index)
                 if tem_col_dado:
-                    ignorar_desab = st.checkbox("Remover linhas desabilitadas (com '*' na coluna Dado)", value=True, key="wiz_ign_ast")
-                    if ignorar_desab:
-                        df_raw = df_raw[~df_raw.iloc[:, 0].astype(str).str.contains(r"\*", regex=True, na=False)].reset_index(drop=True)
+                    mask_ast = df_raw.iloc[:, 0].astype(str).str.contains(r"\*", regex=True, na=False)
+                    n_ast = int(mask_ast.sum())
+                    if n_ast > 0:
+                        st.info(
+                            f"📌 Detectados **{len(df_raw) - n_ast} dados habilitados** e **{n_ast} desabilitados com `*`** (padrão SisReN). "
+                            "Todos são preservados na coluna **`Habilitado`** para você poder respeitar os `*` ou deixar o robô testar habilitar/desabilitar."
+                        )
+                        habilitado_series = (~mask_ast).astype(bool)
 
                 opcoes_padrao = [
                     "Dado (Ignorar)", "Endereço", "Complemento", "Bairro", "Informante", "Telefone",
@@ -3757,7 +4203,7 @@ elif st.session_state["etapa"] == 3:
                     "Infra Lazer", "Idade Aparente", "Oferta/Transação",
                     "Valor Unitário (R$/m²)", "Outra / Ignorar",
                 ]
-                cols_texto = {"Dado (Ignorar)", "Endereço", "Complemento", "Bairro", "Informante", "Telefone", "Outra / Ignorar"}
+                cols_texto = {"Dado (Ignorar)", "Endereço", "Complemento", "Bairro", "Informante", "Telefone", "Outra / Ignorar", "Habilitado"}
                 offset = 1 if tem_col_dado else 0
                 nomes_cols = []
                 cols_map_ui = st.columns(min(4, df_raw.shape[1]))
@@ -3772,15 +4218,17 @@ elif st.session_state["etapa"] == 3:
                         idx_var = 6 + (ci - offset - 5)
                         default_name = opcoes_padrao[idx_var] if idx_var < len(opcoes_padrao) - 2 else "Outra / Ignorar"
                     default_idx = opcoes_padrao.index(default_name)
-                    amostra_v = str(df_raw.iloc[0, ci])[:20] if len(df_raw) > 0 else ""
+                    amostra_v = (primeira_linha_str[ci][:20] if tem_cabecalho_colado and ci < len(primeira_linha_str) else (str(df_raw.iloc[0, ci])[:20] if len(df_raw) > 0 else ""))
                     escolha = cols_map_ui[ci % len(cols_map_ui)].selectbox(
                         f"Col {ci + 1} ({amostra_v})", opcoes_padrao, index=default_idx, key=f"wiz_sis_c_{ci}"
                     )
                     nomes_cols.append(escolha)
 
+                vars_ast_nomes = [nomes_cols[i_a] for i_a in vars_ast_coladas if i_a < len(nomes_cols) and nomes_cols[i_a] not in cols_texto]
                 df_raw.columns = nomes_cols
                 cols_manter = [c for c in df_raw.columns if c not in ("Dado (Ignorar)", "Outra / Ignorar")]
                 df_limpo = df_raw[cols_manter].copy()
+                df_limpo["Habilitado"] = habilitado_series.values
                 for c in df_limpo.columns:
                     if c not in cols_texto:
                         df_limpo[c] = _normalizar_num_ptbr(df_limpo[c])
@@ -3799,6 +4247,8 @@ elif st.session_state["etapa"] == 3:
                     salvar_drv_s = st.checkbox("Também guardar estas amostras na Planilha-Mãe do Drive para o futuro", value=True, key="wiz_salva_drv_s")
 
                 if st.button("✅ Carregar Tabela do SisReN / SisDEA", type="primary", key="wiz_btn_sis"):
+                    if vars_ast_nomes:
+                        st.session_state["vars_desabilitadas_asterisco"] = sorted(set(vars_ast_nomes))
                     _integrar_dados_importados(df_limpo, modo_s, "SisReN/SisDEA", salvar_no_drive=salvar_drv_s)
                     st.rerun()
             except Exception as exc:
@@ -4294,18 +4744,36 @@ elif st.session_state["etapa"] == 4:
             st.session_state["etapa"] = 3
             st.rerun()
     else:
-        # Filtro opcional de bairros
-        col_bairro = next((c for c in df_base.columns if c.upper() == "BAIRRO"), None)
+        # Controle explícito dos dados marcados com '*' (Habilitado = False) na base
         df_trab = df_base.copy()
+        if "Habilitado" in df_trab.columns:
+            hab_mask = _parse_bool_habilitado(df_trab["Habilitado"])
+            n_hab_b = int(hab_mask.sum())
+            n_des_b = int((~hab_mask).sum())
+            if n_des_b > 0:
+                modo_ast_e4 = st.radio(
+                    f"📌 Sua base tem **{n_hab_b} dados habilitados** e **{n_des_b} desabilitados (`*`)**. Como deseja rodar o cálculo?",
+                    [
+                        f"🔒 Respeitar os `*` da base (usar apenas os {n_hab_b} habilitados)",
+                        f"🔓 Liberar todos os {len(df_trab)} dados para o robô testar habilitar/desabilitar",
+                    ],
+                    horizontal=True,
+                    key="wiz_modo_ast_e4",
+                )
+                if "Respeitar" in modo_ast_e4:
+                    df_trab = df_trab[hab_mask].copy()
+
+        # Filtro opcional de bairros
+        col_bairro = next((c for c in df_trab.columns if c.upper() == "BAIRRO"), None)
         if col_bairro:
-            bairros_disp = sorted(df_base[col_bairro].dropna().astype(str).unique().tolist())
+            bairros_disp = sorted(df_trab[col_bairro].dropna().astype(str).unique().tolist())
             bairros_sel = st.multiselect(
                 "Filtrar Bairros da Pesquisa (deixe vazio para usar todos):",
                 options=bairros_disp,
                 default=[],
             )
             if bairros_sel:
-                df_trab = df_base[df_base[col_bairro].astype(str).isin(bairros_sel)].copy()
+                df_trab = df_trab[df_trab[col_bairro].astype(str).isin(bairros_sel)].copy()
 
         # Colunas numéricas candidatas
         vars_candidatas = []
@@ -4336,12 +4804,12 @@ elif st.session_state["etapa"] == 4:
             )
             meta_sig_lbl = oa2.selectbox(
                 "Meta de Significância NBR:",
-                options=["Grau III (≤ 10%)", "Grau II (≤ 20%)", "Grau I (≤ 30%)"],
-                index=1,
+                options=["Grau III (≤ 9,9%)", "Grau II (≤ 20%)", "Grau I (≤ 29,9%)"],
+                index=0,
                 key="wiz_meta_sig_nbr",
-                help="Modelos com significância > 30% (fora da NBR 14.653-2) são automaticamente rejeitados.",
+                help="Modelos com significância > 29,9% (fora da NBR 14.653-2) são automaticamente rejeitados.",
             )
-            sig_limite_sel = 10.0 if "10%" in meta_sig_lbl else (20.0 if "20%" in meta_sig_lbl else 30.0)
+            sig_limite_sel = 9.9 if "9,9%" in meta_sig_lbl else (20.0 if "20%" in meta_sig_lbl else 29.9)
             min_v_auto = oa3.number_input("Mín. vars", min_value=1, max_value=max(1, len(vars_candidatas)), value=min(2, len(vars_candidatas)), step=1, key="wiz_auto_minv")
             max_v_auto = oa4.number_input("Máx. vars", min_value=int(min_v_auto), max_value=min(7, max(1, len(vars_candidatas))), value=min(5, max(int(min_v_auto), len(vars_candidatas))), step=1, key="wiz_auto_maxv")
 
@@ -4359,10 +4827,10 @@ elif st.session_state["etapa"] == 4:
                 key="wiz_auto_out",
             )
             max_desab_auto = ob3.slider(
-                "Máx. dados p/ desabilitar:",
+                "Máx. dados p/ desabilitar (até 35%):",
                 min_value=1,
-                max_value=12,
-                value=6,
+                max_value=20,
+                value=min(14, max(4, int(len(df_trab) * 0.30))),
                 step=1,
                 disabled=(not desab_dados_auto),
                 key="wiz_max_desab_auto",
@@ -4460,11 +4928,16 @@ elif st.session_state["etapa"] == 4:
         st.divider()
         st.subheader("🎛️ Ou selecione manualmente as variáveis do modelo")
 
+        vars_ast_desab = set(st.session_state.get("vars_desabilitadas_asterisco") or [])
+        if vars_ast_desab:
+            st.caption(f"📌 Variáveis detectadas com `*` (desabilitadas no SisReN): **{', '.join(sorted(vars_ast_desab))}** (mantidas desmarcadas por padrão).")
         default_vars = [v for v in st.session_state["vars_selecionadas"] if v in vars_candidatas]
         if not default_vars:
-            default_vars = vars_candidatas[: min(3, len(vars_candidatas))]
+            cands_ativos_ast = [v for v in vars_candidatas if v not in vars_ast_desab]
+            base_def = cands_ativos_ast if cands_ativos_ast else vars_candidatas
+            default_vars = base_def[: min(5, len(base_def))]
             if str(meta.get("tipologia", "")).strip().lower() == "casa":
-                var_t_def = next((v for v in vars_candidatas if _eh_variavel_terreno(v)), None)
+                var_t_def = next((v for v in base_def if _eh_variavel_terreno(v)), None)
                 if var_t_def and var_t_def not in default_vars:
                     default_vars.append(var_t_def)
 
@@ -4524,13 +4997,14 @@ elif st.session_state["etapa"] == 4:
             if not vars_sel:
                 st.error("Selecione ao menos 1 variável independente.")
             else:
-                with st.spinner("Testando transformações, AICc, FIV, Shapiro-Wilk, Breusch-Pagan, Cook e Moran's I..."):
-                    res = rodar_simulacao_cientifica(
+                with st.spinner("Testando transformações SisReN (x, ln(x), 1/x, x²), FIV, Shapiro-Wilk, Breusch-Pagan e IC 80%..."):
+                    res = _construir_resultado_sisren(
                         df_base=df_trab,
                         vars_x=vars_sel,
                         col_y=col_vu,
                         avaliando=av_valores,
                         modo=st.session_state["modo_software"],
+                        sig_limite=9.9,
                     )
                 st.session_state["ultimo_resultado"] = res
                 st.session_state["ultimo_col_y"] = col_vu
@@ -4636,12 +5110,13 @@ elif st.session_state["etapa"] == 5:
                     if c_r in df_full_re.columns:
                         df_full_re[c_r] = _normalizar_num_ptbr(df_full_re[c_r])
                 with st.spinner("Recalculando com todos os dados reabilitados..."):
-                    res_re = rodar_simulacao_cientifica(
+                    res_re = _construir_resultado_sisren(
                         df_base=df_full_re,
                         vars_x=res["vars_ativas"],
                         col_y=st.session_state["ultimo_col_y"],
                         avaliando=st.session_state["av_valores_vars"],
                         modo=modo_sw,
+                        sig_limite=9.9,
                     )
                 st.session_state["ultimo_resultado"] = res_re
                 st.session_state["ultimo_df_trab"] = df_full_re.copy()
@@ -4664,9 +5139,9 @@ elif st.session_state["etapa"] == 5:
                     av_sub=dict(st.session_state["av_valores_vars"]),
                     modo_sw=modo_sw,
                     res_inicial=res,
-                    max_desab=8,
+                    max_desab=14,
                     sig_limite=sig_meta_alvo,
-                    max_testes_por_passo=6,
+                    max_testes_por_passo=8,
                 )
             if not cands_same:
                 return None, "Desabilitar dados isolados não reduziu a significância mantendo exatamente essas variáveis."
@@ -4728,8 +5203,8 @@ elif st.session_state["etapa"] == 5:
                         min_vars=min(2, len(vars_cand_e5)),
                         max_vars=min(5, len(vars_cand_e5)),
                         permitir_desabilitar_dados=True,
-                        max_dados_desab=8,
-                        sig_limite=20.0,
+                        max_dados_desab=14,
+                        sig_limite=9.9,
                         exigir_var_terreno=eh_casa_e5,
                     )
                 if top_fix:
@@ -4791,12 +5266,13 @@ elif st.session_state["etapa"] == 5:
                 novas_vars = [v for v in res["vars_ativas"] if v != var_pior_sig]
                 novos_av = {k: v for k, v in st.session_state["av_valores_vars"].items() if k != var_pior_sig}
                 with st.spinner(f"Recalculando modelo sem {var_pior_sig}..."):
-                    res_novo = rodar_simulacao_cientifica(
+                    res_novo = _construir_resultado_sisren(
                         df_base=st.session_state["ultimo_df_trab"],
                         vars_x=novas_vars,
                         col_y=st.session_state["ultimo_col_y"],
                         avaliando=novos_av,
                         modo=modo_sw,
+                        sig_limite=9.9,
                     )
                 st.session_state["vars_selecionadas"] = novas_vars
                 st.session_state["av_valores_vars"] = novos_av
