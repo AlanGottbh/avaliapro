@@ -5012,7 +5012,7 @@ elif st.session_state["etapa"] == 2:
         tipos = ["Casa", "Apto", "Lote", "Comercial"]
         idx_tip = tipos.index(meta["tipologia"]) if meta["tipologia"] in tipos else 0
         meta["tipologia"] = c3.selectbox("Tipologia", tipos, index=idx_tip)
-        meta["area_principal"] = c4.number_input("Área Principal (m²)", min_value=1.0, value=float(meta["area_principal"]), step=1.0)
+        meta["area_principal"] = c4.number_input("Área Principal (m²)", min_value=1.0, value=max(1.0, float(meta.get("area_principal") or 100.0)), step=1.0)
 
         if eh_capital_brasil(meta["cidade"]):
             meta["regiao"] = st.text_input(
@@ -6313,6 +6313,22 @@ elif st.session_state["etapa"] == 4:
                 vars_candidatas.append(c)
         df_trab[col_vu] = _normalizar_num_ptbr(df_trab[col_vu])
 
+        if len(vars_candidatas) == 0:
+            st.error(
+                f"🚫 **Nenhuma variável independente numérica válida foi encontrada na base filtrada ({len(df_trab)} linha(s) ativa(s)).**  \n"
+                "Para entrar no modelo, uma variável precisa ter pelo menos **3 dados numéricos preenchidos** e **2 valores diferentes**."
+            )
+            st.info(
+                "🔎 **O que costuma causar isso:**  \n"
+                "• Filtro de bairro acima deixou menos de 3 imóveis ativos (limpe o filtro de bairros);  \n"
+                "• A opção **Respeitar os `*`** deixou menos de 3 dados habilitados (mude para **Liberar todos os dados**);  \n"
+                "• As colunas numéricas (Área, Padrão, Conservação, Setor, etc.) ainda estão vazias ou com um único valor igual em todas as linhas."
+            )
+            if st.button("⬅️ Voltar para Base de Pesquisa (Etapa 3)", type="primary", key="e4_back_no_vars"):
+                st.session_state["etapa"] = 3
+                st.rerun()
+            st.stop()
+
         # ==============================================================
         # AUTO-MODELAGEM: RODAR VÁRIAS SIMULAÇÕES E SUGERIR MELHORES MODELOS
         # ==============================================================
@@ -6337,8 +6353,32 @@ elif st.session_state["etapa"] == 4:
                 help="Modelos com significância > 29,9% (fora da NBR 14.653-2) são automaticamente rejeitados.",
             )
             sig_limite_sel = 9.9 if "9,9%" in meta_sig_lbl else (20.0 if "20%" in meta_sig_lbl else 29.9)
-            min_v_auto = oa3.number_input("Mín. vars", min_value=1, max_value=max(1, len(vars_candidatas)), value=min(2, len(vars_candidatas)), step=1, key="wiz_auto_minv")
-            max_v_auto = oa4.number_input("Máx. vars", min_value=int(min_v_auto), max_value=min(7, max(1, len(vars_candidatas))), value=min(5, max(int(min_v_auto), len(vars_candidatas))), step=1, key="wiz_auto_maxv")
+
+            max_lim_vars = min(7, max(1, len(vars_candidatas)))
+            val_min_def = max(1, min(2, max_lim_vars))
+            if "wiz_auto_minv" in st.session_state:
+                st.session_state["wiz_auto_minv"] = max(1, min(int(st.session_state["wiz_auto_minv"]), max_lim_vars))
+            min_v_auto = oa3.number_input(
+                "Mín. vars",
+                min_value=1,
+                max_value=max_lim_vars,
+                value=val_min_def,
+                step=1,
+                key="wiz_auto_minv",
+            )
+
+            min_para_max = int(min_v_auto)
+            val_max_def = max(min_para_max, min(5, max_lim_vars))
+            if "wiz_auto_maxv" in st.session_state:
+                st.session_state["wiz_auto_maxv"] = max(min_para_max, min(int(st.session_state["wiz_auto_maxv"]), max_lim_vars))
+            max_v_auto = oa4.number_input(
+                "Máx. vars",
+                min_value=min_para_max,
+                max_value=max_lim_vars,
+                value=val_max_def,
+                step=1,
+                key="wiz_auto_maxv",
+            )
 
             eh_casa_av = str(meta.get("tipologia", "")).strip().lower() == "casa"
             ob1, ob2, ob3 = st.columns([1.4, 1.3, 1.1])
