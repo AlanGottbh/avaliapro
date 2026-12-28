@@ -94,6 +94,50 @@ st.markdown(
 COLUNAS_ID_SISREN = ["Endereço", "Complemento", "Bairro", "Informante", "Telefone"]
 PASTA_DRIVE_PADRAO = "AvaliaPro_Bases"
 PASTA_CALCULOS_LAUDOS = "Calculos_Laudos"
+PASTA_BASES_MESCLADAS = "_Bases_Mescladas"
+ARQ_TABELA_SETOR_DRIVE = "Tabela_Setor_Urbano_Bairros.xlsx"
+
+ESCALA_SETOR_URBANO_CRITERIOS = {
+    5: ("Alto", "Polos econômicos, alto padrão, comércio em expansão, total autonomia, excelente infraestrutura e serviços."),
+    4: ("Médio-Alto", "Alto padrão residencial ou forte comércio local/logístico, adensamento urbano, alta autonomia e acesso estratégico."),
+    3: ("Médio", "Bairros tradicionais e consolidados, estrutura consolidada, comércio de conveniência e predominância residencial."),
+    2: ("Médio-Baixo", "Loteamentos, expansões recentes ou áreas periféricas, infraestrutura básica, perfil bairro-dormitório com dependência comercial."),
+    1: ("Baixo", "Áreas com vulnerabilidade social/urbana severa, ocupações irregulares ou déficit de saneamento e equipamentos."),
+}
+
+# Tabela semente oficial (baseada na planilha Setor Urbano Cidades Vale do Aço.xlsx)
+TABELA_SETOR_URBANO_SEMENTE = [
+    # Coronel Fabriciano
+    {"Cidade": "Coronel Fabriciano", "Bairro": "Centro", "Setor": 5, "Nivel": "Alto", "Origem": "Tabela Oficial"},
+    {"Cidade": "Coronel Fabriciano", "Bairro": "Giovannini", "Setor": 5, "Nivel": "Alto", "Origem": "Tabela Oficial"},
+    {"Cidade": "Coronel Fabriciano", "Bairro": "Amaro Lanari", "Setor": 4, "Nivel": "Médio-Alto", "Origem": "Tabela Oficial"},
+    {"Cidade": "Coronel Fabriciano", "Bairro": "Santa Helena", "Setor": 4, "Nivel": "Médio-Alto", "Origem": "Tabela Oficial"},
+    {"Cidade": "Coronel Fabriciano", "Bairro": "Caladinho", "Setor": 4, "Nivel": "Médio-Alto", "Origem": "Tabela Oficial"},
+    {"Cidade": "Coronel Fabriciano", "Bairro": "Aldeia do Lago", "Setor": 4, "Nivel": "Médio-Alto", "Origem": "Tabela Oficial"},
+    {"Cidade": "Coronel Fabriciano", "Bairro": "Belvedere", "Setor": 3, "Nivel": "Médio", "Origem": "Tabela Oficial"},
+    {"Cidade": "Coronel Fabriciano", "Bairro": "Res. Belvedere", "Setor": 3, "Nivel": "Médio", "Origem": "Tabela Oficial"},
+    {"Cidade": "Coronel Fabriciano", "Bairro": "Mangueiras", "Setor": 3, "Nivel": "Médio", "Origem": "Tabela Oficial"},
+    {"Cidade": "Coronel Fabriciano", "Bairro": "Floresta", "Setor": 3, "Nivel": "Médio", "Origem": "Tabela Oficial"},
+    {"Cidade": "Coronel Fabriciano", "Bairro": "Santa Cruz", "Setor": 3, "Nivel": "Médio", "Origem": "Tabela Oficial"},
+    {"Cidade": "Coronel Fabriciano", "Bairro": "Nova Tijuca", "Setor": 2, "Nivel": "Médio-Baixo", "Origem": "Tabela Oficial"},
+    {"Cidade": "Coronel Fabriciano", "Bairro": "Res. Pomar", "Setor": 2, "Nivel": "Médio-Baixo", "Origem": "Tabela Oficial"},
+    {"Cidade": "Coronel Fabriciano", "Bairro": "Recanto Verde", "Setor": 2, "Nivel": "Médio-Baixo", "Origem": "Tabela Oficial"},
+    {"Cidade": "Coronel Fabriciano", "Bairro": "São Vicente", "Setor": 2, "Nivel": "Médio-Baixo", "Origem": "Tabela Oficial"},
+    {"Cidade": "Coronel Fabriciano", "Bairro": "Santa Terezinha II", "Setor": 1, "Nivel": "Baixo", "Origem": "Tabela Oficial"},
+    # Santana do Paraíso
+    {"Cidade": "Santana do Paraíso", "Bairro": "Cidade Nova", "Setor": 5, "Nivel": "Alto", "Origem": "Tabela Oficial"},
+    {"Cidade": "Santana do Paraíso", "Bairro": "Res. Bethânia", "Setor": 4, "Nivel": "Médio-Alto", "Origem": "Tabela Oficial"},
+    {"Cidade": "Santana do Paraíso", "Bairro": "Parque Caravelas", "Setor": 4, "Nivel": "Médio-Alto", "Origem": "Tabela Oficial"},
+    {"Cidade": "Santana do Paraíso", "Bairro": "Parque Veneza", "Setor": 4, "Nivel": "Médio-Alto", "Origem": "Tabela Oficial"},
+    {"Cidade": "Santana do Paraíso", "Bairro": "Jardim Vitória", "Setor": 3, "Nivel": "Médio", "Origem": "Tabela Oficial"},
+    {"Cidade": "Santana do Paraíso", "Bairro": "Bom Pastor", "Setor": 3, "Nivel": "Médio", "Origem": "Tabela Oficial"},
+    {"Cidade": "Santana do Paraíso", "Bairro": "Res. Bethânia Paraíso", "Setor": 3, "Nivel": "Médio", "Origem": "Tabela Oficial"},
+    {"Cidade": "Santana do Paraíso", "Bairro": "Bairro Industrial", "Setor": 3, "Nivel": "Médio", "Origem": "Tabela Oficial"},
+    {"Cidade": "Santana do Paraíso", "Bairro": "Residencial Paraíso", "Setor": 3, "Nivel": "Médio", "Origem": "Tabela Oficial"},
+    {"Cidade": "Santana do Paraíso", "Bairro": "Jardim Vitória II", "Setor": 2, "Nivel": "Médio-Baixo", "Origem": "Tabela Oficial"},
+    {"Cidade": "Santana do Paraíso", "Bairro": "Res. Bom Pastor", "Setor": 2, "Nivel": "Médio-Baixo", "Origem": "Tabela Oficial"},
+    {"Cidade": "Santana do Paraíso", "Bairro": "Expansão do Res. Bethânia", "Setor": 2, "Nivel": "Médio-Baixo", "Origem": "Tabela Oficial"},
+]
 
 ESCALAS_CAIXA_DESC = {
     "PADRAO": {
@@ -105,8 +149,8 @@ ESCALAS_CAIXA_DESC = {
         4: "Reparos Simples", 5: "Bom", 6: "Novo / Reformado",
     },
     "SETOR": {
-        1: "Baixo", 2: "Médio-Baixo", 3: "Médio Consolidado",
-        4: "Médio-Alto", 5: "Alto Padrão",
+        1: "Baixo", 2: "Médio-Baixo", 3: "Médio",
+        4: "Médio-Alto", 5: "Alto",
     },
     "VARANDA": {0: "Sem varanda", 1: "Comum", 2: "Gourmet"},
     "LAZER": {1: "Sem lazer", 2: "Básica", 3: "Básica + Piscina"},
@@ -680,6 +724,13 @@ def _explicar_indice_variavel(nome_var, valor):
         ("OFERTA", "OFERTA"),
         ("TRANSA", "OFERTA"),
     ]
+    # Se Setor Urbano estiver em modo "Por Cidade", exibe o nome da cidade correspondente
+    if "SETOR" in nome_up and st.session_state.get("modo_setor_urbano") == "Por Cidade":
+        mapa_cid_s = st.session_state.get("mapa_setor_cidades") or {}
+        cids_match = [c_k for c_k, v_k in mapa_cid_s.items() if abs(float(v_k) - float(valor)) < 1e-6]
+        if cids_match:
+            return f"{nome_var} {val_fmt} ({' / '.join(cids_match)})"
+
     for trecho, chave in mapa_chaves:
         if trecho in nome_up and val_int is not None and val_int in ESCALAS_CAIXA_DESC[chave]:
             desc = ESCALAS_CAIXA_DESC[chave][val_int]
@@ -1032,6 +1083,393 @@ def _append_rastreio(atual, novo_trecho):
     if novo_trecho in a:
         return a
     return f"{a} | {novo_trecho}"
+
+
+def _norm_cidade_setor(cidade):
+    """Normaliza nome de cidade para cruzamento da tabela de Setor Urbano (inclui abreviações como Cel. Fabriciano)."""
+    t = _norm_cmp_texto(cidade)
+    t = re.sub(r"\bcel\.?\b", "coronel", t)
+    t = re.sub(r"\bbh\b", "belo horizonte", t)
+    t = re.sub(r"\brj\b", "rio de janeiro", t)
+    return re.sub(r"\s+", " ", t).strip()
+
+
+def _norm_bairro_setor(bairro):
+    """
+    Normaliza nome de bairro preservando qualificadores distintivos (II, Paraíso, Residencial, Expansão)
+    enquanto unifica grafias equivalentes (Bethânia/Betania, Jardin/Jardim, Res./Residencial, Caravela/Caravelas).
+    """
+    t = unicodedata.normalize("NFKD", str(bairro or "")).encode("ascii", "ignore").decode("ascii").lower().strip()
+    t = re.sub(r"\.{2,}", "", t)
+    t = re.sub(r"[.,;/\-]+", " ", t)
+    t = re.sub(r"\s+", " ", t).strip()
+    if not t or t in ("nan", "none"):
+        return ""
+    t = re.sub(r"^bairro\s+", "", t)
+    t = re.sub(r"\bres\b", "residencial", t)
+    t = re.sub(r"\bpq\b", "parque", t)
+    t = re.sub(r"\bjd\b", "jardim", t)
+    t = re.sub(r"\bjardin\b", "jardim", t)
+    t = re.sub(r"\bbethania\b", "betania", t)
+    t = re.sub(r"\bcaravelas\b", "caravela", t)
+    t = re.sub(r"\bpar\b$", "paraiso", t)
+    t = re.sub(r"\b2\b", "ii", t)
+    t = re.sub(r"\b3\b", "iii", t)
+    return re.sub(r"\s+", " ", t).strip()
+
+
+def obter_tabela_setor_padrao_df():
+    """Retorna DataFrame inicial com a tabela oficial de Setor Urbano por Bairro."""
+    return pd.DataFrame(TABELA_SETOR_URBANO_SEMENTE)
+
+
+def importar_excel_setor_urbano(file_or_bytes):
+    """
+    Importa planilha de Setor Urbano por Bairro em qualquer um dos 2 formatos:
+      A) Formato oficial por abas (ex.: 'Setor Urbano Cidades Vale do Aço.xlsx', com colunas Setor + Bairros Classificados);
+      B) Formato plano (colunas Cidade, Bairro, Setor, Nivel, Origem).
+    """
+    xls = pd.ExcelFile(file_or_bytes)
+    registros = []
+    for sh in xls.sheet_names:
+        df_sh = pd.read_excel(xls, sheet_name=sh)
+        df_sh.columns = [str(c).strip() for c in df_sh.columns]
+
+        col_cid = next((c for c in df_sh.columns if "cidade" in c.lower() or "municip" in c.lower()), None)
+        col_bai_list = next((c for c in df_sh.columns if "bairros" in c.lower() or "classificad" in c.lower()), None)
+        col_bai_one = next((c for c in df_sh.columns if c.lower() == "bairro"), None)
+        col_set = next((c for c in df_sh.columns if "setor" in c.lower()), None)
+        col_niv = next((c for c in df_sh.columns if "nivel" in _norm_colname(c)), None)
+        col_ori = next((c for c in df_sh.columns if "origem" in c.lower()), None)
+
+        if not col_set:
+            continue
+
+        if col_bai_one and col_cid:
+            for _, r in df_sh.iterrows():
+                b_txt = str(r.get(col_bai_one) or "").strip()
+                c_txt = str(r.get(col_cid) or "").strip()
+                s_val = _parse_float_seguro(r.get(col_set))
+                if not b_txt or b_txt.lower() in ("nan", "none") or s_val is None:
+                    continue
+                s_int = max(1, min(5, int(round(s_val))))
+                niv = str(r.get(col_niv) or ESCALA_SETOR_URBANO_CRITERIOS[s_int][0]).strip()
+                ori = str(r.get(col_ori) or "Tabela Salva").strip()
+                registros.append({"Cidade": c_txt, "Bairro": b_txt, "Setor": s_int, "Nivel": niv, "Origem": ori})
+        elif col_bai_list:
+            cid_nome = sh.strip()
+            if _norm_cidade_setor(cid_nome) == "coronel fabriciano":
+                cid_nome = "Coronel Fabriciano"
+            elif _norm_cidade_setor(cid_nome) == "santana do paraiso":
+                cid_nome = "Santana do Paraíso"
+            for _, r in df_sh.iterrows():
+                s_val = _parse_float_seguro(r.get(col_set))
+                b_raw = str(r.get(col_bai_list) or "").strip()
+                if s_val is None or not b_raw or b_raw.lower() in ("nan", "none") or b_raw.startswith("("):
+                    continue
+                s_int = max(1, min(5, int(round(s_val))))
+                niv = str(r.get(col_niv) or ESCALA_SETOR_URBANO_CRITERIOS[s_int][0]).strip()
+                for b_item in re.split(r"[,;]+", b_raw):
+                    b_clean = b_item.strip()
+                    if b_clean and not b_clean.startswith("("):
+                        registros.append({
+                            "Cidade": cid_nome,
+                            "Bairro": b_clean,
+                            "Setor": s_int,
+                            "Nivel": niv,
+                            "Origem": "Planilha Oficial",
+                        })
+
+    if not registros:
+        return pd.DataFrame(columns=["Cidade", "Bairro", "Setor", "Nivel", "Origem"])
+    return _mesclar_tabelas_setor(pd.DataFrame(registros), pd.DataFrame(columns=["Cidade", "Bairro", "Setor", "Nivel", "Origem"]))
+
+
+def _mesclar_tabelas_setor(df_atual, df_novos):
+    """Mescla duas tabelas de Setor Urbano por (Cidade normalizada, Bairro normalizado), prevalecendo o mais recente."""
+    cols = ["Cidade", "Bairro", "Setor", "Nivel", "Origem"]
+    partes = []
+    for d in (df_atual, df_novos):
+        if d is not None and len(d) > 0:
+            p = d.copy()
+            for c in cols:
+                if c not in p.columns:
+                    p[c] = ""
+            partes.append(p[cols])
+    if not partes:
+        return pd.DataFrame(columns=cols)
+    df_all = pd.concat(partes, ignore_index=True)
+    df_all["Setor"] = pd.to_numeric(df_all["Setor"], errors="coerce")
+    df_all = df_all[df_all["Setor"].notna() & df_all["Bairro"].astype(str).str.strip().ne("")].copy()
+    df_all["Setor"] = df_all["Setor"].round().clip(1, 5).astype(int)
+    df_all["Nivel"] = df_all["Setor"].map(lambda s: ESCALA_SETOR_URBANO_CRITERIOS.get(int(s), ("Médio", ""))[0])
+    df_all["_kc"] = df_all["Cidade"].apply(_norm_cidade_setor)
+    df_all["_kb"] = df_all["Bairro"].apply(_norm_bairro_setor)
+    df_all = df_all.drop_duplicates(subset=["_kc", "_kb"], keep="last").drop(columns=["_kc", "_kb"])
+    return df_all.sort_values(["Cidade", "Setor", "Bairro"], ascending=[True, False, True]).reset_index(drop=True)
+
+
+def buscar_setor_bairro_na_tabela(df_tabela, cidade, bairro):
+    """
+    Procura o Setor Urbano (1 a 5) de um bairro na tabela oficial/salva.
+    Respeita rigorosamente qualificadores distintivos (ex.: 'Jardim Vitória II' != 'Jardim Vitória',
+    'Res. Bom Pastor' != 'Bom Pastor', 'Res. Bethânia Paraíso' != 'Res. Bethânia').
+    """
+    if df_tabela is None or len(df_tabela) == 0:
+        return None, ""
+    bn = _norm_bairro_setor(bairro)
+    if not bn:
+        return None, ""
+    cn = _norm_cidade_setor(cidade)
+
+    if cn:
+        sub = df_tabela[df_tabela["Cidade"].apply(_norm_cidade_setor) == cn]
+        if len(sub) == 0:
+            sub = df_tabela
+    else:
+        sub = df_tabela
+
+    # 1) Correspondência exata após normalização
+    for _, row in sub.iterrows():
+        if _norm_bairro_setor(row["Bairro"]) == bn:
+            return int(row["Setor"]), str(row["Bairro"])
+
+    # 2) Correspondência fuzzy segura (tolera erro de digitação ou truncamento sem confundir qualificadores)
+    from difflib import SequenceMatcher
+    quals = {"ii", "iii", "iv", "residencial", "expansao", "paraiso"}
+    toks_b = set(bn.split())
+    quals_b = toks_b & quals
+
+    melhor = None
+    for _, row in sub.iterrows():
+        ref_n = _norm_bairro_setor(row["Bairro"])
+        if not ref_n:
+            continue
+        toks_r = set(ref_n.split())
+        quals_r = toks_r & quals
+        if quals_b != quals_r:
+            if not (len(bn) >= 12 and ref_n.startswith(bn)):
+                continue
+        if len(bn) >= 10 and ref_n.startswith(bn):
+            ratio = 0.96
+        else:
+            ratio = SequenceMatcher(None, bn, ref_n).ratio()
+        if ratio >= 0.86 and (melhor is None or ratio > melhor[0]):
+            melhor = (ratio, int(row["Setor"]), str(row["Bairro"]))
+
+    if melhor is not None:
+        return melhor[1], melhor[2]
+    return None, ""
+
+
+def classificar_bairros_desconhecidos_ia(api_key, cidade, bairros_novos, df_tabela_ref):
+    """
+    Usa o Gemini + Google Search para classificar bairros que ainda NÃO estão na tabela oficial
+    seguindo exatamente a escala 1 a 5 (Alto, Médio-Alto, Médio, Médio-Baixo, Baixo) calibrada
+    pelos bairros já classificados na mesma cidade.
+    """
+    if not api_key or not bairros_novos:
+        return []
+
+    cn = _norm_cidade_setor(cidade)
+    sub_ref = df_tabela_ref[df_tabela_ref["Cidade"].apply(_norm_cidade_setor) == cn] if (df_tabela_ref is not None and len(df_tabela_ref) > 0 and cn) else pd.DataFrame()
+    ancoras_txt = ""
+    if len(sub_ref) > 0:
+        linhas_a = [f"  - Setor {int(r['Setor'])} ({r['Nivel']}): {r['Bairro']}" for _, r in sub_ref.iterrows()]
+        ancoras_txt = "BAIRROS JÁ CLASSIFICADOS NESTA CIDADE (USE COMO CALIBRAÇÃO):\n" + "\n".join(linhas_a)
+
+    prompt_set = f"""
+Você é um Engenheiro de Avaliações (ABNT NBR 14.653-2 / CAIXA).
+Classifique os bairros abaixo da cidade de **{cidade or 'cidade informada'}** na escala oficial de **Setor Urbano (1 a 5)**, atribuindo **UM ÚNICO SETOR POR BAIRRO** (todo o bairro recebe o mesmo índice):
+
+ESCALA OFICIAL OBRIGATÓRIA:
+- `5` (Alto): Polos econômicos, alto padrão, comércio em expansão, total autonomia, excelente infraestrutura e serviços.
+- `4` (Médio-Alto): Alto padrão residencial ou eixos de forte comércio local/logístico, adensamento urbano, alta autonomia, acesso estratégico.
+- `3` (Médio): Bairros tradicionais e consolidados, estrutura consolidada, comércio de conveniência, predominância residencial.
+- `2` (Médio-Baixo): Loteamentos, expansões recentes ou áreas periféricas, infraestrutura básica, perfil bairro-dormitório com dependência comercial.
+- `1` (Baixo): Áreas com vulnerabilidade social/urbana severa, ocupações irregulares ou déficit de saneamento básico e equipamentos.
+
+{ancoras_txt}
+
+BAIRROS PARA CLASSIFICAR AGORA (use busca web/conhecimento urbano local para diferenciar corretamente cada bairro):
+{json.dumps(bairros_novos, ensure_ascii=False)}
+
+Retorne SOMENTE um bloco JSON válido delimitado por ```json e ```:
+```json
+{{
+  "classificacoes": [
+    {{"Bairro": "Nome exato do bairro", "Setor": 3, "Justificativa": "Resumo curto do perfil urbano"}}
+  ]
+}}
+```
+"""
+    try:
+        resp, _, _, _ = _chamar_gemini_inteligente(
+            api_key=api_key,
+            contents=prompt_set,
+            tipo_tarefa="profundo",
+            usar_web=True,
+            temperature=0.1,
+        )
+        dados = _extrair_json_bloco(getattr(resp, "text", "") or "")
+        out = []
+        for it in (dados.get("classificacoes") or []):
+            b_n = str(it.get("Bairro") or "").strip()
+            s_v = _parse_float_seguro(it.get("Setor"))
+            if b_n and s_v is not None:
+                s_i = max(1, min(5, int(round(s_v))))
+                out.append({
+                    "Cidade": cidade or "Geral",
+                    "Bairro": b_n,
+                    "Setor": s_i,
+                    "Nivel": ESCALA_SETOR_URBANO_CRITERIOS[s_i][0],
+                    "Origem": "IA (Escala Oficial 1–5)",
+                })
+        return out
+    except Exception:
+        return []
+
+
+def padronizar_setor_urbano_por_bairro(
+    df_in,
+    df_tabela_setor,
+    cidade_padrao="",
+    api_key="",
+    usar_ia_novos=True,
+    sobrescrever_existentes=True,
+):
+    """
+    Aplica a regra de 1 Setor Urbano por Bairro em TODA a planilha (inclusive nos dados que já existem!):
+      1) Se o bairro já está na tabela oficial/salva -> aplica o setor oficial em todas as linhas do bairro;
+      2) Se o bairro ainda NÃO está na tabela -> pede para a IA classificar 1 setor único (1 a 5) na escala oficial
+         (ou usa a moda/mediana do bairro se offline), salva na tabela e aplica em todas as linhas do bairro.
+    Retorna: (df_ajustado, df_tabela_atualizada, resumo_dict)
+    """
+    if df_in is None or len(df_in) == 0:
+        return df_in, df_tabela_setor, {"ajustados": 0, "bairros_tabela": 0, "bairros_ia": 0, "bairros_resumo": []}
+
+    df = df_in.copy()
+    if "Setor Urbano" not in df.columns:
+        df["Setor Urbano"] = np.nan
+    if "Bairro" not in df.columns:
+        return df, df_tabela_setor, {"ajustados": 0, "bairros_tabela": 0, "bairros_ia": 0, "bairros_resumo": []}
+
+    tab = df_tabela_setor.copy() if (df_tabela_setor is not None and len(df_tabela_setor) > 0) else obter_tabela_setor_padrao_df()
+
+    grupos = {}
+    for idx, row in df.iterrows():
+        b_raw = str(row.get("Bairro") or "").strip()
+        if not b_raw or b_raw.lower() in ("nan", "none"):
+            continue
+        c_raw = str(row.get("Cidade") or cidade_padrao or "").strip()
+        if c_raw.lower() in ("nan", "none"):
+            c_raw = cidade_padrao or "Geral"
+        key = (_norm_cidade_setor(c_raw), _norm_bairro_setor(b_raw))
+        if not key[1]:
+            continue
+        if key not in grupos:
+            grupos[key] = {"cidade": c_raw, "bairro": b_raw, "idxs": []}
+        grupos[key]["idxs"].append(idx)
+
+    resolvidos = {}
+    desconhecidos_por_cid = {}
+
+    for key, info in grupos.items():
+        s_hit, b_ref = buscar_setor_bairro_na_tabela(tab, info["cidade"], info["bairro"])
+        if s_hit is not None:
+            resolvidos[key] = (s_hit, f"Tabela Oficial ({b_ref})")
+        else:
+            desconhecidos_por_cid.setdefault(info["cidade"], []).append((key[0], key[1], info["bairro"]))
+
+    novos_tab_rows = []
+    bairros_ia_cnt = 0
+    for cid_lbl, lista_desc in desconhecidos_por_cid.items():
+        nomes_b = [x[2] for x in lista_desc]
+        classifs_ia = []
+        if usar_ia_novos and api_key:
+            classifs_ia = classificar_bairros_desconhecidos_ia(api_key, cid_lbl, nomes_b, tab)
+            if classifs_ia:
+                novos_tab_rows.extend(classifs_ia)
+
+        mapa_ia = {_norm_bairro_setor(it["Bairro"]): int(it["Setor"]) for it in classifs_ia}
+        for cn, bn, b_lbl in lista_desc:
+            if bn in mapa_ia:
+                resolvidos[(cn, bn)] = (mapa_ia[bn], "IA (Escala 1–5)")
+                bairros_ia_cnt += 1
+            else:
+                idxs_g = grupos[(cn, bn)]["idxs"]
+                vals_ex = pd.to_numeric(_normalizar_num_ptbr(df.loc[idxs_g, "Setor Urbano"]), errors="coerce").dropna()
+                if len(vals_ex) > 0:
+                    modas = vals_ex.round().clip(1, 5).mode()
+                    s_fb = int(modas.iloc[0]) if len(modas) > 0 else int(round(float(vals_ex.median())))
+                else:
+                    s_fb = 3
+                resolvidos[(cn, bn)] = (s_fb, "Moda da Base (revisar)")
+                novos_tab_rows.append({
+                    "Cidade": cid_lbl or "Geral",
+                    "Bairro": b_lbl,
+                    "Setor": s_fb,
+                    "Nivel": ESCALA_SETOR_URBANO_CRITERIOS[s_fb][0],
+                    "Origem": "Moda da Base",
+                })
+
+    if novos_tab_rows:
+        tab = _mesclar_tabelas_setor(tab, pd.DataFrame(novos_tab_rows))
+
+    n_ajustados = 0
+    resumo_bairros = []
+    for key, info in grupos.items():
+        if key not in resolvidos:
+            continue
+        s_final, ori_lbl = resolvidos[key]
+        vals_antes = pd.to_numeric(_normalizar_num_ptbr(df.loc[info["idxs"], "Setor Urbano"]), errors="coerce")
+        unicos_antes = sorted({int(round(v)) for v in vals_antes.dropna().tolist()})
+        alterou_neste = 0
+        for idx_r in info["idxs"]:
+            v_old = pd.to_numeric(_normalizar_num_ptbr(pd.Series([df.at[idx_r, "Setor Urbano"]])), errors="coerce").iloc[0]
+            if sobrescrever_existentes or pd.isna(v_old):
+                if pd.isna(v_old) or abs(float(v_old) - float(s_final)) > 1e-6:
+                    df.at[idx_r, "Setor Urbano"] = float(s_final)
+                    n_ajustados += 1
+                    alterou_neste += 1
+                    if "Rastreio_Detetive" in df.columns:
+                        nota_s = f"Setor Urbano ajustado p/ {s_final} ({ori_lbl})"
+                        df.at[idx_r, "Rastreio_Detetive"] = _append_rastreio(df.at[idx_r, "Rastreio_Detetive"], nota_s)
+
+        resumo_bairros.append({
+            "Cidade": info["cidade"],
+            "Bairro": info["bairro"],
+            "Amostras": len(info["idxs"]),
+            "Antes": ", ".join(str(x) for x in unicos_antes) if unicos_antes else "Vazio",
+            "Setor Aplicado": s_final,
+            "Nível": ESCALA_SETOR_URBANO_CRITERIOS[s_final][0],
+            "Alteradas": alterou_neste,
+            "Origem": ori_lbl,
+        })
+
+    resumo = {
+        "ajustados": n_ajustados,
+        "bairros_tabela": sum(1 for v in resolvidos.values() if "Tabela" in v[1]),
+        "bairros_ia": bairros_ia_cnt,
+        "bairros_resumo": sorted(resumo_bairros, key=lambda x: (x["Cidade"], -x["Setor Aplicado"], x["Bairro"])),
+    }
+    return df, tab, resumo
+
+
+def detectar_inconsistencias_setor_bairro(df_in):
+    """Retorna lista de bairros que possuem mais de um valor de Setor Urbano na mesma planilha (ex.: 3 a 5)."""
+    if df_in is None or len(df_in) == 0 or "Bairro" not in df_in.columns or "Setor Urbano" not in df_in.columns:
+        return []
+    df = df_in.copy()
+    df["_bn"] = df["Bairro"].apply(_norm_bairro_setor)
+    df["_sn"] = _normalizar_num_ptbr(df["Setor Urbano"])
+    incons = []
+    for bn, grp in df[df["_bn"].ne("") & df["_sn"].notna()].groupby("_bn"):
+        vals = sorted({round(float(v), 2) for v in grp["_sn"].tolist()})
+        if len(vals) > 1:
+            nome_exib = str(grp["Bairro"].iloc[0])
+            incons.append(f"**{nome_exib}** (setores: {', '.join(str(int(x) if x.is_integer() else x) for x in vals)})")
+    return incons
 
 
 def estimar_terreno_padrao_regional(df_in, cidade_padrao="", tipologia_padrao=""):
@@ -1621,6 +2059,27 @@ def sugerir_valor_avaliando_por_coluna(col_name, df_trab, dados_ia, meta=None):
         ar_meta = _parse_float_seguro(meta.get("area_principal"))
         if ar_terr and ar_meta and ar_meta > 0:
             return round(ar_terr / ar_meta, 3)
+
+    # 2.5) Setor Urbano: prioriza Modo Por Cidade ou Tabela Oficial por Bairro (nunca a mediana geral da amostra!)
+    if "SETOR" in c_up:
+        if st.session_state.get("modo_setor_urbano") == "Por Cidade":
+            mapa_c = st.session_state.get("mapa_setor_cidades") or {}
+            cid_av_n = _norm_cidade_setor(meta.get("cidade") or "")
+            for c_k, v_k in mapa_c.items():
+                if _norm_cidade_setor(c_k) == cid_av_n:
+                    return float(v_k)
+        else:
+            tab_s = st.session_state.get("tabela_setor_urbano_df")
+            s_hit, _ = buscar_setor_bairro_na_tabela(tab_s, meta.get("cidade") or "", meta.get("bairro") or "")
+            if s_hit is not None:
+                return float(s_hit)
+            if "Bairro" in df_trab.columns and str(meta.get("bairro") or "").strip():
+                bn_av = _norm_bairro_setor(meta.get("bairro"))
+                m_b = df_trab["Bairro"].apply(_norm_bairro_setor) == bn_av
+                if m_b.any():
+                    s_b_vals = pd.to_numeric(_normalizar_num_ptbr(df_trab.loc[m_b, col_name]), errors="coerce").dropna()
+                    if len(s_b_vals) > 0:
+                        return round(float(s_b_vals.mode().iloc[0]), 2)
 
     idade_ia = _parse_float_seguro(d_ia.get("idade_aparente") or d_ia.get("idade"))
 
@@ -3740,6 +4199,132 @@ def drive_alimentar_planilha_mae(service, cidade, tipologia, df_novos, origem_ta
     return nome_mae, caminho_rel, len(df_final), acao
 
 
+def drive_carregar_tabela_setor(service):
+    """Carrega Tabela_Setor_Urbano_Bairros.xlsx da pasta AvaliaPro_Bases no Drive (mesclando com a semente oficial)."""
+    base_sem = obter_tabela_setor_padrao_df()
+    if service is None:
+        return base_sem, False
+    try:
+        parent_drive_id = st.secrets.get("DRIVE_FOLDER_ID", None) if hasattr(st, "secrets") else None
+        root_id, _ = drive_garantir_pasta(service, PASTA_DRIVE_PADRAO, parent_id=parent_drive_id)
+        q = f"'{root_id}' in parents and name='{ARQ_TABELA_SETOR_DRIVE}' and trashed=false"
+        arqs = service.files().list(q=q, fields="files(id, name)", supportsAllDrives=True, includeItemsFromAllDrives=True).execute().get("files", [])
+        if arqs:
+            buf = drive_baixar_bytes(service, arqs[0]["id"])
+            df_drv = importar_excel_setor_urbano(buf)
+            return _mesclar_tabelas_setor(base_sem, df_drv), True
+    except Exception:
+        pass
+    return base_sem, False
+
+
+def drive_salvar_tabela_setor(service, df_tabela):
+    """Salva Tabela_Setor_Urbano_Bairros.xlsx na raiz de AvaliaPro_Bases no Google Drive."""
+    if service is None or df_tabela is None or len(df_tabela) == 0:
+        return False, "Drive desconectado"
+    try:
+        parent_drive_id = st.secrets.get("DRIVE_FOLDER_ID", None) if hasattr(st, "secrets") else None
+        root_id, _ = drive_garantir_pasta(service, PASTA_DRIVE_PADRAO, parent_id=parent_drive_id)
+        _, acao = drive_salvar_planilha(service, root_id, ARQ_TABELA_SETOR_DRIVE, df_tabela)
+        return True, f"Tabela `{PASTA_DRIVE_PADRAO}/{ARQ_TABELA_SETOR_DRIVE}` {acao} no Drive ({len(df_tabela)} bairros)."
+    except Exception as exc:
+        return False, str(exc)
+
+
+def drive_listar_cidades_bases(service):
+    """Lista todas as pastas de cidades existentes dentro de AvaliaPro_Bases no Google Drive."""
+    if service is None:
+        return []
+    try:
+        parent_drive_id = st.secrets.get("DRIVE_FOLDER_ID", None) if hasattr(st, "secrets") else None
+        root_id, _ = drive_garantir_pasta(service, PASTA_DRIVE_PADRAO, parent_id=parent_drive_id)
+        q = f"'{root_id}' in parents and mimeType='application/vnd.google-apps.folder' and trashed=false"
+        resp = service.files().list(q=q, fields="files(id, name)", orderBy="name", pageSize=100, supportsAllDrives=True, includeItemsFromAllDrives=True).execute()
+        cidades = []
+        for f_it in resp.get("files", []):
+            nm = str(f_it.get("name") or "").strip()
+            if nm and not nm.startswith("_") and nm != PASTA_CALCULOS_LAUDOS:
+                cidades.append({"id": f_it["id"], "name": nm})
+        return cidades
+    except Exception:
+        return []
+
+
+def drive_carregar_planilhas_cidade_tipologia(service, cidade_folder_id, cidade_nome, tipologia="Casa"):
+    """
+    Busca e carrega a Planilha-Mãe de uma cidade/tipologia no Drive (suportando tanto cidades comuns
+    quanto capitais com subpastas Região/Bairro). Garante a coluna Cidade preenchida em todas as linhas.
+    """
+    dfs = []
+    arqs_lidos = []
+
+    def _scan_pasta(folder_id, depth=0):
+        if depth > 4:
+            return
+        q_sub = f"'{folder_id}' in parents and trashed=false"
+        resp = service.files().list(q=q_sub, fields="files(id, name, mimeType)", pageSize=100, supportsAllDrives=True, includeItemsFromAllDrives=True).execute()
+        for it in resp.get("files", []):
+            nm = str(it.get("name") or "")
+            mt = str(it.get("mimeType") or "")
+            if mt == "application/vnd.google-apps.folder":
+                if nm == PASTA_CALCULOS_LAUDOS:
+                    continue
+                if _norm_cmp_texto(nm) == _norm_cmp_texto(tipologia):
+                    pl_list = drive_listar_planilhas(service, it["id"])
+                    if pl_list:
+                        arq_pref = next((a for a in pl_list if "planilha_mae" in a["name"].lower()), pl_list[0])
+                        buf = drive_baixar_bytes(service, arq_pref["id"])
+                        df_p, _, _ = ler_planilha_mae(buf, sheet_name=tipologia)
+                        if len(df_p) > 0:
+                            df_p["Cidade"] = cidade_nome
+                            dfs.append(df_p)
+                            arqs_lidos.append(f"{cidade_nome}/{nm}/{arq_pref['name']} ({len(df_p)} amostras)")
+                else:
+                    _scan_pasta(it["id"], depth + 1)
+
+    _scan_pasta(cidade_folder_id, 0)
+    if not dfs:
+        return pd.DataFrame(columns=COLUNAS_PLANILHA_MAE_PADRAO), arqs_lidos
+    df_comb = dfs[0]
+    for d_extra in dfs[1:]:
+        df_comb = mesclar_sem_duplicatas(df_comb, d_extra)
+    return df_comb, arqs_lidos
+
+
+def drive_mesclar_cidades(service, lista_cidades_objs, tipologia="Casa", salvar_mesclada=False):
+    """
+    Busca as Planilhas-Mãe de múltiplas cidades no Drive (ex.: Santana do Paraíso + Ipatinga),
+    mescla sem duplicatas preservando a coluna Cidade e opcionalmente salva em _Bases_Mescladas.
+    """
+    df_final = None
+    relatorio = []
+    nomes_cids = []
+    for cid_obj in lista_cidades_objs:
+        c_nm = cid_obj["name"]
+        df_c, lidos_c = drive_carregar_planilhas_cidade_tipologia(service, cid_obj["id"], c_nm, tipologia=tipologia)
+        if len(df_c) > 0:
+            df_final = df_c if df_final is None else mesclar_sem_duplicatas(df_final, df_c)
+            relatorio.extend(lidos_c)
+            nomes_cids.append(c_nm)
+        else:
+            relatorio.append(f"{c_nm}/{tipologia}: nenhuma Planilha-Mãe encontrada")
+
+    salvo_msg = ""
+    if salvar_mesclada and df_final is not None and len(df_final) > 0 and len(nomes_cids) >= 2:
+        try:
+            parent_drive_id = st.secrets.get("DRIVE_FOLDER_ID", None) if hasattr(st, "secrets") else None
+            root_id, _ = drive_garantir_pasta(service, PASTA_DRIVE_PADRAO, parent_id=parent_drive_id)
+            mesc_id, _ = drive_garantir_pasta(service, PASTA_BASES_MESCLADAS, parent_id=root_id)
+            slug_cids = "_".join(_sanitizar_nome_arquivo(x, "Cid")[:18] for x in nomes_cids[:4])
+            nome_arq_m = f"Mesclada_{slug_cids}_{_sanitizar_nome_arquivo(tipologia, 'Imovel')}.xlsx"
+            _, ac_m = drive_salvar_planilha(service, mesc_id, nome_arq_m, df_final)
+            salvo_msg = f"Planilha mesclada `{PASTA_DRIVE_PADRAO}/{PASTA_BASES_MESCLADAS}/{nome_arq_m}` {ac_m} no Drive."
+        except Exception as exc_m:
+            salvo_msg = f"Aviso ao salvar planilha mesclada no Drive: {exc_m}"
+
+    return df_final, nomes_cids, relatorio, salvo_msg
+
+
 # ==============================================================================
 # ESTADO INICIAL DO WIZARD (FLUXO GUIADO)
 # ==============================================================================
@@ -3796,6 +4381,13 @@ def inicializar_estado():
         "total_combos_testadas": 0,
         "outliers_desabilitados_map": {},
         "vars_desabilitadas_asterisco": [],
+        "tabela_setor_urbano_df": obter_tabela_setor_padrao_df(),
+        "tabela_setor_carregada_drive": False,
+        "modo_setor_urbano": "Por Bairro",
+        "mapa_setor_cidades": {},
+        "ultimo_log_setor_bairro": None,
+        "base_mesclada_cidades": [],
+        "drive_cidades_cache": None,
     }
     for k, v in defaults.items():
         if k not in st.session_state:
@@ -3838,6 +4430,10 @@ def resetar_novo_calculo():
     st.session_state["total_combos_testadas"] = 0
     st.session_state["outliers_desabilitados_map"] = {}
     st.session_state["vars_desabilitadas_asterisco"] = []
+    st.session_state["modo_setor_urbano"] = "Por Bairro"
+    st.session_state["mapa_setor_cidades"] = {}
+    st.session_state["ultimo_log_setor_bairro"] = None
+    st.session_state["base_mesclada_cidades"] = []
 
 
 inicializar_estado()
@@ -4308,6 +4904,23 @@ elif st.session_state["etapa"] == 3:
                 contexto_titulo=f"Modo Detetive automático ({origem_lbl})",
             )
 
+        # Padroniza automaticamente o Setor Urbano por Bairro seguindo a Tabela Oficial + IA (inclusive dados existentes!)
+        if n_rec > 0 and "Bairro" in df_pad.columns:
+            df_pad, tab_s_upd, res_set_auto = padronizar_setor_urbano_por_bairro(
+                df_pad,
+                st.session_state.get("tabela_setor_urbano_df"),
+                cidade_padrao=cidade_atual,
+                api_key=api_key,
+                usar_ia_novos=bool(api_key),
+                sobrescrever_existentes=True,
+            )
+            st.session_state["tabela_setor_urbano_df"] = tab_s_upd
+            st.session_state["ultimo_log_setor_bairro"] = res_set_auto
+            if res_set_auto.get("bairros_ia", 0) > 0:
+                srv_ts, _ = obter_servico_drive()
+                if srv_ts is not None:
+                    drive_salvar_tabela_setor(srv_ts, tab_s_upd)
+
         if "Somar" in modo_integracao:
             st.session_state["usar_planilha_mae"] = True
             df_antes_base = st.session_state.get("df_pesquisa")
@@ -4456,6 +5069,82 @@ elif st.session_state["etapa"] == 3:
                 f"📁 **Pasta pronta no Drive:** `{mae_info.get('caminho', PASTA_DRIVE_PADRAO)}` *(ainda sem Planilha-Mãe salva)*. "
                 "Os primeiros dados que você enviar ou buscar abaixo já criam a Planilha-Mãe automaticamente aqui."
             )
+
+    # Carrega tabela oficial de Setor Urbano salva no Drive (1x por sessão)
+    if service_drv is not None and not st.session_state.get("tabela_setor_carregada_drive"):
+        tab_load, _ = drive_carregar_tabela_setor(service_drv)
+        st.session_state["tabela_setor_urbano_df"] = tab_load
+        st.session_state["tabela_setor_carregada_drive"] = True
+
+    # ==================================================================
+    # MESCLAR BASES DE MÚLTIPLAS CIDADES NO DRIVE (CIDADES PEQUENAS / REGIÃO)
+    # ==================================================================
+    if service_drv is not None:
+        with st.expander("🔗 Mesclar Bases de Múltiplas Cidades do Drive (ex.: Santana do Paraíso + Ipatinga)", expanded=bool(st.session_state.get("base_mesclada_cidades"))):
+            st.caption(
+                "Ideal para cidades pequenas ou tipologias com poucas amostras (ex.: apartamentos em Santana do Paraíso + Ipatinga). "
+                "O robô busca automaticamente a Planilha-Mãe de cada cidade escolhida no Drive, junta tudo preservando a coluna `Cidade` "
+                "e depois na Etapa 4 você pode usar o **Setor Urbano por Cidade** (ex.: Santana = 1, Ipatinga = 2) ou **Por Bairro**."
+            )
+            if st.session_state.get("drive_cidades_cache") is None:
+                st.session_state["drive_cidades_cache"] = drive_listar_cidades_bases(service_drv)
+            cids_drv_list = st.session_state.get("drive_cidades_cache") or []
+            c_mc1, c_mc2, c_mc3 = st.columns([2.2, 1.0, 0.8])
+            nomes_cids_disp = [c["name"] for c in cids_drv_list]
+            def_cids_mesc = [c for c in nomes_cids_disp if _norm_cidade_setor(c) == _norm_cidade_setor(cidade_atual)]
+            cids_escolhidas_mesc = c_mc1.multiselect(
+                "Selecione as cidades do Drive que deseja mesclar:",
+                options=nomes_cids_disp,
+                default=def_cids_mesc,
+                key="wiz_mesclar_cids_sel",
+            )
+            tips_mesc = ["Casa", "Apto", "Lote", "Comercial"]
+            idx_tm = tips_mesc.index(tip_atual) if tip_atual in tips_mesc else 0
+            tip_mesc = c_mc2.selectbox("Tipologia:", tips_mesc, index=idx_tm, key="wiz_mesclar_tip")
+            if c_mc3.button("🔄 Listar Pastas", use_container_width=True, key="wiz_refresh_cids_drv"):
+                st.session_state["drive_cidades_cache"] = drive_listar_cidades_bases(service_drv)
+                st.rerun()
+
+            salvar_mesc_drv = st.checkbox(
+                f"Salvar também uma cópia desta nova planilha mesclada em `{PASTA_DRIVE_PADRAO}/{PASTA_BASES_MESCLADAS}/`",
+                value=True,
+                key="wiz_chk_salvar_mesc",
+            )
+            if st.button("🔗 Buscar no Drive e Criar Planilha Mesclada Agora", type="primary", use_container_width=True, key="wiz_btn_mesclar_cids"):
+                if len(cids_escolhidas_mesc) < 2:
+                    st.warning("Selecione pelo menos **2 cidades** para criar a planilha mesclada.")
+                else:
+                    objs_sel = [c for c in cids_drv_list if c["name"] in cids_escolhidas_mesc]
+                    with st.status(f"🔗 Buscando bases de {', '.join(cids_escolhidas_mesc)} ({tip_mesc}) no Drive...", expanded=True) as st_mesc:
+                        df_mesc, cids_ok, rel_mesc, msg_salvo_m = drive_mesclar_cidades(
+                            service_drv, objs_sel, tipologia=tip_mesc, salvar_mesclada=salvar_mesc_drv
+                        )
+                        for rl in rel_mesc:
+                            st.write(f"• {rl}")
+                        if df_mesc is not None and len(df_mesc) > 0:
+                            df_mesc, tab_s_m, res_sm = padronizar_setor_urbano_por_bairro(
+                                df_mesc,
+                                st.session_state.get("tabela_setor_urbano_df"),
+                                cidade_padrao=cidade_atual,
+                                api_key=api_key,
+                                usar_ia_novos=bool(api_key),
+                                sobrescrever_existentes=True,
+                            )
+                            st.session_state["tabela_setor_urbano_df"] = tab_s_m
+                            st.session_state["ultimo_log_setor_bairro"] = res_sm
+                            st.session_state["usar_planilha_mae"] = False
+                            st.session_state["df_novos_sessao"] = df_mesc.copy()
+                            st.session_state["df_pesquisa"] = df_mesc.copy()
+                            st.session_state["base_mesclada_cidades"] = list(cids_ok)
+                            st.session_state["origem_pesquisa"] = f"Base Mesclada Drive ({' + '.join(cids_ok)} • {tip_mesc})"
+                            st.session_state["ultimo_log_importacao"] = (
+                                f"🔗 **Planilha Mesclada criada com {len(df_mesc)} amostras** de **{' + '.join(cids_ok)}** ({tip_mesc})."
+                                + (f"  \n☁️ {msg_salvo_m}" if msg_salvo_m else "")
+                            )
+                            st_mesc.update(label=f"✅ Planilha mesclada pronta: {len(df_mesc)} amostras!", state="complete", expanded=False)
+                            st.rerun()
+                        else:
+                            st_mesc.update(label="⚠️ Nenhuma Planilha-Mãe encontrada para as cidades/tipologia escolhidas.", state="error", expanded=True)
 
     # ==================================================================
     # BLOCO 1: ADICIONAR DADOS (EXCEL, SISREN/SISDEA, LAUDOS PDF MISTURADOS)
@@ -5027,6 +5716,118 @@ elif st.session_state["etapa"] == 3:
                     st.markdown(f"- [{fw['titulo']}]({fw['url']})")
 
     # ==================================================================
+    # GESTOR DE SETOR URBANO POR BAIRRO (ESCALA OFICIAL 1–5 + IA)
+    # ==================================================================
+    if st.session_state["df_pesquisa"] is not None:
+        st.divider()
+        incons_setor = detectar_inconsistencias_setor_bairro(st.session_state["df_pesquisa"])
+        exp_setor_open = bool(incons_setor) or bool(st.session_state.get("ultimo_log_setor_bairro"))
+        titulo_setor = (
+            f"🗺️ Setor Urbano por Bairro — ⚠️ {len(incons_setor)} bairro(s) com setores divergentes na base!"
+            if incons_setor
+            else "🗺️ Setor Urbano por Bairro (Escala Oficial 1–5 • 1 setor único por bairro)"
+        )
+        with st.expander(titulo_setor, expanded=exp_setor_open):
+            if incons_setor:
+                st.warning(
+                    "⚠️ **Variação de Setor Urbano detectada dentro do mesmo bairro:** "
+                    + " · ".join(incons_setor)
+                    + ". Clique abaixo para o robô analisar e unificar toda a planilha (inclusive os dados já existentes) pela escala oficial 1–5."
+                )
+            else:
+                st.caption(
+                    "Escala oficial: **5** Alto · **4** Médio-Alto · **3** Médio · **2** Médio-Baixo · **1** Baixo. "
+                    "Bairros já cadastrados aplicam a nota oficial; bairros novos são classificados pela IA com 1 único setor por bairro."
+                )
+
+            cs_b1, cs_b2, cs_b3 = st.columns([1.8, 1.5, 1.3])
+            if cs_b1.button(
+                "🤖 Analisar e Ajustar Setor Urbano em Toda a Planilha (Inclusive Existentes)",
+                type="primary",
+                use_container_width=True,
+                key="e3_btn_padronizar_setor_all",
+            ):
+                with st.spinner("Padronizando Setor Urbano por bairro (Tabela Oficial + IA para bairros novos)..."):
+                    df_aj_s, tab_s_new, res_s_all = padronizar_setor_urbano_por_bairro(
+                        st.session_state["df_pesquisa"],
+                        st.session_state.get("tabela_setor_urbano_df"),
+                        cidade_padrao=cidade_atual,
+                        api_key=api_key,
+                        usar_ia_novos=bool(api_key),
+                        sobrescrever_existentes=True,
+                    )
+                    st.session_state["df_pesquisa"] = df_aj_s
+                    st.session_state["tabela_setor_urbano_df"] = tab_s_new
+                    st.session_state["ultimo_log_setor_bairro"] = res_s_all
+                    if service_drv is not None:
+                        drive_salvar_tabela_setor(service_drv, tab_s_new)
+                        if not st.session_state.get("base_mesclada_cidades") and cidade_atual:
+                            try:
+                                drive_alimentar_planilha_mae(
+                                    service_drv, cidade_atual, tip_atual, df_aj_s,
+                                    origem_tag="Ajuste Setor Urbano", regiao=regiao_atual, bairro=bairro_atual
+                                )
+                            except Exception:
+                                pass
+                st.rerun()
+
+            up_tab_setor = cs_b2.file_uploader(
+                "Importar/Atualizar Excel de Setor Urbano (.xlsx)",
+                type=["xlsx"],
+                key="e3_up_tab_setor",
+                label_visibility="collapsed",
+            )
+            if up_tab_setor is not None and cs_b3.button("📥 Carregar Excel de Setores", use_container_width=True, key="e3_btn_load_tab_setor"):
+                df_imp_set = importar_excel_setor_urbano(up_tab_setor)
+                if len(df_imp_set) > 0:
+                    tab_merged = _mesclar_tabelas_setor(st.session_state.get("tabela_setor_urbano_df"), df_imp_set)
+                    st.session_state["tabela_setor_urbano_df"] = tab_merged
+                    if service_drv is not None:
+                        drive_salvar_tabela_setor(service_drv, tab_merged)
+                    st.success(f"✅ {len(df_imp_set)} bairros importados na tabela oficial de Setor Urbano!")
+                    st.rerun()
+                else:
+                    st.warning("Não encontrei colunas de Setor e Bairros nesta planilha.")
+
+            log_sb = st.session_state.get("ultimo_log_setor_bairro")
+            if log_sb and log_sb.get("bairros_resumo"):
+                st.success(
+                    f"✅ **Setor Urbano padronizado por bairro:** **{log_sb['ajustados']} linha(s)** ajustada(s) "
+                    f"({log_sb['bairros_tabela']} bairro(s) da tabela oficial · {log_sb['bairros_ia']} classificado(s) pela IA)."
+                )
+                st.dataframe(pd.DataFrame(log_sb["bairros_resumo"]), use_container_width=True, hide_index=True)
+
+            with st.expander("📝 Editar / Ver Tabela Salva de Setor Urbano por Bairro", expanded=False):
+                st.caption("Qualquer alteração aqui fica salva no app (e no Google Drive `AvaliaPro_Bases/Tabela_Setor_Urbano_Bairros.xlsx`).")
+                tab_cur = st.session_state.get("tabela_setor_urbano_df")
+                if tab_cur is None or len(tab_cur) == 0:
+                    tab_cur = obter_tabela_setor_padrao_df()
+                tab_ed = st.data_editor(
+                    tab_cur,
+                    num_rows="dynamic",
+                    use_container_width=True,
+                    key="e3_editor_tabela_setor",
+                )
+                if st.button("💾 Salvar Tabela de Setores e Reaplicar na Base", key="e3_btn_save_tab_setor"):
+                    tab_limpa = _mesclar_tabelas_setor(tab_ed, pd.DataFrame())
+                    st.session_state["tabela_setor_urbano_df"] = tab_limpa
+                    df_reap, tab_limpa, res_reap = padronizar_setor_urbano_por_bairro(
+                        st.session_state["df_pesquisa"],
+                        tab_limpa,
+                        cidade_padrao=cidade_atual,
+                        api_key="",
+                        usar_ia_novos=False,
+                        sobrescrever_existentes=True,
+                    )
+                    st.session_state["df_pesquisa"] = df_reap
+                    st.session_state["ultimo_log_setor_bairro"] = res_reap
+                    if service_drv is not None:
+                        ok_s, msg_s = drive_salvar_tabela_setor(service_drv, tab_limpa)
+                        if ok_s:
+                            st.success(msg_s)
+                    st.rerun()
+
+    # ==================================================================
     # PRÉVIA EDITÁVEL DA BASE ATUAL
     # ==================================================================
     if st.session_state["df_pesquisa"] is not None:
@@ -5105,6 +5906,74 @@ elif st.session_state["etapa"] == 4:
             )
             if bairros_sel:
                 df_trab = df_trab[df_trab[col_bairro].astype(str).isin(bairros_sel)].copy()
+
+        # ==============================================================
+        # MODO DO SETOR URBANO: POR BAIRRO (SALVOS) VS. POR CIDADE
+        # ==============================================================
+        col_setor_e4 = next((c for c in df_trab.columns if "SETOR" in c.upper() and "CD_SETOR" not in c.upper()), None)
+        cidades_na_base = []
+        if "Cidade" in df_trab.columns:
+            cidades_na_base = sorted({
+                str(x).strip() for x in df_trab["Cidade"].dropna().tolist()
+                if str(x).strip() and str(x).strip().lower() not in ("nan", "none")
+            })
+        cid_av_str = str(meta.get("cidade") or "").strip()
+        if cid_av_str and all(_norm_cidade_setor(c) != _norm_cidade_setor(cid_av_str) for c in cidades_na_base):
+            cidades_na_base.append(cid_av_str)
+
+        if col_setor_e4 or len(cidades_na_base) >= 2:
+            if col_setor_e4 is None:
+                col_setor_e4 = "Setor Urbano"
+                df_trab[col_setor_e4] = np.nan
+
+            st.markdown("##### 🗺️ Configuração da Variável `Setor Urbano`")
+            opcoes_modo_setor = [
+                "🏘️ Por Bairro (usar índices 1–5 já salvos por bairro)",
+                "🏙️ Por Cidade (cidades pequenas / bases mescladas — ex.: Santana do Paraíso = 1, Ipatinga = 2)",
+            ]
+            idx_def_setor = 1 if (st.session_state.get("modo_setor_urbano") == "Por Cidade" or (len(cidades_na_base) >= 2 and st.session_state.get("base_mesclada_cidades"))) else 0
+            esc_modo_setor = st.radio(
+                "Como deseja classificar o `Setor Urbano` neste cálculo?",
+                options=opcoes_modo_setor,
+                index=idx_def_setor,
+                horizontal=True,
+                key="wiz_radio_modo_setor",
+            )
+            if "Por Cidade" in esc_modo_setor:
+                st.session_state["modo_setor_urbano"] = "Por Cidade"
+                if len(cidades_na_base) == 0:
+                    cidades_na_base = [cid_av_str or "Cidade Principal"]
+                st.caption("Defina o índice numérico de `Setor Urbano` para cada cidade presente na amostra (ex.: Santana do Paraíso = 1, Ipatinga = 2):")
+                mapa_atual_c = dict(st.session_state.get("mapa_setor_cidades") or {})
+                cols_cid_ui = st.columns(min(4, max(1, len(cidades_na_base))))
+                novo_mapa_c = {}
+                for i_c, cid_nm in enumerate(cidades_na_base):
+                    def_val_c = float(mapa_atual_c.get(cid_nm, float(i_c + 1)))
+                    novo_mapa_c[cid_nm] = cols_cid_ui[i_c % len(cols_cid_ui)].number_input(
+                        f"Índice: {cid_nm}",
+                        min_value=1.0,
+                        max_value=20.0,
+                        value=def_val_c,
+                        step=1.0,
+                        key=f"wiz_setor_cid_{_norm_cidade_setor(cid_nm)}",
+                    )
+                st.session_state["mapa_setor_cidades"] = novo_mapa_c
+                mapa_norm_c = {_norm_cidade_setor(k): float(v) for k, v in novo_mapa_c.items()}
+                if "Cidade" in df_trab.columns:
+                    df_trab[col_setor_e4] = df_trab["Cidade"].apply(
+                        lambda x: mapa_norm_c.get(_norm_cidade_setor(x), np.nan)
+                    )
+                if len(cidades_na_base) < 2:
+                    st.info("ℹ️ Como só há 1 cidade na amostra atual, o índice por cidade será constante (não entrará como variável na regressão). Para comparar 2 cidades, mescle as bases na Etapa 3.")
+            else:
+                st.session_state["modo_setor_urbano"] = "Por Bairro"
+                incons_e4 = detectar_inconsistencias_setor_bairro(df_trab)
+                if incons_e4:
+                    st.warning(
+                        "⚠️ Ainda há bairros com mais de um Setor Urbano nesta base: "
+                        + " · ".join(incons_e4)
+                        + ". Volte na Etapa 3 e clique em **Analisar e Ajustar Setor Urbano em Toda a Planilha**."
+                    )
 
         # Colunas numéricas candidatas
         vars_candidatas = []
@@ -6080,6 +6949,10 @@ elif st.session_state["etapa"] == 5:
                         msg_mae_fin = ""
                         if gravar_ultimo_calc:
                             df_feed = st.session_state["df_pesquisa"].copy()
+                            # Se a base ativa foi mesclada de várias cidades, filtra só a cidade do avaliando p/ não contaminar a Planilha-Mãe individual
+                            if st.session_state.get("base_mesclada_cidades") and "Cidade" in df_feed.columns and meta.get("cidade"):
+                                cid_alvo_n = _norm_cidade_setor(meta.get("cidade"))
+                                df_feed = df_feed[df_feed["Cidade"].apply(_norm_cidade_setor) == cid_alvo_n].copy()
                             if av_p and meta.get("endereco"):
                                 linha_av = {
                                     "Habilitado": True,
