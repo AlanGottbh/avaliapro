@@ -780,6 +780,130 @@ def gerar_template_planilha_mae_bytes():
     return buf.getvalue()
 
 
+def buscar_novos_dados_web(
+    api_key,
+    cidade,
+    bairro="",
+    tipologia="Casa",
+    area_ref=100.0,
+    qtd_desejada=10,
+    regiao="",
+):
+    """
+    Faz varredura ativa na internet (Gemini + Google Search Grounding) buscando anúncios reais
+    de imóveis comparáveis na cidade/bairro/tipologia e devolve DataFrame já na Planilha-Mãe Padrão.
+    """
+    from google import genai
+    from google.genai import types
+
+    client = genai.Client(api_key=api_key)
+    modelo = "gemini-3.5-flash-lite"
+
+    local_str = ", ".join([x for x in [bairro, regiao, cidade] if str(x or "").strip()])
+    prompt_busca = f"""
+Você é um Engenheiro de Avaliações (ABNT NBR 14.653-2, SisReN / SisDEA).
+Use a ferramenta de busca na internet (Google Search) para localizar até {int(qtd_desejada)} anúncios reais e atuais de imóveis à venda comparáveis para pesquisa de mercado.
+
+ALVO DA PESQUISA:
+- Tipologia: {tipologia}
+- Localização: {local_str or cidade}
+- Área de referência do imóvel avaliando: ~{float(area_ref or 100.0):.0f} m²
+
+REGRAS ESTRITAS:
+1. Pesquise em imobiliárias locais, ZAP Imóveis, VivaReal, OLX, Imovelweb, Chaves na Mão e portais regionais.
+2. Retorne APENAS imóveis reais encontrados na busca com preço (Valor Total ou Valor Unitário) e área informados.
+3. Preencha o máximo de campos reais disponíveis do anúncio (Endereço/rua, Bairro, Informante/imobiliária, Telefone, Link_Anuncio, Áreas, Dormitórios, Suítes, Banheiros, Vagas, Condomínio, IPTU).
+4. Para escalas CAIXA quando inferíveis pelas características do anúncio:
+   - Padrão de Acabamento: 1 a 7 (4=Normal, 5=Normal/Alto, 6=Alto)
+   - Estado de Conservação: 1 a 6 (5=Bom, 6=Novo/Reformado)
+   - Setor Urbano: 1 a 5 (3=Médio Consolidado)
+   - Oferta/Transação: 0 (Oferta)
+5. Se algum campo não estiver no anúncio, deixe `null` (não invente).
+
+Retorne SOMENTE um bloco JSON válido delimitado por ```json e ``` no formato:
+```json
+{{
+  "amostras": [
+    {{
+      "Endereço": "Rua Exemplo, 120",
+      "Complemento": "",
+      "Bairro": "{bairro}",
+      "Cidade": "{cidade}",
+      "Informante": "Nome da Imobiliária ou Portal",
+      "Telefone": "",
+      "Link_Anuncio": "https://...",
+      "Tipologia": "{tipologia}",
+      "Área Privativa (m²)": 100.0,
+      "Área Total (m²)": 100.0,
+      "Área Terreno (m²)": null,
+      "Dormitórios": 3,
+      "Suítes": 1,
+      "Banheiros": 2,
+      "Total Geral de Vagas": 2,
+      "Padrão de Acabamento": 4,
+      "Estado de Conservação": 5,
+      "Setor Urbano": 3,
+      "Oferta/Transação": 0,
+      "Valor Total (R$)": 450000.0,
+      "Valor Unitário (R$/m²)": 4500.0
+    }}
+  ]
+}}
+```
+"""
+
+    usou_web = True
+    aviso_web = ""
+    try:
+        cfg = types.GenerateContentConfig(
+            tools=[types.Tool(google_search=types.GoogleSearch())],
+            temperature=0.15,
+        )
+        resp = client.models.generate_content(model=modelo, contents=prompt_busca, config=cfg)
+    except Exception as exc_s:
+        usou_web = False
+        aviso_web = f"Busca Google Search indisponível nesta chave ({exc_s})."
+        return pd.DataFrame(columns=COLUNAS_PLANILHA_MAE_PADRAO), [], usou_web, aviso_web
+
+    texto_resp = getattr(resp, "text", "") or ""
+    dados_json = _extrair_json_bloco(texto_resp)
+    amostras = dados_json.get("amostras") or []
+
+    # Extrai fontes reais do Google Search Grounding
+    fontes_web = []
+    try:
+        cand = resp.candidates[0]
+        gm = getattr(cand, "grounding_metadata", None)
+        chunks = getattr(gm, "grounding_chunks", None) or []
+        vistos = set()
+        for ch in chunks:
+            web = getattr(ch, "web", None)
+            if web:
+                uri = getattr(web, "uri", "")
+                title = getattr(web, "title", "") or uri
+                if uri and uri not in vistos:
+                    vistos.add(uri)
+                    fontes_web.append({"titulo": title, "url": uri})
+    except Exception:
+        pass
+
+    if not amostras:
+        return pd.DataFrame(columns=COLUNAS_PLANILHA_MAE_PADRAO), fontes_web, usou_web, aviso_web
+
+    df_novos = padronizar_para_planilha_mae(
+        pd.DataFrame(amostras),
+        cidade_default=str(cidade or ""),
+        tipologia_default=str(tipologia or "Casa"),
+        origem_default="Busca Automática Web",
+    )
+    # Filtra apenas registros que tenham Valor Unitário ou Valor Total válido
+    vu_ok = pd.to_numeric(df_novos["Valor Unitário (R$/m²)"], errors="coerce").gt(0)
+    vt_ok = pd.to_numeric(df_novos["Valor Total (R$)"], errors="coerce").gt(0)
+    df_novos = df_novos[vu_ok | vt_ok].reset_index(drop=True)
+
+    return df_novos, fontes_web, usou_web, aviso_web
+
+
 def enriquecer_planilha_mae_web(
     api_key,
     df_base,
@@ -1182,15 +1306,66 @@ def _sanitizar_nome_arquivo(texto, fallback="Calculo_Avaliando"):
     return t[:110] if t else fallback
 
 
-def gerar_excel_calculo_laudo(df_origem, res, col_y, meta, av_valores, eq_laudo, modo_sw):
-    """Cria planilha separada apenas para o laudo específico: Dados Usados + Resumo/Equação/Diagnósticos."""
+def _tipo_variavel_sisren_dea(nome_var):
+    """Classifica a variável para orientar o cadastro no SisReN / SisDEA."""
+    up = str(nome_var or "").upper()
+    if any(k in up for k in ("ELEVADOR", "OFERTA", "TRANSA", "PISCINA", "GOURMET", "ESQUINA", "SITUA")):
+        return "Dicotômica (0/1)"
+    if any(k in up for k in ("PADR", "CONSERV", "SETOR", "LOCALIZA", "VOCA", "INFRA", "VARANDA", "LAZER", "TOPOGRAF", "SOLAR", "VISTA")):
+        return "Código Alocado"
+    return "Quantitativa"
+
+
+def montar_auditoria_replicacao(df_base_completa, df_trab, res, col_y):
+    """
+    Gera a tabela completa de auditoria (HABILITADO vs. DESABILITADO + motivo + estimado + resíduo)
+    e a tabela limpa pronta para colagem direta no SisReN / SisDEA.
+    """
     venc = res["vencedor"]
     diag = res["diagnosticos"]
-    av_p = res["avaliando_pred"] or {}
     vars_ativas = res["vars_ativas"]
 
-    # Aba 1: Dados e Variáveis Usadas (padrão SisReN)
-    df_dados = pd.DataFrame(index=df_origem.index)
+    df_full = df_base_completa.copy() if df_base_completa is not None else df_trab.copy()
+    idx_trab_set = set(df_trab.index.tolist())
+
+    # Descobre os índices exatos efetivamente usados na regressão vencedora
+    y_raw = venc.get("y_raw")
+    n_reg = len(y_raw) if y_raw is not None else 0
+    indices_usados = None
+
+    if hasattr(y_raw, "index") and len(y_raw.index) == n_reg:
+        if set(y_raw.index.tolist()).issubset(set(df_trab.index.tolist())):
+            indices_usados = list(y_raw.index)
+
+    if indices_usados is None:
+        try:
+            rl = list(venc["model"].model.data.row_labels)
+            if len(rl) == n_reg and set(rl).issubset(set(df_trab.index.tolist())):
+                indices_usados = rl
+        except Exception:
+            pass
+
+    if indices_usados is None:
+        cols_req = [v for v in vars_ativas if v in df_trab.columns] + ([col_y] if col_y in df_trab.columns else [])
+        df_tmp_ok = df_trab.copy()
+        for c in cols_req:
+            df_tmp_ok[c] = _normalizar_num_ptbr(df_tmp_ok[c])
+        indices_usados = list(df_tmp_ok.dropna(subset=cols_req).index)[:n_reg]
+
+    # Mapa índice -> (y_estimado, resid_stud)
+    y_pred_arr = np.asarray(venc.get("y_pred_orig", []), dtype=float)
+    res_stud_arr = np.asarray(diag.get("resid_stud", []), dtype=float)
+    mapa_est = {}
+    mapa_res = {}
+    for pos, idx_u in enumerate(indices_usados):
+        if pos < len(y_pred_arr):
+            mapa_est[idx_u] = round(float(y_pred_arr[pos]), 2)
+        if pos < len(res_stud_arr):
+            mapa_res[idx_u] = round(float(res_stud_arr[pos]), 3)
+
+    usados_set = set(indices_usados)
+
+    # Mapeia colunas de identificação padrão SisReN
     mapa_id = {
         "Endereço": ("ENDERE",),
         "Complemento": ("COMPLEMENTO",),
@@ -1198,24 +1373,199 @@ def gerar_excel_calculo_laudo(df_origem, res, col_y, meta, av_valores, eq_laudo,
         "Informante": ("INFORMANTE", "FONTE", "IMOBILI"),
         "Telefone": ("TELEFONE", "FONE", "CONTATO"),
     }
-    for col_alvo, chaves in mapa_id.items():
-        col_achada = next((c for c in df_origem.columns if any(k in c.upper() for k in chaves)), None)
-        df_dados[col_alvo] = df_origem[col_achada].values if col_achada else ""
 
+    cols_req_all = [v for v in vars_ativas if v in df_full.columns] + ([col_y] if col_y in df_full.columns else [])
+
+    # Monta DataFrame de Auditoria (todos os dados da base)
+    linhas_aud = []
+    for n_seq, (idx_row, row) in enumerate(df_full.iterrows(), start=1):
+        rec = {"Nº Dado": n_seq}
+        if idx_row in usados_set:
+            rs_val = mapa_res.get(idx_row)
+            rec["Status_SisReN_SisDEA"] = "HABILITADO"
+            if rs_val is not None and abs(rs_val) > 2.0:
+                rec["Motivo_Status"] = f"Usado no modelo (Atenção: Resíduo {rs_val:+.2f}σ)"
+            else:
+                rec["Motivo_Status"] = "Usado no modelo"
+            rec["Valor Estimado (R$/m²)"] = mapa_est.get(idx_row, np.nan)
+            rec["Resíduo Studentizado"] = rs_val if rs_val is not None else np.nan
+        else:
+            rec["Status_SisReN_SisDEA"] = "DESABILITADO"
+            if idx_row not in idx_trab_set:
+                rec["Motivo_Status"] = "Desabilitado — Fora do filtro de bairro"
+            else:
+                falt_cols = []
+                for c_r in cols_req_all:
+                    v_num = pd.to_numeric(_normalizar_num_ptbr(pd.Series([row.get(c_r)])), errors="coerce").iloc[0]
+                    if pd.isna(v_num):
+                        falt_cols.append(c_r)
+                if falt_cols:
+                    rec["Motivo_Status"] = "Desabilitado — Falta dado em: " + ", ".join(falt_cols[:4])
+                else:
+                    rec["Motivo_Status"] = "Desabilitado — Outlier / Removido pelo motor"
+            rec["Valor Estimado (R$/m²)"] = np.nan
+            rec["Resíduo Studentizado"] = np.nan
+
+        for col_alvo, chaves in mapa_id.items():
+            col_ach = next((c for c in df_full.columns if any(k in c.upper() for k in chaves)), None)
+            val_id = row.get(col_ach, "") if col_ach else ""
+            rec[col_alvo] = "" if pd.isna(val_id) else str(val_id).strip()
+
+        for v in vars_ativas:
+            if v in df_full.columns:
+                v_n = pd.to_numeric(_normalizar_num_ptbr(pd.Series([row.get(v)])), errors="coerce").iloc[0]
+                rec[v] = np.nan if pd.isna(v_n) else float(v_n)
+        if col_y in df_full.columns:
+            y_n = pd.to_numeric(_normalizar_num_ptbr(pd.Series([row.get(col_y)])), errors="coerce").iloc[0]
+            rec[col_y] = np.nan if pd.isna(y_n) else float(y_n)
+
+        linhas_aud.append(rec)
+
+    df_auditoria = pd.DataFrame(linhas_aud)
+
+    # Aba limpa para colagem direta no SisReN / SisDEA (apenas HABILITADOS, ordem exata)
+    cols_colar = ["Endereço", "Complemento", "Bairro", "Informante", "Telefone"] + [
+        v for v in vars_ativas if v in df_auditoria.columns
+    ] + ([col_y] if col_y in df_auditoria.columns else [])
+    df_colar = df_auditoria[df_auditoria["Status_SisReN_SisDEA"] == "HABILITADO"][cols_colar].reset_index(drop=True)
+
+    return df_colar, df_auditoria
+
+
+def _estilizar_planilha_openpyxl(wb):
+    """Aplica estilo profissional e cores de status (HABILITADO verde / DESABILITADO vermelho) no Excel."""
+    from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
+    from openpyxl.utils import get_column_letter
+
+    fill_hdr = PatternFill(start_color="1F4E78", end_color="1F4E78", fill_type="solid")
+    font_hdr = Font(name="Calibri", size=11, bold=True, color="FFFFFF")
+    fill_ok = PatternFill(start_color="E2EFDA", end_color="E2EFDA", fill_type="solid")
+    font_ok = Font(name="Calibri", size=10, bold=True, color="274E13")
+    fill_off = PatternFill(start_color="FCE4D6", end_color="FCE4D6", fill_type="solid")
+    font_off = Font(name="Calibri", size=10, bold=True, color="9C0006")
+    fill_zebra = PatternFill(start_color="F8FAFC", end_color="F8FAFC", fill_type="solid")
+    thin = Side(border_style="thin", color="D9E1F2")
+    border_cell = Border(left=thin, right=thin, top=thin, bottom=thin)
+
+    for ws in wb.worksheets:
+        ws.freeze_panes = "A2"
+        if ws.max_row >= 1 and ws.max_column >= 1:
+            ws.auto_filter.ref = ws.dimensions
+
+        # Cabeçalho
+        for col_idx in range(1, ws.max_column + 1):
+            c = ws.cell(row=1, column=col_idx)
+            c.fill = fill_hdr
+            c.font = font_hdr
+            c.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+            c.border = border_cell
+        ws.row_dimensions[1].height = 26
+
+        # Identifica coluna de status se existir
+        col_status_idx = None
+        for col_idx in range(1, ws.max_column + 1):
+            if str(ws.cell(row=1, column=col_idx).value or "").strip() == "Status_SisReN_SisDEA":
+                col_status_idx = col_idx
+                break
+
+        # Corpo
+        for r_idx in range(2, ws.max_row + 1):
+            status_val = str(ws.cell(row=r_idx, column=col_status_idx).value or "").upper() if col_status_idx else ""
+            for c_idx in range(1, ws.max_column + 1):
+                cell = ws.cell(row=r_idx, column=c_idx)
+                cell.border = border_cell
+                cell.alignment = Alignment(vertical="center", wrap_text=(ws.title == "4_Equacao_e_Conferencia"))
+                if col_status_idx and status_val == "HABILITADO":
+                    if c_idx == col_status_idx:
+                        cell.fill = fill_ok
+                        cell.font = font_ok
+                        cell.alignment = Alignment(horizontal="center", vertical="center")
+                elif col_status_idx and status_val == "DESABILITADO":
+                    cell.fill = fill_off
+                    if c_idx == col_status_idx:
+                        cell.font = font_off
+                        cell.alignment = Alignment(horizontal="center", vertical="center")
+                elif r_idx % 2 == 1:
+                    cell.fill = fill_zebra
+
+        # Largura automática controlada
+        for col_idx in range(1, ws.max_column + 1):
+            col_letter = get_column_letter(col_idx)
+            max_len = 10
+            for r_idx in range(1, min(ws.max_row + 1, 80)):
+                val = ws.cell(row=r_idx, column=col_idx).value
+                if val is not None:
+                    s_val = str(val).split("\n")[0]
+                    if len(s_val) > max_len:
+                        max_len = len(s_val)
+            ws.column_dimensions[col_letter].width = min(max_len + 4, 52)
+
+
+def gerar_excel_calculo_laudo(df_origem, res, col_y, meta, av_valores, eq_laudo, modo_sw, df_base_completa=None):
+    """
+    Cria o Pacote Completo de Replicação SisReN / SisDEA em Excel estilizado:
+      1_Colar_SisReN_SisDEA        -> Somente dados HABILITADOS, ordem exata para Ctrl+C / Ctrl+V
+      2_Habilitados_e_Desabilitados -> Todos os dados da base indicando HABILITADO / DESABILITADO e o motivo
+      3_Variaveis_e_Transformacoes -> Variáveis, tipo, transformação, valor do avaliando, beta, sig, FIV, min/max
+      4_Equacao_e_Conferencia      -> Equação pronta, defesa técnica e espelho completo para conferir no programa
+    """
+    venc = res["vencedor"]
+    diag = res["diagnosticos"]
+    av_p = res["avaliando_pred"] or {}
+    vars_ativas = res["vars_ativas"]
+
+    df_colar, df_auditoria = montar_auditoria_replicacao(
+        df_base_completa=df_base_completa if df_base_completa is not None else df_origem,
+        df_trab=df_origem,
+        res=res,
+        col_y=col_y,
+    )
+
+    n_hab = int((df_auditoria["Status_SisReN_SisDEA"] == "HABILITADO").sum())
+    n_des = int((df_auditoria["Status_SisReN_SisDEA"] == "DESABILITADO").sum())
+
+    # Aba 3: Configuração exata das Variáveis, Transformações e Valores do Avaliando
+    linhas_vars = [
+        {
+            "Papel no Modelo": "Dependente (Y)",
+            "Variável": col_y,
+            "Tipo Sugerido (SisReN/SisDEA)": "Quantitativa",
+            "Transformação no Programa": venc.get("transf_y", "y"),
+            "Valor no Avaliando": round(av_p.get("vu_mediana", 0.0), 2) if av_p else "",
+            "Coeficiente (β)": round(float(venc["model"].params["const"]), 8),
+            "Significância (%)": "Intercepto (β₀)",
+            "FIV / VIF": "—",
+            "Mínimo Amostra": round(float(df_colar[col_y].min()), 2) if col_y in df_colar.columns and len(df_colar) else "",
+            "Máximo Amostra": round(float(df_colar[col_y].max()), 2) if col_y in df_colar.columns and len(df_colar) else "",
+        }
+    ]
     for v in vars_ativas:
-        if v in df_origem.columns:
-            df_dados[v] = _normalizar_num_ptbr(df_origem[v]).values
-    if col_y in df_origem.columns:
-        df_dados[col_y] = _normalizar_num_ptbr(df_origem[col_y]).values
+        v_min = round(float(df_colar[v].min()), 2) if v in df_colar.columns and len(df_colar) else ""
+        v_max = round(float(df_colar[v].max()), 2) if v in df_colar.columns and len(df_colar) else ""
+        linhas_vars.append({
+            "Papel no Modelo": "Independente (X)",
+            "Variável": v,
+            "Tipo Sugerido (SisReN/SisDEA)": _tipo_variavel_sisren_dea(v),
+            "Transformação no Programa": venc["transf_x"].get(v, "x"),
+            "Valor no Avaliando": av_valores.get(v, ""),
+            "Coeficiente (β)": round(float(venc["model"].params[v]), 8),
+            "Significância (%)": round(float(venc["pvals_pct"][v]), 2),
+            "FIV / VIF": venc["vifs"][v],
+            "Mínimo Amostra": v_min,
+            "Máximo Amostra": v_max,
+        })
+    df_vars_cfg = pd.DataFrame(linhas_vars)
 
-    cols_num = [v for v in vars_ativas if v in df_dados.columns] + ([col_y] if col_y in df_dados.columns else [])
-    df_dados = df_dados.dropna(subset=cols_num).reset_index(drop=True)
-
-    # Aba 2: Resumo do Avaliando + Equação Pronta + Diagnósticos
+    # Aba 4: Roteiro de Replicação, Equação Pronta e Espelho de Conferência
     linhas_resumo = [
+        ("ROTEIRO RÁPIDO", f"1) Copie a aba '1_Colar_SisReN_SisDEA' ({n_hab} dados habilitados) e cole no {modo_sw}. 2) Configure as variáveis e transformações conforme a aba '3_Variaveis_e_Transformacoes'. 3) Digite os valores do Avaliando e confira se R², Intercepto e Valor Unitário batem com o espelho abaixo."),
         ("Software Alvo", modo_sw),
+        ("Total de Dados na Base", len(df_auditoria)),
+        ("Dados HABILITADOS (Usados)", n_hab),
+        ("Dados DESABILITADOS (Ver Aba 2)", n_des),
         ("Endereço do Avaliando", meta.get("endereco", "")),
         ("Bairro", meta.get("bairro", "")),
+        ("Região (Capital)", meta.get("regiao", "")),
         ("Cidade", meta.get("cidade", "")),
         ("Tipologia", meta.get("tipologia", "")),
         ("Área Principal (m²)", meta.get("area_principal", "")),
@@ -1230,35 +1580,23 @@ def gerar_excel_calculo_laudo(df_origem, res, col_y, meta, av_valores, eq_laudo,
         ("AICc (Akaike)", round(float(venc["aicc"]), 2)),
         ("Significância Máxima (%)", round(float(venc["max_sig_pct"]), 2)),
         ("FIV Máximo", round(float(diag["max_vif"]), 2)),
-        ("Amostras Utilizadas (n)", res["micro"]["n_valido"]),
         ("Shapiro-Wilk (p)", diag.get("shapiro_p", "")),
         ("Breusch-Pagan (p)", diag.get("bp_p", "")),
         ("Durbin-Watson", diag.get("durbin_watson", "")),
-        ("Variável Dependente (Transf.)", venc.get("transf_y", "y")),
+        ("Variável Dependente (Transf.)", f"{col_y}  [{venc.get('transf_y', 'y')}]"),
         ("Intercepto (β₀)", round(float(venc["model"].params["const"]), 8)),
         ("Equação Pronta para Laudo", eq_laudo),
         ("Defesa Técnica", res.get("defesa_texto", "")),
     ]
-    df_resumo = pd.DataFrame(linhas_resumo, columns=["Item", "Valor / Descrição"])
-
-    # Aba 3: Coeficientes e Variáveis Usadas
-    df_coefs = pd.DataFrame([
-        {
-            "Variável": v,
-            "Valor no Avaliando": av_valores.get(v, ""),
-            "Transformação": venc["transf_x"][v],
-            "Coeficiente (β)": float(venc["model"].params[v]),
-            "Significância (%)": round(venc["pvals_pct"][v], 2),
-            "FIV / VIF": venc["vifs"][v],
-        }
-        for v in vars_ativas
-    ])
+    df_resumo = pd.DataFrame(linhas_resumo, columns=["Item / Conferência", "Valor / Configuração Exata"])
 
     buf = io.BytesIO()
     with pd.ExcelWriter(buf, engine="openpyxl") as writer:
-        df_dados.to_excel(writer, sheet_name="Dados_Usados", index=False)
-        df_resumo.to_excel(writer, sheet_name="Equacao_e_Resumo", index=False)
-        df_coefs.to_excel(writer, sheet_name="Coeficientes", index=False)
+        df_colar.to_excel(writer, sheet_name="1_Colar_SisReN_SisDEA", index=False)
+        df_auditoria.to_excel(writer, sheet_name="2_Habilitados_e_Desabilitados", index=False)
+        df_vars_cfg.to_excel(writer, sheet_name="3_Variaveis_e_Transformacoes", index=False)
+        df_resumo.to_excel(writer, sheet_name="4_Equacao_e_Conferencia", index=False)
+        _estilizar_planilha_openpyxl(writer.book)
     return buf.getvalue()
 
 
@@ -1422,6 +1760,8 @@ def inicializar_estado():
         "rev_df_calculo": None,
         "rev_valor_pleiteado": 0.0,
         "rev_valor_pleiteado_txt": "",
+        "ultimo_log_busca_web": None,
+        "ultimo_log_enriq_web": "",
     }
     for k, v in defaults.items():
         if k not in st.session_state:
@@ -1445,6 +1785,8 @@ def resetar_novo_calculo():
     st.session_state["valor_financiado_txt"] = ""
     st.session_state["avaliando_meta"]["valor_compra_venda"] = 0.0
     st.session_state["avaliando_meta"]["valor_financiado"] = 0.0
+    st.session_state["ultimo_log_busca_web"] = None
+    st.session_state["ultimo_log_enriq_web"] = ""
 
 
 inicializar_estado()
@@ -2005,7 +2347,117 @@ elif st.session_state["etapa"] == 3:
     col_acao1, col_acao2 = st.columns(2)
 
     with col_acao1:
-        with st.expander("🔎 Buscar novos dados (Anúncios Web + IA)", expanded=False):
+        with st.expander("🔎 Buscar Novos Dados na Internet (Automático + Anúncios)", expanded=True):
+            st.markdown("**🌐 1. Varredura Automática na Internet (Imobiliárias e Portais)**")
+            qtd_busca_web = st.slider(
+                "Quantos novos imóveis comparáveis tentar buscar?",
+                min_value=5,
+                max_value=20,
+                value=10,
+                step=5,
+                key="wiz_qtd_busca_web",
+            )
+            if st.button("🌐 Buscar Novos Dados na Internet Agora", type="primary", use_container_width=True):
+                if not api_key:
+                    st.warning("Informe sua Chave API Gemini na barra lateral esquerda.")
+                elif not str(meta.get("cidade") or "").strip():
+                    st.warning("Informe ao menos a **Cidade** na Etapa 2 para o robô buscar imóveis na internet.")
+                else:
+                    local_lbl = " — ".join([x for x in [meta.get("bairro"), meta.get("cidade")] if str(x or "").strip()])
+                    with st.status(f"🌐 Buscando novos dados na internet ({meta['tipologia']} em {local_lbl})...", expanded=True) as status_busca:
+                        st.write(f"🔎 Varrendo portais (ZAP, VivaReal, OLX, Imovelweb) e imobiliárias locais para **{meta['tipologia']}** em **{local_lbl}**...")
+                        df_web_novos, fontes_b, usou_w, aviso_w = buscar_novos_dados_web(
+                            api_key=api_key,
+                            cidade=meta.get("cidade") or "",
+                            bairro=meta.get("bairro") or "",
+                            tipologia=meta.get("tipologia") or "Casa",
+                            area_ref=meta.get("area_principal") or 100.0,
+                            qtd_desejada=qtd_busca_web,
+                            regiao=meta.get("regiao") or "",
+                        )
+                        n_encontrados = len(df_web_novos)
+                        if aviso_w:
+                            st.warning(aviso_w)
+
+                        if n_encontrados == 0:
+                            status_busca.update(
+                                label="⚠️ Nenhum anúncio novo completo encontrado nesta varredura.",
+                                state="error",
+                                expanded=True,
+                            )
+                            st.session_state["ultimo_log_busca_web"] = {
+                                "encontrados": 0,
+                                "integrados": 0,
+                                "duplicados": 0,
+                                "total_base": len(st.session_state["df_pesquisa"]) if st.session_state["df_pesquisa"] is not None else 0,
+                                "fontes": fontes_b,
+                                "drive_msg": "",
+                                "local": local_lbl,
+                            }
+                        else:
+                            st.write(f"📦 **{n_encontrados} imóvel(is)** encontrado(s) na internet. Padronizando na Planilha-Mãe e verificando duplicatas...")
+                            if st.session_state["df_pesquisa"] is not None and len(st.session_state["df_pesquisa"]) > 0:
+                                df_antes = padronizar_para_planilha_mae(
+                                    st.session_state["df_pesquisa"],
+                                    cidade_default=meta.get("cidade") or "",
+                                    tipologia_default=meta.get("tipologia") or "",
+                                )
+                                n_antes = len(df_antes)
+                                df_depois = mesclar_sem_duplicatas(df_antes, df_web_novos)
+                            else:
+                                n_antes = 0
+                                df_depois = df_web_novos.copy()
+
+                            n_depois = len(df_depois)
+                            n_integrados = max(0, n_depois - n_antes)
+                            n_duplicados = max(0, n_encontrados - n_integrados)
+
+                            st.session_state["df_pesquisa"] = df_depois
+                            if not st.session_state.get("origem_pesquisa"):
+                                st.session_state["origem_pesquisa"] = "Busca Automática na Internet"
+                            elif "Busca Automática" not in st.session_state["origem_pesquisa"]:
+                                st.session_state["origem_pesquisa"] += " + Busca Automática Web"
+
+                            drive_msg_b = ""
+                            srv_b, _ = obter_servico_drive()
+                            if srv_b is not None and n_integrados > 0:
+                                try:
+                                    st.write("☁️ Sincronizando os novos dados com a Planilha-Mãe no Google Drive...")
+                                    nm_m, nm_c, tot_m, ac_m = drive_alimentar_planilha_mae(
+                                        srv_b,
+                                        meta.get("cidade") or "Geral",
+                                        meta["tipologia"],
+                                        df_web_novos,
+                                        origem_tag="Busca Automática Web",
+                                        regiao=meta.get("regiao") or "",
+                                        bairro=meta.get("bairro") or "",
+                                    )
+                                    drive_msg_b = f"Planilha-Mãe `{nm_c}/{nm_m}` {ac_m} no Drive (**{tot_m}** amostras)."
+                                except Exception as e_drv:
+                                    drive_msg_b = f"Aviso ao sincronizar Drive: {e_drv}"
+
+                            st.write(
+                                f"✅ **+{n_integrados} dado(s) novo(s) integraram a base!** "
+                                f"({n_encontrados} encontrado(s) na web · {n_duplicados} já existia(m) na base · total agora: **{n_depois}** amostras)"
+                            )
+                            status_busca.update(
+                                label=f"✅ Busca web concluída: +{n_integrados} novos dados integraram a base (total: {n_depois})",
+                                state="complete",
+                                expanded=True,
+                            )
+                            st.session_state["ultimo_log_busca_web"] = {
+                                "encontrados": n_encontrados,
+                                "integrados": n_integrados,
+                                "duplicados": n_duplicados,
+                                "total_base": n_depois,
+                                "fontes": fontes_b,
+                                "drive_msg": drive_msg_b,
+                                "local": local_lbl,
+                            }
+                            st.rerun()
+
+            st.divider()
+            st.markdown("**📋 2. Adicionar Anúncio Manualmente (Colar Texto/Link)**")
             termo_q = f"{meta['tipologia']} à venda {meta['bairro']} {meta['cidade']}".strip()
             q_url = urllib.parse.quote_plus(termo_q)
             st.markdown(
@@ -2015,7 +2467,7 @@ elif st.session_state["etapa"] == 3:
                 f"[🏡 VivaReal](https://www.google.com/search?q=site:vivareal.com.br+{q_url}) · "
                 f"[🟠 OLX](https://www.google.com/search?q=site:olx.com.br+{q_url})"
             )
-            txt_an = st.text_area("Cole o texto/link de um anúncio encontrado:", height=110, key="wiz_an_txt")
+            txt_an = st.text_area("Cole o texto/link de um anúncio encontrado:", height=95, key="wiz_an_txt")
             fotos_an = st.file_uploader("Fotos do anúncio (opcional)", type=["jpg", "jpeg", "png"], accept_multiple_files=True, key="wiz_an_ft")
             if st.button("➕ Extrair e Somar Anúncio à Base"):
                 if not api_key:
@@ -2035,13 +2487,19 @@ elif st.session_state["etapa"] == 3:
                             tipologia_default=meta.get("tipologia") or "",
                             origem_default="Busca Web IA",
                         )
+                        n_antes_m = len(st.session_state["df_pesquisa"]) if st.session_state["df_pesquisa"] is not None else 0
                         if st.session_state["df_pesquisa"] is not None:
                             st.session_state["df_pesquisa"] = mesclar_sem_duplicatas(
                                 padronizar_para_planilha_mae(st.session_state["df_pesquisa"]), nova_linha
                             )
                         else:
                             st.session_state["df_pesquisa"] = nova_linha
-                        st.success("✅ Nova amostra adicionada à base de pesquisa!")
+                        n_depois_m = len(st.session_state["df_pesquisa"])
+                        n_add_m = max(0, n_depois_m - n_antes_m)
+                        if n_add_m > 0:
+                            st.success(f"✅ **+{n_add_m} nova amostra** integrada à base (total agora: **{n_depois_m}**).")
+                        else:
+                            st.info("ℹ️ Este imóvel já constava na base (dados atualizados sem duplicar).")
                         srv_auto, _ = obter_servico_drive()
                         if srv_auto is not None:
                             try:
@@ -2130,7 +2588,8 @@ elif st.session_state["etapa"] == 3:
                         for g in grupos_web:
                             cols_alvo_web.extend(mapa_grupos.get(g, []))
                         prog_web = st.progress(0.0)
-                        with st.spinner("Cruzando endereços e links na internet para completar sua Planilha-Mãe..."):
+                        with st.status("🌐 Buscando dados na internet para completar lacunas da Planilha-Mãe...", expanded=True) as status_enr:
+                            st.write(f"🔎 Cruzando até **{max_am_web} amostra(s)** na internet (Google Search + IA)...")
                             df_enr, n_fill, msg_web = enriquecer_planilha_mae_web(
                                 api_key=api_key,
                                 df_base=df_atual,
@@ -2140,17 +2599,25 @@ elif st.session_state["etapa"] == 3:
                                 max_linhas=max_am_web,
                                 callback_progresso=lambda p: prog_web.progress(min(1.0, p)),
                             )
-                        st.session_state["df_pesquisa"] = df_enr
-                        st.success(msg_web)
-                        srv_w, _ = obter_servico_drive()
-                        if srv_w is not None and n_fill > 0:
-                            try:
-                                nm_m, nm_c, tot_m, ac_m = drive_alimentar_planilha_mae(
-                                    srv_w, meta.get("cidade") or "Geral", meta["tipologia"], df_enr, origem_tag="Enriquecido Web", regiao=meta.get("regiao") or "", bairro=meta.get("bairro") or ""
-                                )
-                                st.info(f"☁️ Planilha-Mãe `{nm_c}/{nm_m}` {ac_m} no Drive com os dados completados (**{tot_m}** amostras).")
-                            except Exception as e_drv:
-                                st.warning(f"Aviso ao sincronizar Drive: {e_drv}")
+                            st.session_state["df_pesquisa"] = df_enr
+                            msg_extra_drv = ""
+                            srv_w, _ = obter_servico_drive()
+                            if srv_w is not None and n_fill > 0:
+                                try:
+                                    st.write("☁️ Atualizando a Planilha-Mãe no Google Drive...")
+                                    nm_m, nm_c, tot_m, ac_m = drive_alimentar_planilha_mae(
+                                        srv_w, meta.get("cidade") or "Geral", meta["tipologia"], df_enr, origem_tag="Enriquecido Web", regiao=meta.get("regiao") or "", bairro=meta.get("bairro") or ""
+                                    )
+                                    msg_extra_drv = f" ☁️ Planilha-Mãe `{nm_c}/{nm_m}` {ac_m} no Drive (**{tot_m}** amostras)."
+                                except Exception as e_drv:
+                                    msg_extra_drv = f" (Aviso Drive: {e_drv})"
+                            st.write(f"✅ {msg_web}{msg_extra_drv}")
+                            status_enr.update(
+                                label=f"✅ Enriquecimento web concluído: +{n_fill} célula(s) completada(s)!",
+                                state="complete",
+                                expanded=True,
+                            )
+                            st.session_state["ultimo_log_enriq_web"] = f"{msg_web}{msg_extra_drv}"
                         st.rerun()
 
                 st.divider()
@@ -2197,6 +2664,39 @@ elif st.session_state["etapa"] == 3:
                     st.session_state["df_pesquisa"] = padronizar_para_planilha_mae(df_e)
                     st.success("Base enriquecida com KML / PGV / Polo!")
                     st.rerun()
+
+    # ------------------------------------------------------------------
+    # PAINEL PERSISTENTE: RESULTADO DA BUSCA / ENRIQUECIMENTO NA INTERNET
+    # ------------------------------------------------------------------
+    log_b = st.session_state.get("ultimo_log_busca_web")
+    if log_b:
+        st.divider()
+        if log_b["integrados"] > 0:
+            st.success(
+                f"🌐 **Busca na internet concluída ({log_b['local']}):** "
+                f"**+{log_b['integrados']} dado(s) novo(s) integraram a base!** "
+                f"(Total na base agora: **{log_b['total_base']}** amostras)"
+            )
+        else:
+            st.info(
+                f"🌐 **Busca na internet concluída ({log_b['local']}):** "
+                f"{log_b['encontrados']} imóvel(is) encontrado(s), **0 novos** integrados "
+                f"({log_b['duplicados']} já existia(m) na base)."
+            )
+        mb1, mb2, mb3, mb4 = st.columns(4)
+        mb1.metric("Encontrados na Web", log_b["encontrados"])
+        mb2.metric("Novos Integrados", f"+{log_b['integrados']}")
+        mb3.metric("Já Existiam (Ignorados)", log_b["duplicados"])
+        mb4.metric("Total Atual na Base", log_b["total_base"])
+        if log_b.get("drive_msg"):
+            st.caption(f"☁️ {log_b['drive_msg']}")
+        if log_b.get("fontes"):
+            with st.expander(f"🔗 Fontes consultadas na busca web ({len(log_b['fontes'])} links)", expanded=False):
+                for fw in log_b["fontes"]:
+                    st.markdown(f"- [{fw['titulo']}]({fw['url']})")
+
+    if st.session_state.get("ultimo_log_enriq_web"):
+        st.success(f"🧩 **Enriquecimento na Internet:** {st.session_state['ultimo_log_enriq_web']}")
 
     # ------------------------------------------------------------------
     # PRÉVIA EDITÁVEL DA BASE ATUAL
@@ -2459,7 +2959,65 @@ elif st.session_state["etapa"] == 5:
         with st.expander("🎓 Defesa Técnica e Acadêmica (Pronta para o Laudo CAIXA)", expanded=False):
             st.text_area("Justificativa metodológica:", value=res["defesa_texto"], height=240, key="wiz_defesa")
 
-        # Geração automática da planilha exclusiva do laudo (nomeada com o endereço)
+        # Kit Visual de Replicação Rápida para SisReN / SisDEA (Auditoria CAIXA)
+        df_colar_rep, df_aud_rep = montar_auditoria_replicacao(
+            df_base_completa=st.session_state["df_pesquisa"],
+            df_trab=st.session_state["ultimo_df_trab"],
+            res=res,
+            col_y=st.session_state["ultimo_col_y"],
+        )
+        n_hab_rep = int((df_aud_rep["Status_SisReN_SisDEA"] == "HABILITADO").sum())
+        n_des_rep = int((df_aud_rep["Status_SisReN_SisDEA"] == "DESABILITADO").sum())
+
+        with st.expander(
+            f"📋 Kit de Replicação no {modo_sw} (Auditoria) — {n_hab_rep} Habilitados | {n_des_rep} Desabilitados",
+            expanded=True,
+        ):
+            st.caption(
+                f"Use este espelho (e o Excel completo abaixo) para replicar o cálculo no **{modo_sw}** em 2 minutos e gerar o arquivo oficial `.ren`/`.dea` para auditoria."
+            )
+            r_c1, r_c2, r_c3, r_c4 = st.columns(4)
+            r_c1.metric("Dados Habilitados", n_hab_rep)
+            r_c2.metric("Dados Desabilitados", n_des_rep)
+            r_c3.metric("Transf. Dependente (Y)", venc.get("transf_y", "y"))
+            r_c4.metric("Intercepto (β₀)", f"{float(venc['model'].params['const']):.6f}")
+
+            st.markdown(f"**1. Variáveis, Transformações e Valores do Avaliando para configurar no {modo_sw}:**")
+            tab_rep_vars = [
+                {
+                    "Papel": "Dependente (Y)",
+                    "Variável": st.session_state["ultimo_col_y"],
+                    "Tipo": "Quantitativa",
+                    "Transformação": venc.get("transf_y", "y"),
+                    "Valor no Avaliando": f"R$ {av_p['vu_mediana']:,.2f}/m²" if av_p else "—",
+                }
+            ]
+            for v in res["vars_ativas"]:
+                tab_rep_vars.append({
+                    "Papel": "Independente (X)",
+                    "Variável": v,
+                    "Tipo": _tipo_variavel_sisren_dea(v),
+                    "Transformação": venc["transf_x"].get(v, "x"),
+                    "Valor no Avaliando": st.session_state["av_valores_vars"].get(v, ""),
+                })
+            st.dataframe(pd.DataFrame(tab_rep_vars), use_container_width=True, hide_index=True)
+
+            st.markdown("**2. Mapa de Dados Habilitados vs. Desabilitados:**")
+            filtro_aud = st.radio(
+                "Exibir:",
+                ["Todos os dados", f"Apenas Desabilitados ({n_des_rep})", f"Apenas Habilitados ({n_hab_rep})"],
+                horizontal=True,
+                key="wiz_filtro_aud",
+            )
+            if "Desabilitados" in filtro_aud:
+                df_show_aud = df_aud_rep[df_aud_rep["Status_SisReN_SisDEA"] == "DESABILITADO"]
+            elif "Habilitados" in filtro_aud:
+                df_show_aud = df_aud_rep[df_aud_rep["Status_SisReN_SisDEA"] == "HABILITADO"]
+            else:
+                df_show_aud = df_aud_rep
+            st.dataframe(df_show_aud, use_container_width=True, hide_index=True)
+
+        # Geração automática da planilha exclusiva do laudo (Pacote Completo de Replicação nomeado com o endereço)
         nome_arq_laudo = f"{_sanitizar_nome_arquivo(meta.get('endereco') or meta.get('bairro') or 'Calculo_Laudo')}.xlsx"
         xlsx_laudo_dedicado = gerar_excel_calculo_laudo(
             df_origem=st.session_state["ultimo_df_trab"],
@@ -2469,6 +3027,7 @@ elif st.session_state["etapa"] == 5:
             av_valores=st.session_state["av_valores_vars"],
             eq_laudo=eq_laudo,
             modo_sw=modo_sw,
+            df_base_completa=st.session_state["df_pesquisa"],
         )
 
         # Salvamento automático no Google Drive (se conectado):
@@ -2529,7 +3088,7 @@ elif st.session_state["etapa"] == 5:
         c_e1, c_e2, c_e3 = st.columns(3)
 
         c_e1.download_button(
-            f"⬇️ Planilha do Laudo ({nome_arq_laudo})",
+            f"⬇️ Kit Replicação {modo_sw} ({nome_arq_laudo})",
             data=xlsx_laudo_dedicado,
             file_name=nome_arq_laudo,
             mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
