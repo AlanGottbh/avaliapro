@@ -111,8 +111,126 @@ ESCALAS_CAIXA_DESC = {
 IGNORA_COLUNAS_VAR = (
     "ID", "DADO", "ENDERE", "COMPLEMENTO", "BAIRRO", "INFORMANTE", "TELEFONE",
     "FONE", "CONTATO", "LINK", "ORIGEM", "FONTE", "OBSERVA", "ARQUIVO", "CIDADE",
-    "LATITUDE", "LONGITUDE", "VALOR TOTAL", "VALOR UNIT", "DATA", "CD_SETOR",
+    "UF", "CEP", "TIPOLOGIA", "LATITUDE", "LONGITUDE", "VALOR TOTAL", "VALOR UNIT",
+    "DATA", "CD_SETOR",
 )
+
+# Planilha-Mãe Padrão Universal (SisReN + SisDEA Web + Variáveis Fixas e Coringas CAIXA/NBR)
+COLUNAS_PLANILHA_MAE_PADRAO = [
+    # Identificação (Padrão SisReN)
+    "Endereço",
+    "Complemento",
+    "Bairro",
+    "Cidade",
+    "UF",
+    "CEP",
+    "Informante",
+    "Telefone",
+    "Link_Anuncio",
+    "Tipologia",
+    "Data_Coleta",
+    # Localização, Geo e Socioeconômico (SisReN + SisDEA Web)
+    "Latitude",
+    "Longitude",
+    "Setor Urbano",
+    "Renda Censitária (IBGE)",
+    "PGV Prefeitura",
+    "Distância ao Polo (m)",
+    "Localização / Vocação",
+    "Infraestrutura Urbana",
+    # Dimensões e Terreno
+    "Área Privativa (m²)",
+    "Área Total (m²)",
+    "Área Terreno (m²)",
+    "Testada / Frente (m)",
+    "Topografia",
+    "Situação na Quadra",
+    "Relação Terreno/Construção",
+    # Qualidade Construtiva e Pavimentos (CAIXA / SisReN / SisDEA Web)
+    "Padrão de Acabamento",
+    "Estado de Conservação",
+    "Idade Aparente",
+    "Nº de Pavimentos",
+    "Andar",
+    "Elevador",
+    "Andar_Sem_Elevador",
+    "Andar_Com_Elevador",
+    # Programa de Necessidades e Variáveis Coringas
+    "Dormitórios",
+    "Suítes",
+    "Banheiros",
+    "Total Geral de Vagas",
+    "Vagas Cobertas",
+    "Varanda",
+    "Infra Lazer",
+    "Piscina / Área Gourmet",
+    "Posição Solar / Vista",
+    "Condomínio (R$/mês)",
+    "IPTU Anual (R$)",
+    # Mercado e Valores
+    "Oferta/Transação",
+    "Valor Total (R$)",
+    "Valor Unitário (R$/m²)",
+    "Origem_Dado",
+]
+
+COLUNAS_TEXTO_MAE = {
+    "Endereço", "Complemento", "Bairro", "Cidade", "UF", "CEP",
+    "Informante", "Telefone", "Link_Anuncio", "Tipologia", "Data_Coleta", "Origem_Dado",
+}
+
+# Mapeamento inteligente de sinônimos (Excel antigo, SisReN, SisDEA Web, Gemini IA) -> Coluna Canônica
+SINONIMOS_PLANILHA_MAE = {
+    "Endereço": ["endereco", "endereço", "logradouro", "rua", "end"],
+    "Complemento": ["complemento", "compl", "numero", "número", "bloco", "apto"],
+    "Bairro": ["bairro", "setor_bairro"],
+    "Cidade": ["cidade", "municipio", "município"],
+    "UF": ["uf", "estado"],
+    "CEP": ["cep"],
+    "Informante": ["informante", "fonte", "imobiliaria", "imobiliária", "corretor"],
+    "Telefone": ["telefone", "fone", "contato", "whatsapp", "celular"],
+    "Link_Anuncio": ["link_anuncio", "link", "url", "site"],
+    "Tipologia": ["tipologia", "tipo_imovel", "tipo imóvel", "tipo"],
+    "Data_Coleta": ["data_coleta", "data", "data_pesquisa", "mes_ano"],
+    "Latitude": ["latitude", "lat"],
+    "Longitude": ["longitude", "lon", "lng", "long"],
+    "Setor Urbano": ["setor urbano", "setor_urbano", "setor", "localizacao_setor"],
+    "Renda Censitária (IBGE)": ["renda censitária (ibge)", "renda censitaria", "renda ibge", "renda_media", "renda"],
+    "PGV Prefeitura": ["pgv prefeitura", "pgv", "valor venal", "planta generica"],
+    "Distância ao Polo (m)": ["distância ao polo (m)", "distancia ao polo", "dist_polo", "distancia polo"],
+    "Localização / Vocação": ["localização / vocação", "localizacao", "localização", "vocacao", "vocação"],
+    "Infraestrutura Urbana": ["infraestrutura urbana", "infraestrutura", "infra urbana"],
+    "Área Privativa (m²)": ["área privativa (m²)", "area privativa", "área privativa", "area_privativa", "area util", "área útil"],
+    "Área Total (m²)": ["área total (m²)", "area total", "área total", "area_total", "area construida", "área construída", "area_construida", "area"],
+    "Área Terreno (m²)": ["área terreno (m²)", "area terreno", "área terreno", "area_terreno", "area lote", "área do terreno", "terreno"],
+    "Testada / Frente (m)": ["testada / frente (m)", "testada", "frente", "frente (m)"],
+    "Topografia": ["topografia", "relevo", "perfil terreno"],
+    "Situação na Quadra": ["situação na quadra", "situacao na quadra", "esquina", "situacao quadra"],
+    "Relação Terreno/Construção": ["relação terreno/construção", "relacao terreno/construcao", "relacao_terreno", "terreno/construcao", "indice terreno"],
+    "Padrão de Acabamento": ["padrão de acabamento", "padrao de acabamento", "padrao_acabamento", "padrao", "padrão", "acabamento"],
+    "Estado de Conservação": ["estado de conservação", "estado de conservacao", "estado_conservacao", "conservacao", "conservação", "foc"],
+    "Idade Aparente": ["idade aparente", "idade_aparente", "idade"],
+    "Nº de Pavimentos": ["nº de pavimentos", "numero de pavimentos", "pavimentos", "qtd pavimentos"],
+    "Andar": ["andar", "pavimento"],
+    "Elevador": ["elevador", "possui elevador", "tem elevador"],
+    "Andar_Sem_Elevador": ["andar_sem_elevador", "andar sem elevador"],
+    "Andar_Com_Elevador": ["andar_com_elevador", "andar com elevador"],
+    "Dormitórios": ["dormitórios", "dormitorios", "quartos", "qtd quartos", "dorms"],
+    "Suítes": ["suítes", "suites", "qtd suites"],
+    "Banheiros": ["banheiros", "banhos", "wc", "bwc"],
+    "Total Geral de Vagas": ["total geral de vagas", "vagas", "total_vagas", "garagem", "vagas garagem"],
+    "Vagas Cobertas": ["vagas cobertas", "vagas_cobertas"],
+    "Varanda": ["varanda", "sacada", "varanda gourmet"],
+    "Infra Lazer": ["infra lazer", "infra_lazer", "lazer", "area de lazer", "área de lazer"],
+    "Piscina / Área Gourmet": ["piscina / área gourmet", "piscina", "area gourmet", "área gourmet"],
+    "Posição Solar / Vista": ["posição solar / vista", "posicao solar", "vista", "insolacao", "insolação"],
+    "Condomínio (R$/mês)": ["condomínio (r$/mês)", "condominio", "condomínio", "valor condominio"],
+    "IPTU Anual (R$)": ["iptu anual (r$)", "iptu", "valor iptu"],
+    "Oferta/Transação": ["oferta/transação", "oferta/transacao", "tipo dado", "natureza", "evento", "transacao", "oferta"],
+    "Valor Total (R$)": ["valor total (r$)", "valor total", "valor_total", "preco", "preço", "valor"],
+    "Valor Unitário (R$/m²)": ["valor unitário (r$/m²)", "valor unitario", "valor_unitario", "vu", "r$/m2", "r$/m²"],
+    "Origem_Dado": ["origem_dado", "origem", "origem dado"],
+}
 
 
 def _normalizar_num_ptbr(serie):
@@ -554,6 +672,278 @@ def gerar_excel_padrao_sisren(df_origem, vars_ativas, col_y):
     return buf.getvalue()
 
 
+def _norm_colname(s):
+    s = unicodedata.normalize("NFKD", str(s or "")).encode("ascii", "ignore").decode("ascii")
+    return re.sub(r"\s+", " ", s.lower().strip())
+
+
+def padronizar_para_planilha_mae(df_in, cidade_default="", tipologia_default="", origem_default=""):
+    """
+    Converte qualquer DataFrame (Excel do avaliador, SisReN, SisDEA, PDF ou Anúncio)
+    para o esquema completo da Planilha-Mãe Padrão Universal, preservando todas as colunas
+    e calculando automaticamente campos deriváveis (Valor Unitário, Valor Total, Relação Terreno/Construção, etc.).
+    """
+    if df_in is None:
+        return pd.DataFrame(columns=COLUNAS_PLANILHA_MAE_PADRAO)
+
+    df = df_in.copy()
+    if len(df) == 0:
+        return pd.DataFrame(columns=COLUNAS_PLANILHA_MAE_PADRAO)
+
+    # Mapa reverso sinônimo -> coluna canônica
+    rev_map = {}
+    for canon, syns in SINONIMOS_PLANILHA_MAE.items():
+        rev_map[_norm_colname(canon)] = canon
+        for sy in syns:
+            rev_map[_norm_colname(sy)] = canon
+
+    df_out = pd.DataFrame(index=df.index)
+    for c in COLUNAS_PLANILHA_MAE_PADRAO:
+        df_out[c] = np.nan if c not in COLUNAS_TEXTO_MAE else ""
+
+    extras = []
+    for col_orig in df.columns:
+        cn = _norm_colname(col_orig)
+        canon = rev_map.get(cn)
+        if canon is None:
+            # Tentativa por substring controlada para casos como "Valor Unitário (R$/m²)"
+            for k_syn, k_can in rev_map.items():
+                if len(k_syn) >= 5 and k_syn in cn:
+                    canon = k_can
+                    break
+        if canon is not None:
+            serie_orig = df[col_orig]
+            if canon in COLUNAS_TEXTO_MAE:
+                atual = df_out[canon].astype(str).str.strip()
+                novo = serie_orig.fillna("").astype(str).str.strip()
+                df_out[canon] = np.where(atual.isin(["", "nan", "None"]), novo, atual)
+            else:
+                num_orig = _normalizar_num_ptbr(serie_orig)
+                df_out[canon] = pd.to_numeric(df_out[canon], errors="coerce").fillna(num_orig)
+        else:
+            extras.append(col_orig)
+            df_out[col_orig] = df[col_orig].values
+
+    # Preenche defaults de cidade, tipologia e origem apenas onde está vazio
+    if cidade_default:
+        c_atual = df_out["Cidade"].astype(str).str.strip()
+        df_out["Cidade"] = np.where(c_atual.isin(["", "nan", "None"]), cidade_default, c_atual)
+    if tipologia_default:
+        t_atual = df_out["Tipologia"].astype(str).str.strip()
+        df_out["Tipologia"] = np.where(t_atual.isin(["", "nan", "None"]), tipologia_default, t_atual)
+    if origem_default:
+        o_atual = df_out["Origem_Dado"].astype(str).str.strip()
+        df_out["Origem_Dado"] = np.where(o_atual.isin(["", "nan", "None"]), origem_default, o_atual)
+
+    # Recálculos determinísticos (nunca sobrescrevem valor já existente)
+    area_ref = (
+        pd.to_numeric(df_out["Área Privativa (m²)"], errors="coerce")
+        .fillna(pd.to_numeric(df_out["Área Total (m²)"], errors="coerce"))
+        .fillna(pd.to_numeric(df_out["Área Terreno (m²)"], errors="coerce"))
+    )
+    vt = pd.to_numeric(df_out["Valor Total (R$)"], errors="coerce")
+    vu = pd.to_numeric(df_out["Valor Unitário (R$/m²)"], errors="coerce")
+
+    df_out["Valor Unitário (R$/m²)"] = vu.fillna((vt / area_ref.replace(0, np.nan)).round(2))
+    df_out["Valor Total (R$)"] = vt.fillna((df_out["Valor Unitário (R$/m²)"] * area_ref).round(2))
+
+    ar_terr = pd.to_numeric(df_out["Área Terreno (m²)"], errors="coerce")
+    ar_const = pd.to_numeric(df_out["Área Total (m²)"], errors="coerce").fillna(pd.to_numeric(df_out["Área Privativa (m²)"], errors="coerce"))
+    rel_tc = pd.to_numeric(df_out["Relação Terreno/Construção"], errors="coerce")
+    df_out["Relação Terreno/Construção"] = rel_tc.fillna((ar_terr / ar_const.replace(0, np.nan)).round(4))
+
+    # Regra automática de Elevador e Andar (Andar_Sem_Elevador / Andar_Com_Elevador)
+    andar = pd.to_numeric(df_out["Andar"], errors="coerce")
+    elev = pd.to_numeric(df_out["Elevador"], errors="coerce")
+    pavs = pd.to_numeric(df_out["Nº de Pavimentos"], errors="coerce")
+    uf_s = df_out["UF"].astype(str).str.upper().str.strip()
+    lim_elev = np.where(uf_s == "RJ", 5, 4)
+    elev = elev.fillna(pd.Series(np.where(pavs.notna(), np.where(pavs > lim_elev, 1.0, 0.0), np.nan), index=df_out.index))
+    df_out["Elevador"] = elev
+    df_out["Andar_Sem_Elevador"] = pd.to_numeric(df_out["Andar_Sem_Elevador"], errors="coerce").fillna(
+        pd.Series(np.where((andar.notna()) & (elev == 0), andar, np.nan), index=df_out.index)
+    )
+    df_out["Andar_Com_Elevador"] = pd.to_numeric(df_out["Andar_Com_Elevador"], errors="coerce").fillna(
+        pd.Series(np.where((andar.notna()) & (elev == 1), andar, np.nan), index=df_out.index)
+    )
+
+    cols_finais = COLUNAS_PLANILHA_MAE_PADRAO + extras
+    return df_out[cols_finais].reset_index(drop=True)
+
+
+def gerar_template_planilha_mae_bytes():
+    """Gera um Excel modelo vazio já com todas as colunas da Planilha-Mãe Padrão Universal."""
+    df_vazio = pd.DataFrame(columns=COLUNAS_PLANILHA_MAE_PADRAO)
+    buf = io.BytesIO()
+    with pd.ExcelWriter(buf, engine="openpyxl") as writer:
+        df_vazio.to_excel(writer, sheet_name="Planilha_Mae_Padrao", index=False)
+    return buf.getvalue()
+
+
+def enriquecer_planilha_mae_web(
+    api_key,
+    df_base,
+    cidade_padrao="",
+    tipologia_padrao="",
+    colunas_alvo=None,
+    max_linhas=25,
+    callback_progresso=None,
+):
+    """
+    Cruza dados na internet (Gemini + Google Search Grounding) para tentar completar
+    células vazias da Planilha-Mãe Padrão sem nunca sobrescrever dados já preenchidos pelo avaliador.
+    """
+    from google import genai
+    from google.genai import types
+
+    client = genai.Client(api_key=api_key)
+    modelo = "gemini-3.5-flash-lite"
+
+    df = padronizar_para_planilha_mae(df_base, cidade_default=cidade_padrao, tipologia_default=tipologia_padrao)
+    if not colunas_alvo:
+        colunas_alvo = [
+            "CEP", "Latitude", "Longitude", "Setor Urbano", "Renda Censitária (IBGE)",
+            "Infraestrutura Urbana", "Localização / Vocação", "Área Privativa (m²)",
+            "Área Total (m²)", "Área Terreno (m²)", "Testada / Frente (m)", "Topografia",
+            "Situação na Quadra", "Padrão de Acabamento", "Estado de Conservação",
+            "Idade Aparente", "Nº de Pavimentos", "Andar", "Elevador", "Dormitórios",
+            "Suítes", "Banheiros", "Total Geral de Vagas", "Varanda", "Infra Lazer",
+            "Piscina / Área Gourmet", "Condomínio (R$/mês)", "IPTU Anual (R$)", "Oferta/Transação",
+        ]
+
+    # Seleciona linhas que possuem endereço ou link e têm células faltantes nas colunas alvo
+    indices_para_buscar = []
+    for idx, row in df.iterrows():
+        tem_ref = any(
+            str(row.get(c, "")).strip() not in ("", "nan", "None")
+            for c in ("Endereço", "Link_Anuncio", "Bairro")
+        )
+        if not tem_ref:
+            continue
+        faltam = []
+        for ca in colunas_alvo:
+            if ca in df.columns:
+                val = row[ca]
+                vazio = (pd.isna(val)) or (str(val).strip() in ("", "nan", "None"))
+                if vazio:
+                    faltam.append(ca)
+        if faltam:
+            indices_para_buscar.append((idx, faltam))
+
+    indices_para_buscar = indices_para_buscar[:max_linhas]
+    if not indices_para_buscar:
+        return df, 0, "Nenhuma célula faltante com endereço/bairro para pesquisar."
+
+    lote_tam = 5
+    celulas_preenchidas = 0
+    usou_web_ok = True
+    total_lotes = (len(indices_para_buscar) + lote_tam - 1) // lote_tam
+
+    for b_idx in range(total_lotes):
+        lote = indices_para_buscar[b_idx * lote_tam : (b_idx + 1) * lote_tam]
+        itens_prompt = []
+        for idx, faltam in lote:
+            row = df.loc[idx]
+            itens_prompt.append({
+                "linha_id": int(idx),
+                "endereco": str(row.get("Endereço", "")),
+                "complemento": str(row.get("Complemento", "")),
+                "bairro": str(row.get("Bairro", "")),
+                "cidade": str(row.get("Cidade", "") or cidade_padrao),
+                "tipologia": str(row.get("Tipologia", "") or tipologia_padrao),
+                "informante": str(row.get("Informante", "")),
+                "link": str(row.get("Link_Anuncio", "")),
+                "valor_total": None if pd.isna(row.get("Valor Total (R$)")) else float(row.get("Valor Total (R$)")),
+                "valor_unitario": None if pd.isna(row.get("Valor Unitário (R$/m²)")) else float(row.get("Valor Unitário (R$/m²)")),
+                "campos_faltantes": faltam,
+            })
+
+        prompt_enriq = f"""
+Você é um Engenheiro de Avaliações (ABNT NBR 14.653-2, SisReN e SisDEA Web).
+Use a busca na internet (Google Search) para cruzar informações reais (anúncios de imobiliárias, portais ZAP/VivaReal/OLX, CEP/Correios, localização/coordenadas aproximadas da rua, dados de bairro/IBGE) e completar APENAS os `campos_faltantes` dos imóveis abaixo quando houver evidência razoável.
+
+REGRAS ESTRITAS:
+1. Se NÃO encontrar informação confiável para um campo, devolva `null` nesse campo (NUNCA invente valores absurdos).
+2. Respeite rigorosamente as escalas numéricas oficiais:
+   - `Padrão de Acabamento`: 1 a 7 (1=Mínimo, 2=Baixo, 3=Normal/Baixo, 4=Normal, 5=Normal/Alto, 6=Alto, 7=Luxo)
+   - `Estado de Conservação`: 1 a 6 (1=Demolição, 2=Ruim, 3=Reparos Imp., 4=Reparos Simples, 5=Bom, 6=Novo/Reformado)
+   - `Setor Urbano`, `Localização / Vocação`, `Infraestrutura Urbana`: 1 a 5 (1=Baixo, 3=Médio Consolidado, 5=Alto Padrão)
+   - `Topografia`: 1=Aclive/Declive acentuado, 2=Leve, 3=Plano
+   - `Situação na Quadra`: 1=Meio de quadra, 2=Esquina
+   - `Elevador`, `Piscina / Área Gourmet`, `Oferta/Transação`: 0 ou 1 (Oferta=0, Transação=1)
+   - `Varanda`: 0=Sem, 1=Comum, 2=Gourmet | `Infra Lazer`: 1=Sem, 2=Básica, 3=Básica+Piscina
+3. Retorne SOMENTE um bloco JSON válido delimitado por ```json e ``` no formato:
+```json
+{{
+  "resultados": [
+    {{
+      "linha_id": 0,
+      "campos": {{
+        "CEP": "35160-000",
+        "Latitude": -19.4701,
+        "Longitude": -42.5367,
+        "Setor Urbano": 3
+      }}
+    }}
+  ]
+}}
+```
+
+IMÓVEIS PARA CRUZAR NA INTERNET:
+{json.dumps(itens_prompt, ensure_ascii=False, indent=2)}
+"""
+        try:
+            cfg = types.GenerateContentConfig(
+                tools=[types.Tool(google_search=types.GoogleSearch())],
+                temperature=0.1,
+            )
+            resp = client.models.generate_content(model=modelo, contents=prompt_enriq, config=cfg)
+        except Exception:
+            usou_web_ok = False
+            resp = client.models.generate_content(
+                model=modelo,
+                contents=prompt_enriq,
+                config=types.GenerateContentConfig(temperature=0.1),
+            )
+
+        dados_lote = _extrair_json_bloco(getattr(resp, "text", "") or "")
+        for item_res in (dados_lote.get("resultados") or []):
+            lid = item_res.get("linha_id")
+            campos_novos = item_res.get("campos") or {}
+            if lid is None or lid not in df.index:
+                continue
+            for col_c, val_c in campos_novos.items():
+                if col_c not in df.columns or val_c is None:
+                    continue
+                val_atual = df.at[lid, col_c]
+                esta_vazio = pd.isna(val_atual) or (str(val_atual).strip() in ("", "nan", "None"))
+                if not esta_vazio:
+                    continue  # Nunca sobrescreve dado informado pelo avaliador
+                if col_c in COLUNAS_TEXTO_MAE:
+                    txt_v = str(val_c).strip()
+                    if txt_v and txt_v.lower() not in ("null", "none", "n/d"):
+                        df.at[lid, col_c] = txt_v
+                        celulas_preenchidas += 1
+                else:
+                    try:
+                        num_v = float(str(val_c).replace(",", "."))
+                        df.at[lid, col_c] = num_v
+                        celulas_preenchidas += 1
+                    except Exception:
+                        pass
+
+        if callback_progresso:
+            callback_progresso((b_idx + 1) / total_lotes)
+
+    # Recalcula campos deriváveis após preenchimento web
+    df = padronizar_para_planilha_mae(df, cidade_default=cidade_padrao, tipologia_default=tipologia_padrao)
+    status_msg = (
+        f"Varredura web concluída em {len(indices_para_buscar)} amostra(s): **{celulas_preenchidas} célula(s)** completada(s) sem alterar seus dados originais."
+        + ("" if usou_web_ok else " (Aviso: Google Search indisponível na chave; usadas estimativas de referência.)")
+    )
+    return df, celulas_preenchidas, status_msg
+
+
 def ler_planilha_mae(file_or_bytes, sheet_name=None):
     """Lê Excel detectando automaticamente a linha de cabeçalho e calculando Valor Unitário se necessário."""
     xls = pd.ExcelFile(file_or_bytes)
@@ -585,6 +975,7 @@ def ler_planilha_mae(file_or_bytes, sheet_name=None):
 
     if col_vu:
         df = df[df[col_vu].notna()].reset_index(drop=True)
+    df = padronizar_para_planilha_mae(df)
     return df, xls.sheet_names, aba
 
 
@@ -917,26 +1308,73 @@ def drive_salvar_planilha(service, folder_id, nome_arquivo, df_para_salvar):
     return drive_salvar_bytes(service, folder_id, nome_arquivo, buf.getvalue())
 
 
-def drive_garantir_arvore_cidade(service, cidade):
-    """Garante a estrutura: AvaliaPro_Bases / <Cidade> / Calculos_Laudos no Google Drive."""
+CAPITAIS_BRASIL_NORM = {
+    "aracaju", "belem", "belo horizonte", "bh", "boa vista", "brasilia", "bsb",
+    "campo grande", "cuiaba", "curitiba", "florianopolis", "fortaleza", "goiania",
+    "joao pessoa", "macapa", "maceio", "manaus", "natal", "palmas", "porto alegre",
+    "porto velho", "recife", "rio branco", "rio de janeiro", "rj", "salvador",
+    "sao luis", "sao paulo", "sp", "teresina", "vitoria",
+}
+
+
+def eh_capital_brasil(cidade):
+    """Retorna True se a cidade informada for uma das 27 capitais brasileiras."""
+    if not cidade:
+        return False
+    c_norm = unicodedata.normalize("NFKD", str(cidade)).encode("ascii", "ignore").decode("ascii")
+    c_norm = re.sub(r"\s*-\s*[a-z]{2}$", "", c_norm.lower().strip())
+    c_norm = re.sub(r"\s+", " ", c_norm).strip()
+    return c_norm in CAPITAIS_BRASIL_NORM
+
+
+def drive_garantir_arvore_cidade(service, cidade, tipologia="Casa", regiao="", bairro=""):
+    """
+    Garante a árvore de pastas no Google Drive:
+    - Cidades comuns: AvaliaPro_Bases / <Cidade> / <Tipologia> (+ subpasta Calculos_Laudos)
+    - Capitais:       AvaliaPro_Bases / <Cidade> / <Região> / <Bairro> / <Tipologia> (+ subpasta Calculos_Laudos)
+    """
     parent_drive_id = st.secrets.get("DRIVE_FOLDER_ID", None) if hasattr(st, "secrets") else None
     root_id, _ = drive_garantir_pasta(service, PASTA_DRIVE_PADRAO, parent_id=parent_drive_id)
+
     nome_cidade = _sanitizar_nome_arquivo(cidade, fallback="Geral").replace("_", " ")
+    nome_tip = _sanitizar_nome_arquivo(tipologia, fallback="Geral").replace("_", " ")
     cidade_id, _ = drive_garantir_pasta(service, nome_cidade, parent_id=root_id)
-    calculos_id, _ = drive_garantir_pasta(service, PASTA_CALCULOS_LAUDOS, parent_id=cidade_id)
-    return root_id, cidade_id, calculos_id, nome_cidade
+
+    if eh_capital_brasil(cidade):
+        nome_reg = _sanitizar_nome_arquivo(regiao, fallback="Regiao_Geral").replace("_", " ")
+        nome_bai = _sanitizar_nome_arquivo(bairro, fallback="Bairro_Geral").replace("_", " ")
+        reg_id, _ = drive_garantir_pasta(service, nome_reg, parent_id=cidade_id)
+        bai_id, _ = drive_garantir_pasta(service, nome_bai, parent_id=reg_id)
+        destino_id, _ = drive_garantir_pasta(service, nome_tip, parent_id=bai_id)
+        caminho_rel = f"{nome_cidade}/{nome_reg}/{nome_bai}/{nome_tip}"
+    else:
+        destino_id, _ = drive_garantir_pasta(service, nome_tip, parent_id=cidade_id)
+        caminho_rel = f"{nome_cidade}/{nome_tip}"
+
+    calculos_id, _ = drive_garantir_pasta(service, PASTA_CALCULOS_LAUDOS, parent_id=destino_id)
+    return root_id, destino_id, calculos_id, caminho_rel
 
 
-def drive_alimentar_planilha_mae(service, cidade, tipologia, df_novos, origem_tag=""):
-    """Alimenta automaticamente a Planilha-Mãe da cidade/tipologia no Drive mesclando sem duplicatas."""
-    _, cidade_id, _, nome_cidade = drive_garantir_arvore_cidade(service, cidade)
-    nome_mae = f"Planilha_Mae_{_sanitizar_nome_arquivo(nome_cidade, 'Geral')}_{tipologia}.xlsx"
-    q = f"'{cidade_id}' in parents and name='{nome_mae}' and trashed=false"
+def drive_alimentar_planilha_mae(service, cidade, tipologia, df_novos, origem_tag="", regiao="", bairro=""):
+    """Alimenta automaticamente a Planilha-Mãe na pasta correta (Cidade/Tipologia ou Capital/Região/Bairro/Tipologia)."""
+    _, destino_id, _, caminho_rel = drive_garantir_arvore_cidade(
+        service, cidade, tipologia=tipologia, regiao=regiao, bairro=bairro
+    )
+    nome_cidade_limpo = _sanitizar_nome_arquivo(cidade, "Geral")
+    if eh_capital_brasil(cidade) and str(bairro or "").strip():
+        nome_mae = f"Planilha_Mae_{nome_cidade_limpo}_{_sanitizar_nome_arquivo(bairro, 'Bairro')}_{tipologia}.xlsx"
+    else:
+        nome_mae = f"Planilha_Mae_{nome_cidade_limpo}_{tipologia}.xlsx"
+
+    q = f"'{destino_id}' in parents and name='{nome_mae}' and trashed=false"
     existentes = service.files().list(q=q, fields="files(id, name)", supportsAllDrives=True, includeItemsFromAllDrives=True).execute().get("files", [])
 
-    df_add = df_novos.copy()
-    if origem_tag and "Origem_Dado" not in df_add.columns:
-        df_add["Origem_Dado"] = origem_tag
+    df_add = padronizar_para_planilha_mae(
+        df_novos,
+        cidade_default=str(cidade or "Geral"),
+        tipologia_default=tipologia,
+        origem_default=origem_tag,
+    )
 
     if existentes:
         buf_old = drive_baixar_bytes(service, existentes[0]["id"])
@@ -945,8 +1383,8 @@ def drive_alimentar_planilha_mae(service, cidade, tipologia, df_novos, origem_ta
     else:
         df_final = df_add.reset_index(drop=True)
 
-    _, acao = drive_salvar_planilha(service, cidade_id, nome_mae, df_final)
-    return nome_mae, nome_cidade, len(df_final), acao
+    _, acao = drive_salvar_planilha(service, destino_id, nome_mae, df_final)
+    return nome_mae, caminho_rel, len(df_final), acao
 
 
 # ==============================================================================
@@ -960,6 +1398,7 @@ def inicializar_estado():
         "avaliando_meta": {
             "endereco": "",
             "cidade": "",
+            "regiao": "",
             "bairro": "",
             "tipologia": "Casa",
             "area_principal": 100.0,
@@ -1229,6 +1668,8 @@ elif st.session_state["etapa"] == 2:
                             meta["endereco"] = str(dados_ia["endereco"])
                         if dados_ia.get("cidade"):
                             meta["cidade"] = str(dados_ia["cidade"])
+                        if dados_ia.get("regiao"):
+                            meta["regiao"] = str(dados_ia["regiao"])
                         if dados_ia.get("bairro"):
                             meta["bairro"] = str(dados_ia["bairro"])
                         for k_ar in ("area_privativa", "area_total", "area_construida", "area"):
@@ -1262,12 +1703,29 @@ elif st.session_state["etapa"] == 2:
             placeholder="Ex.: Rua Maristela Gomes de Freitas Cardoso, 140",
         )
         c1, c2, c3, c4 = st.columns(4)
-        meta["cidade"] = c1.text_input("Cidade", value=meta["cidade"], placeholder="Ex.: Santana do Paraíso")
-        meta["bairro"] = c2.text_input("Bairro", value=meta["bairro"], placeholder="Ex.: Cidade Nova")
+        meta["cidade"] = c1.text_input("Cidade", value=meta["cidade"], placeholder="Ex.: Santana do Paraíso ou Belo Horizonte")
+        meta["bairro"] = c2.text_input("Bairro", value=meta["bairro"], placeholder="Ex.: Cidade Nova ou Betânia")
         tipos = ["Casa", "Apto", "Lote", "Comercial"]
         idx_tip = tipos.index(meta["tipologia"]) if meta["tipologia"] in tipos else 0
         meta["tipologia"] = c3.selectbox("Tipologia", tipos, index=idx_tip)
         meta["area_principal"] = c4.number_input("Área Principal (m²)", min_value=1.0, value=float(meta["area_principal"]), step=1.0)
+
+        if eh_capital_brasil(meta["cidade"]):
+            meta["regiao"] = st.text_input(
+                "🗺️ Região da Capital (obrigatório para separar pastas no Drive: Cidade › Região › Bairro › Tipologia)",
+                value=meta.get("regiao", ""),
+                placeholder="Ex.: Oeste, Centro-Sul, Pampulha, Zona Sul, Barra da Tijuca...",
+            )
+            st.caption(
+                f"📁 Pasta no Drive (Capital detectada): **`{PASTA_DRIVE_PADRAO} / {meta['cidade'] or 'Capital'} / "
+                f"{meta.get('regiao') or 'Regiao Geral'} / {meta.get('bairro') or 'Bairro Geral'} / {meta['tipologia']}`**"
+            )
+        else:
+            meta["regiao"] = ""
+            if meta["cidade"].strip():
+                st.caption(
+                    f"📁 Pasta no Drive: **`{PASTA_DRIVE_PADRAO} / {meta['cidade']} / {meta['tipologia']}`**"
+                )
 
         c5, c6 = st.columns(2)
         with c5:
@@ -1379,8 +1837,14 @@ elif st.session_state["etapa"] == 3:
                         """
                     )
         else:
-            _, cidade_id, _, nome_cidade_drv = drive_garantir_arvore_cidade(service, meta.get("cidade") or "Geral")
-            st.caption(f"📁 Pasta ativa no Drive: **`{PASTA_DRIVE_PADRAO} / {nome_cidade_drv}`** (subpasta `{PASTA_CALCULOS_LAUDOS}` criada automaticamente)")
+            _, cidade_id, _, nome_cidade_drv = drive_garantir_arvore_cidade(
+                service,
+                meta.get("cidade") or "Geral",
+                tipologia=meta.get("tipologia") or "Casa",
+                regiao=meta.get("regiao") or "",
+                bairro=meta.get("bairro") or "",
+            )
+            st.caption(f"📁 Pasta ativa no Drive: **`{PASTA_DRIVE_PADRAO}/{nome_cidade_drv}`** (subpasta `{PASTA_CALCULOS_LAUDOS}` criada automaticamente)")
             arquivos_drive = drive_listar_planilhas(service, cidade_id)
             if not arquivos_drive:
                 st.warning(
@@ -1419,7 +1883,7 @@ elif st.session_state["etapa"] == 3:
                 srv_auto, _ = obter_servico_drive()
                 if srv_auto is not None:
                     try:
-                        nm_m, nm_c, tot_m, ac_m = drive_alimentar_planilha_mae(srv_auto, meta.get("cidade") or "Geral", meta["tipologia"], df_x, origem_tag=f"Excel: {arq_xlsx.name}")
+                        nm_m, nm_c, tot_m, ac_m = drive_alimentar_planilha_mae(srv_auto, meta.get("cidade") or "Geral", meta["tipologia"], df_x, origem_tag=f"Excel: {arq_xlsx.name}", regiao=meta.get("regiao") or "", bairro=meta.get("bairro") or "")
                         st.info(f"☁️ Planilha-Mãe `{nm_c}/{nm_m}` {ac_m} automaticamente no Drive (**{tot_m}** amostras acumuladas).")
                     except Exception as e_drv:
                         st.warning(f"Aviso ao sincronizar Drive: {e_drv}")
@@ -1475,13 +1939,19 @@ elif st.session_state["etapa"] == 3:
                         df_limpo[c] = _normalizar_num_ptbr(df_limpo[c])
 
                 if st.button("✅ Carregar esta tabela do SisReN", type="primary"):
+                    df_limpo = padronizar_para_planilha_mae(
+                        df_limpo,
+                        cidade_default=meta.get("cidade") or "",
+                        tipologia_default=meta.get("tipologia") or "",
+                        origem_default="SisReN",
+                    )
                     st.session_state["df_pesquisa"] = df_limpo
                     st.session_state["origem_pesquisa"] = "Colagem direta do SisReN"
                     st.success(f"Tabela higienizada carregada com **{len(df_limpo)} amostras**!")
                     srv_auto, _ = obter_servico_drive()
                     if srv_auto is not None:
                         try:
-                            nm_m, nm_c, tot_m, ac_m = drive_alimentar_planilha_mae(srv_auto, meta.get("cidade") or "Geral", meta["tipologia"], df_limpo, origem_tag="SisReN")
+                            nm_m, nm_c, tot_m, ac_m = drive_alimentar_planilha_mae(srv_auto, meta.get("cidade") or "Geral", meta["tipologia"], df_limpo, origem_tag="SisReN", regiao=meta.get("regiao") or "", bairro=meta.get("bairro") or "")
                             st.info(f"☁️ Planilha-Mãe `{nm_c}/{nm_m}` {ac_m} automaticamente no Drive (**{tot_m}** amostras).")
                         except Exception as e_drv:
                             st.warning(f"Aviso ao sincronizar Drive: {e_drv}")
@@ -1506,9 +1976,16 @@ elif st.session_state["etapa"] == 3:
                     except Exception as exc:
                         registros.append({"Observação": f"Erro em {pdf_f.name}: {exc}"})
                     prog.progress((i_p + 1) / len(pdfs_lote))
-                df_lote = pd.DataFrame(registros)
+                df_lote = padronizar_para_planilha_mae(
+                    pd.DataFrame(registros),
+                    cidade_default=meta.get("cidade") or "",
+                    tipologia_default=meta.get("tipologia") or "",
+                    origem_default="Laudo PDF",
+                )
                 if st.session_state["df_pesquisa"] is not None:
-                    st.session_state["df_pesquisa"] = pd.concat([st.session_state["df_pesquisa"], df_lote], ignore_index=True)
+                    st.session_state["df_pesquisa"] = mesclar_sem_duplicatas(
+                        padronizar_para_planilha_mae(st.session_state["df_pesquisa"]), df_lote
+                    )
                 else:
                     st.session_state["df_pesquisa"] = df_lote
                 st.session_state["origem_pesquisa"] = "Laudos PDF extraídos"
@@ -1516,7 +1993,7 @@ elif st.session_state["etapa"] == 3:
                 srv_auto, _ = obter_servico_drive()
                 if srv_auto is not None:
                     try:
-                        nm_m, nm_c, tot_m, ac_m = drive_alimentar_planilha_mae(srv_auto, meta.get("cidade") or "Geral", meta["tipologia"], df_lote, origem_tag="Laudo PDF")
+                        nm_m, nm_c, tot_m, ac_m = drive_alimentar_planilha_mae(srv_auto, meta.get("cidade") or "Geral", meta["tipologia"], df_lote, origem_tag="Laudo PDF", regiao=meta.get("regiao") or "", bairro=meta.get("bairro") or "")
                         st.info(f"☁️ Planilha-Mãe `{nm_c}/{nm_m}` {ac_m} automaticamente no Drive (**{tot_m}** amostras).")
                     except Exception as e_drv:
                         st.warning(f"Aviso ao sincronizar Drive: {e_drv}")
@@ -1552,40 +2029,139 @@ elif st.session_state["etapa"] == 3:
                     if not dado.get("endereco"):
                         st.error("🚫 Trava de Endereço: nome da rua não encontrado no anúncio.")
                     else:
-                        nova_linha = pd.DataFrame([dado])
+                        nova_linha = padronizar_para_planilha_mae(
+                            pd.DataFrame([dado]),
+                            cidade_default=meta.get("cidade") or "",
+                            tipologia_default=meta.get("tipologia") or "",
+                            origem_default="Busca Web IA",
+                        )
                         if st.session_state["df_pesquisa"] is not None:
-                            st.session_state["df_pesquisa"] = pd.concat([st.session_state["df_pesquisa"], nova_linha], ignore_index=True)
+                            st.session_state["df_pesquisa"] = mesclar_sem_duplicatas(
+                                padronizar_para_planilha_mae(st.session_state["df_pesquisa"]), nova_linha
+                            )
                         else:
                             st.session_state["df_pesquisa"] = nova_linha
                         st.success("✅ Nova amostra adicionada à base de pesquisa!")
                         srv_auto, _ = obter_servico_drive()
                         if srv_auto is not None:
                             try:
-                                nm_m, nm_c, tot_m, ac_m = drive_alimentar_planilha_mae(srv_auto, meta.get("cidade") or "Geral", meta["tipologia"], nova_linha, origem_tag="Busca Web IA")
+                                nm_m, nm_c, tot_m, ac_m = drive_alimentar_planilha_mae(srv_auto, meta.get("cidade") or "Geral", meta["tipologia"], nova_linha, origem_tag="Busca Web IA", regiao=meta.get("regiao") or "", bairro=meta.get("bairro") or "")
                                 st.info(f"☁️ Planilha-Mãe `{nm_c}/{nm_m}` {ac_m} automaticamente no Drive (**{tot_m}** amostras).")
                             except Exception as e_drv:
                                 st.warning(f"Aviso ao sincronizar Drive: {e_drv}")
 
     with col_acao2:
-        with st.expander("🧩 Tentar completar dados existentes (KML IBGE, PGV, Polo)", expanded=False):
+        with st.expander("🧩 Completar Dados Faltantes (Internet + Planilha-Mãe Padrão + KML/PGV)", expanded=True):
+            st.download_button(
+                "📥 Baixar Modelo Vazio da Planilha-Mãe Padrão (49 colunas SisReN + SisDEA)",
+                data=gerar_template_planilha_mae_bytes(),
+                file_name="Planilha_Mae_Padrao_AvaliaPro.xlsx",
+                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                use_container_width=True,
+            )
             if st.session_state["df_pesquisa"] is None:
-                st.info("Carregue uma base acima primeiro para completar os dados faltantes.")
+                st.info("Carregue uma base acima primeiro: o robô encaixa seus dados na **Planilha-Mãe Padrão** e tenta completar as lacunas na internet.")
             else:
-                df_atual = st.session_state["df_pesquisa"]
-                faltantes = df_atual.isna().sum()
-                faltantes = faltantes[faltantes > 0]
-                if len(faltantes) > 0:
-                    st.warning("Colunas com células em branco: " + ", ".join([f"**{k}** ({v})" for k, v in faltantes.items()]))
-                else:
-                    st.success("Nenhuma célula vazia detectada na base atual.")
+                df_atual = padronizar_para_planilha_mae(
+                    st.session_state["df_pesquisa"],
+                    cidade_default=meta.get("cidade") or "",
+                    tipologia_default=meta.get("tipologia") or "",
+                )
+                st.session_state["df_pesquisa"] = df_atual
 
+                faltantes_dict = {}
+                for c in COLUNAS_PLANILHA_MAE_PADRAO:
+                    if c in COLUNAS_TEXTO_MAE:
+                        n_v = int(df_atual[c].astype(str).str.strip().isin(["", "nan", "None"]).sum())
+                    else:
+                        n_v = int(pd.to_numeric(df_atual[c], errors="coerce").isna().sum())
+                    if n_v > 0:
+                        faltantes_dict[c] = n_v
+
+                if faltantes_dict:
+                    resumo_falt = ", ".join([f"**{k}** ({v})" for k, v in list(faltantes_dict.items())[:12]])
+                    extra_cnt = f" e +{len(faltantes_dict) - 12} colunas" if len(faltantes_dict) > 12 else ""
+                    st.caption(f"🔎 Lacunas detectadas na Planilha-Mãe Padrão: {resumo_falt}{extra_cnt}.")
+                else:
+                    st.success("Todas as colunas da Planilha-Mãe Padrão estão preenchidas!")
+
+                st.markdown("**🌐 1. Cruzamento Automático na Internet (Google Search + IA)**")
+                grupos_web = st.multiselect(
+                    "Quais grupos de variáveis faltantes o robô deve buscar na internet?",
+                    options=[
+                        "Localização & Geo (CEP, Lat/Lon, Setor Urbano, Renda IBGE, Infra)",
+                        "Dimensões & Terreno (Áreas, Testada, Topografia, Esquina)",
+                        "Qualidade & Conforto (Padrão, Conservação, Idade, Elevador, Dorms, Vagas, Lazer, Varanda)",
+                        "Custos & Mercado (Condomínio, IPTU, Oferta/Transação)",
+                    ],
+                    default=[
+                        "Localização & Geo (CEP, Lat/Lon, Setor Urbano, Renda IBGE, Infra)",
+                        "Dimensões & Terreno (Áreas, Testada, Topografia, Esquina)",
+                        "Qualidade & Conforto (Padrão, Conservação, Idade, Elevador, Dorms, Vagas, Lazer, Varanda)",
+                    ],
+                    key="wiz_grupos_web",
+                )
+                max_am_web = st.slider("Máximo de amostras para cruzar agora:", min_value=5, max_value=50, value=min(20, max(5, len(df_atual))), step=5, key="wiz_max_web")
+
+                if st.button("🌐 Cruzar na Internet e Completar Lacunas Agora", type="primary", use_container_width=True):
+                    if not api_key:
+                        st.warning("Informe sua Chave API Gemini na barra lateral esquerda.")
+                    else:
+                        mapa_grupos = {
+                            "Localização & Geo (CEP, Lat/Lon, Setor Urbano, Renda IBGE, Infra)": [
+                                "CEP", "Latitude", "Longitude", "Setor Urbano", "Renda Censitária (IBGE)",
+                                "Localização / Vocação", "Infraestrutura Urbana",
+                            ],
+                            "Dimensões & Terreno (Áreas, Testada, Topografia, Esquina)": [
+                                "Área Privativa (m²)", "Área Total (m²)", "Área Terreno (m²)",
+                                "Testada / Frente (m)", "Topografia", "Situação na Quadra",
+                            ],
+                            "Qualidade & Conforto (Padrão, Conservação, Idade, Elevador, Dorms, Vagas, Lazer, Varanda)": [
+                                "Padrão de Acabamento", "Estado de Conservação", "Idade Aparente",
+                                "Nº de Pavimentos", "Andar", "Elevador", "Dormitórios", "Suítes",
+                                "Banheiros", "Total Geral de Vagas", "Vagas Cobertas", "Varanda",
+                                "Infra Lazer", "Piscina / Área Gourmet", "Posição Solar / Vista",
+                            ],
+                            "Custos & Mercado (Condomínio, IPTU, Oferta/Transação)": [
+                                "Condomínio (R$/mês)", "IPTU Anual (R$)", "Oferta/Transação",
+                            ],
+                        }
+                        cols_alvo_web = []
+                        for g in grupos_web:
+                            cols_alvo_web.extend(mapa_grupos.get(g, []))
+                        prog_web = st.progress(0.0)
+                        with st.spinner("Cruzando endereços e links na internet para completar sua Planilha-Mãe..."):
+                            df_enr, n_fill, msg_web = enriquecer_planilha_mae_web(
+                                api_key=api_key,
+                                df_base=df_atual,
+                                cidade_padrao=meta.get("cidade") or "",
+                                tipologia_padrao=meta.get("tipologia") or "",
+                                colunas_alvo=cols_alvo_web,
+                                max_linhas=max_am_web,
+                                callback_progresso=lambda p: prog_web.progress(min(1.0, p)),
+                            )
+                        st.session_state["df_pesquisa"] = df_enr
+                        st.success(msg_web)
+                        srv_w, _ = obter_servico_drive()
+                        if srv_w is not None and n_fill > 0:
+                            try:
+                                nm_m, nm_c, tot_m, ac_m = drive_alimentar_planilha_mae(
+                                    srv_w, meta.get("cidade") or "Geral", meta["tipologia"], df_enr, origem_tag="Enriquecido Web", regiao=meta.get("regiao") or "", bairro=meta.get("bairro") or ""
+                                )
+                                st.info(f"☁️ Planilha-Mãe `{nm_c}/{nm_m}` {ac_m} no Drive com os dados completados (**{tot_m}** amostras).")
+                            except Exception as e_drv:
+                                st.warning(f"Aviso ao sincronizar Drive: {e_drv}")
+                        st.rerun()
+
+                st.divider()
+                st.markdown("**🗺️ 2. Cruzamento Geográfico Local (KML IBGE, PGV, Distância ao Polo)**")
                 arq_kml = st.file_uploader("KML do IBGE da cidade (.kml — opcional)", type=["kml"], key="wiz_kml")
                 arq_pgv = st.file_uploader("Planilha PGV Municipal (.xlsx — opcional)", type=["xlsx"], key="wiz_pgv")
                 cp1, cp2 = st.columns(2)
                 polo_lat = cp1.number_input("Latitude Polo (opcional)", value=-19.932000, format="%.6f", key="wiz_plat")
                 polo_lon = cp2.number_input("Longitude Polo (opcional)", value=-43.938000, format="%.6f", key="wiz_plon")
 
-                if st.button("⚡ Enriquecer Base Agora"):
+                if st.button("⚡ Enriquecer com KML / PGV / Polo", use_container_width=True):
                     df_e = df_atual.copy()
                     setores = None
                     if arq_kml:
@@ -1593,39 +2169,33 @@ elif st.session_state["etapa"] == 3:
                         st.caption(f"KML carregado: {len(setores)} setores ({fmt}).")
                     df_pgv = carregar_pgv_rio(arq_pgv) if arq_pgv else None
 
-                    col_lat = next((c for c in df_e.columns if "LATITUDE" in c.upper()), None)
-                    col_lon = next((c for c in df_e.columns if "LONGITUDE" in c.upper()), None)
-                    col_end = next((c for c in df_e.columns if "ENDERE" in c.upper()), None)
-                    col_bai = next((c for c in df_e.columns if c.upper() == "BAIRRO"), None)
-
                     rendas, pgvs, dists = [], [], []
                     for _, row in df_e.iterrows():
-                        lat = pd.to_numeric(row[col_lat], errors="coerce") if col_lat else np.nan
-                        lon = pd.to_numeric(row[col_lon], errors="coerce") if col_lon else np.nan
+                        lat = pd.to_numeric(row.get("Latitude"), errors="coerce")
+                        lon = pd.to_numeric(row.get("Longitude"), errors="coerce")
                         if setores and pd.notna(lat) and pd.notna(lon):
                             s_hit = consultar_ponto_kml(float(lat), float(lon), setores)
-                            rendas.append(s_hit["renda_media"] if s_hit else None)
+                            rendas.append(s_hit["renda_media"] if s_hit else row.get("Renda Censitária (IBGE)"))
                         else:
-                            rendas.append(None)
-                        if df_pgv is not None and col_end:
-                            p_hit = consultar_pgv(df_pgv, str(row[col_end]), str(row[col_bai]) if col_bai else "")
-                            pgvs.append(p_hit["valor"] if p_hit else None)
+                            rendas.append(row.get("Renda Censitária (IBGE)"))
+                        if df_pgv is not None and str(row.get("Endereço", "")).strip():
+                            p_hit = consultar_pgv(df_pgv, str(row.get("Endereço", "")), str(row.get("Bairro", "")))
+                            pgvs.append(p_hit["valor"] if p_hit else row.get("PGV Prefeitura"))
                         else:
-                            pgvs.append(None)
+                            pgvs.append(row.get("PGV Prefeitura"))
                         if pd.notna(lat) and pd.notna(lon):
                             dists.append(distancia_haversine_m(float(lat), float(lon), polo_lat, polo_lon))
                         else:
-                            dists.append(None)
+                            dists.append(row.get("Distância ao Polo (m)"))
 
                     if setores:
                         df_e["Renda Censitária (IBGE)"] = rendas
                     if df_pgv is not None:
                         df_e["PGV Prefeitura"] = pgvs
-                    if col_lat and col_lon:
-                        df_e["Distância ao Polo (m)"] = dists
+                    df_e["Distância ao Polo (m)"] = dists
 
-                    st.session_state["df_pesquisa"] = df_e
-                    st.success("Base enriquecida automaticamente!")
+                    st.session_state["df_pesquisa"] = padronizar_para_planilha_mae(df_e)
+                    st.success("Base enriquecida com KML / PGV / Polo!")
                     st.rerun()
 
     # ------------------------------------------------------------------
@@ -1907,7 +2477,13 @@ elif st.session_state["etapa"] == 5:
         service_save, _ = obter_servico_drive()
         if service_save is not None and not st.session_state.get("calculo_salvo_drive"):
             try:
-                _, _, calculos_id, nome_cid_drv = drive_garantir_arvore_cidade(service_save, meta.get("cidade") or "Geral")
+                _, _, calculos_id, nome_cid_drv = drive_garantir_arvore_cidade(
+                    service_save,
+                    meta.get("cidade") or "Geral",
+                    tipologia=meta.get("tipologia") or "Casa",
+                    regiao=meta.get("regiao") or "",
+                    bairro=meta.get("bairro") or "",
+                )
                 _, ac_laudo = drive_salvar_bytes(service_save, calculos_id, nome_arq_laudo, xlsx_laudo_dedicado)
 
                 # Monta linha do imóvel avaliado para alimentar também a Planilha-Mãe
@@ -1932,6 +2508,8 @@ elif st.session_state["etapa"] == 5:
                     meta["tipologia"],
                     df_feed,
                     origem_tag="Último Cálculo",
+                    regiao=meta.get("regiao") or "",
+                    bairro=meta.get("bairro") or "",
                 )
                 st.session_state["calculo_salvo_drive"] = True
                 st.session_state["info_salvamento_drive"] = (
@@ -2237,14 +2815,21 @@ elif st.session_state["etapa"] == "revisao":
             df_orig_calc = st.session_state.get("rev_df_calculo")
 
             if df_orig_calc is not None and df_sug is not None and len(df_sug) > 0:
-                df_novo = mesclar_sem_duplicatas(df_orig_calc, df_sug)
+                df_novo = mesclar_sem_duplicatas(
+                    padronizar_para_planilha_mae(df_orig_calc, cidade_default=meta["cidade"], tipologia_default=meta["tipologia"]),
+                    padronizar_para_planilha_mae(df_sug, cidade_default=meta["cidade"], tipologia_default=meta["tipologia"]),
+                )
                 st.session_state["df_pesquisa"] = df_novo
                 st.session_state["origem_pesquisa"] = "Revisão (Cálculo Original + Cliente + Varredura Web)"
             elif df_sug is not None and len(df_sug) > 0:
-                st.session_state["df_pesquisa"] = df_sug
+                st.session_state["df_pesquisa"] = padronizar_para_planilha_mae(
+                    df_sug, cidade_default=meta["cidade"], tipologia_default=meta["tipologia"]
+                )
                 st.session_state["origem_pesquisa"] = "Revisão (Amostras do Cliente + Varredura Web)"
             elif df_orig_calc is not None:
-                st.session_state["df_pesquisa"] = df_orig_calc
+                st.session_state["df_pesquisa"] = padronizar_para_planilha_mae(
+                    df_orig_calc, cidade_default=meta["cidade"], tipologia_default=meta["tipologia"]
+                )
                 st.session_state["origem_pesquisa"] = "Revisão (Excel do Cálculo Original)"
 
             st.session_state["etapa"] = 3
