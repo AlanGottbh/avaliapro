@@ -1472,6 +1472,183 @@ def detectar_inconsistencias_setor_bairro(df_in):
     return incons
 
 
+def _calcular_bbox_kml(setores):
+    """Calcula a caixa envolvente (min_lat, max_lat, min_lon, max_lon) dos polígonos do KML para evitar falsos positivos em outras cidades."""
+    if not setores:
+        return None
+    lats, lons = [], []
+    for s in setores:
+        polys = s.get("poligonos") or s.get("polygons") or ([s["poligono"]] if s.get("poligono") else [])
+        for poly in polys:
+            for pt in poly:
+                if len(pt) >= 2:
+                    a, b = float(pt[0]), float(pt[1])
+                    if -75.0 <= a <= -30.0 and -35.0 <= b <= 7.0:
+                        lons.append(a)
+                        lats.append(b)
+                    elif -35.0 <= a <= 7.0 and -75.0 <= b <= -30.0:
+                        lats.append(a)
+                        lons.append(b)
+    if not lats or not lons:
+        return None
+    return (min(lats), max(lats), min(lons), max(lons))
+
+
+def _ponto_no_bbox(lat, lon, bbox, margem=0.18):
+    """Valida se (lat, lon) está no Brasil e dentro da região do KML (com margem de ~18 km)."""
+    if not (-34.5 <= lat <= 6.0 and -74.5 <= lon <= -34.0):
+        return False
+    if bbox is None:
+        return True
+    min_la, max_la, min_lo, max_lo = bbox
+    return (min_la - margem <= lat <= max_la + margem) and (min_lo - margem <= lon <= max_lo + margem)
+
+
+def _limpar_endereco_para_geo(endereco):
+    """Limpa abreviações e ruídos comuns de planilhas/SisReN para melhorar a taxa de acerto no OSM."""
+    e = str(endereco or "").strip()
+    if not e or e.lower() in ("nan", "none"):
+        return "", ""
+    if "em apura" in e.lower():
+        return "", ""
+    e = re.sub(r"\s+", " ", e).strip()
+    e = re.sub(r"^(r\.|r\s+)\s*", "Rua ", e, flags=re.IGNORECASE)
+    e = re.sub(r"^(av\.|av\s+)\s*", "Avenida ", e, flags=re.IGNORECASE)
+    e = re.sub(r"\bn[º°o\.]*\s*(\d+)", r"\1", e, flags=re.IGNORECASE)
+    e = re.sub(r"\s+", " ", e).strip()
+    sem_num = re.sub(r",?\s*\b\d+[A-Za-z]?\b.*$", "", e).strip(" ,.-")
+    return e, sem_num
+
+
+def _consultar_photon_osm(query, bbox=None, timeout=8):
+    """Consulta o geocodificador gratuito Photon (Komoot/OSM), tolerante a falta de acentos."""
+    params = {"q": query, "limit": 5}
+    if bbox is not None:
+        min_la, max_la, min_lo, max_lo = bbox
+        params["lat"] = round((min_la + max_la) / 2.0, 5)
+        params["lon"] = round((min_lo + max_lo) / 2.0, 5)
+    url = "https://photon.komoot.io/api/?" + urllib.parse.urlencode(params)
+    req = urllib.request.Request(url, headers={"User-Agent": "AvaliaPro-NBR14653/2.0"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        for feat in (data.get("features") or []):
+            coords = (feat.get("geometry") or {}).get("coordinates") or []
+            if len(coords) >= 2:
+                lon, lat = float(coords[0]), float(coords[1])
+                if _ponto_no_bbox(lat, lon, bbox):
+                    return round(lat, 6), round(lon, 6)
+    except Exception:
+        pass
+    return None, None
+
+
+def _consultar_nominatim_osm(query, bbox=None, timeout=8):
+    """Consulta o geocodificador gratuito Nominatim (OpenStreetMap) com viewbox opcional do KML."""
+    params = {
+        "q": query,
+        "format": "json",
+        "limit": 3,
+        "countrycodes": "br",
+    }
+    if bbox is not None:
+        min_la, max_la, min_lo, max_lo = bbox
+        params["viewbox"] = f"{min_lo - 0.15:.5f},{max_la + 0.15:.5f},{max_lo + 0.15:.5f},{min_la - 0.15:.5f}"
+    url = "https://nominatim.openstreetmap.org/search?" + urllib.parse.urlencode(params)
+    req = urllib.request.Request(url, headers={"User-Agent": "AvaliaPro-NBR14653/2.0 (avaliacao-imoveis)"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            items = json.loads(resp.read().decode("utf-8"))
+        for it in (items or []):
+            lat, lon = float(it["lat"]), float(it["lon"])
+            if _ponto_no_bbox(lat, lon, bbox):
+                return round(lat, 6), round(lon, 6)
+    except Exception:
+        pass
+    return None, None
+
+
+def geocodificar_endereco_gratuito(endereco, bairro="", cidade="", uf="", bbox_kml=None, cache_geo=None):
+    """
+    Geocodifica um endereço brasileiro gratuitamente (sem chave paga do Google Maps) em 3 níveis:
+      1) Endereço completo (rua + número + bairro + cidade) via Photon e Nominatim;
+      2) Logradouro sem número (rua + bairro + cidade) via Photon e Nominatim;
+      3) Centróide do Bairro (bairro + cidade) como fallback seguro.
+    Retorna: (lat, lon, precisao_str) onde precisao_str in ('Exata/Rua', 'Rua', 'Bairro', '').
+    """
+    cache = cache_geo if isinstance(cache_geo, dict) else {}
+    end_limpo, rua_sem_num = _limpar_endereco_para_geo(endereco)
+    bai = str(bairro or "").strip()
+    if bai.lower() in ("nan", "none"):
+        bai = ""
+    cid = str(cidade or "").strip()
+    if cid.lower() in ("nan", "none"):
+        cid = ""
+    uf_s = str(uf or "").strip()
+    if uf_s.lower() in ("nan", "none"):
+        uf_s = ""
+
+    sufixo_local = ", ".join([x for x in [bai, cid, uf_s, "Brasil"] if x])
+    if not end_limpo and not bai:
+        return None, None, ""
+
+    k_full = _norm_cmp_texto(f"{end_limpo}|{bai}|{cid}")
+    if k_full and k_full in cache:
+        return cache[k_full]
+
+    if end_limpo:
+        q1 = f"{end_limpo}, {sufixo_local}" if sufixo_local else f"{end_limpo}, Brasil"
+        lat, lon = _consultar_photon_osm(q1, bbox=bbox_kml)
+        if lat is None:
+            lat, lon = _consultar_nominatim_osm(q1, bbox=bbox_kml)
+            time.sleep(0.35)
+        if lat is not None:
+            res = (lat, lon, "Exata/Rua")
+            if k_full:
+                cache[k_full] = res
+            return res
+
+    if rua_sem_num and rua_sem_num.lower() != end_limpo.lower():
+        k_rua = _norm_cmp_texto(f"RUA|{rua_sem_num}|{bai}|{cid}")
+        if k_rua in cache:
+            res_r = cache[k_rua]
+            if k_full:
+                cache[k_full] = res_r
+            return res_r
+        q2 = f"{rua_sem_num}, {sufixo_local}" if sufixo_local else f"{rua_sem_num}, Brasil"
+        lat, lon = _consultar_photon_osm(q2, bbox=bbox_kml)
+        if lat is None:
+            lat, lon = _consultar_nominatim_osm(q2, bbox=bbox_kml)
+            time.sleep(0.35)
+        if lat is not None:
+            res = (lat, lon, "Rua")
+            cache[k_rua] = res
+            if k_full:
+                cache[k_full] = res
+            return res
+
+    if bai and cid:
+        k_bai = _norm_cmp_texto(f"BAIRRO|{bai}|{cid}")
+        if k_bai in cache:
+            res_b = cache[k_bai]
+            if k_full:
+                cache[k_full] = res_b
+            return res_b
+        q3 = f"{bai}, {cid}, {uf_s}, Brasil" if uf_s else f"{bai}, {cid}, Brasil"
+        lat, lon = _consultar_photon_osm(q3, bbox=bbox_kml)
+        if lat is None:
+            lat, lon = _consultar_nominatim_osm(q3, bbox=bbox_kml)
+            time.sleep(0.35)
+        if lat is not None:
+            res = (lat, lon, "Bairro")
+            cache[k_bai] = res
+            if k_full:
+                cache[k_full] = res
+            return res
+
+    return None, None, ""
+
+
 def estimar_terreno_padrao_regional(df_in, cidade_padrao="", tipologia_padrao=""):
     """
     Aprende o padrão regional de Área de Terreno com a própria base ativa:
@@ -2347,6 +2524,19 @@ def sugerir_valor_avaliando_por_coluna(col_name, df_trab, dados_ia, meta=None):
                     s_b_vals = pd.to_numeric(_normalizar_num_ptbr(df_trab.loc[m_b, col_name]), errors="coerce").dropna()
                     if len(s_b_vals) > 0:
                         return round(float(s_b_vals.mode().iloc[0]), 2)
+
+    # 2.6) Renda Censitária (IBGE): prioriza renda obtida do KML para o avaliando, depois mediana do mesmo bairro
+    if "RENDA" in c_up:
+        r_kml = _parse_float_seguro(meta.get("renda_ibge_kml"))
+        if r_kml is not None and r_kml > 0:
+            return round(r_kml, 2)
+        if "Bairro" in df_trab.columns and str(meta.get("bairro") or "").strip():
+            bn_av = _norm_bairro_setor(meta.get("bairro"))
+            m_b = df_trab["Bairro"].apply(_norm_bairro_setor) == bn_av
+            if m_b.any():
+                r_b_vals = pd.to_numeric(_normalizar_num_ptbr(df_trab.loc[m_b, col_name]), errors="coerce").dropna()
+                if len(r_b_vals) > 0:
+                    return round(float(r_b_vals.median()), 2)
 
     idade_ia = _parse_float_seguro(d_ia.get("idade_aparente") or d_ia.get("idade"))
 
@@ -4653,6 +4843,7 @@ def inicializar_estado():
         "modo_setor_urbano": "Por Bairro",
         "mapa_setor_cidades": {},
         "ultimo_log_setor_bairro": None,
+        "ultimo_log_kml": None,
         "base_mesclada_cidades": [],
         "drive_cidades_cache": None,
     }
@@ -4700,6 +4891,8 @@ def resetar_novo_calculo():
     st.session_state["modo_setor_urbano"] = "Por Bairro"
     st.session_state["mapa_setor_cidades"] = {}
     st.session_state["ultimo_log_setor_bairro"] = None
+    st.session_state["ultimo_log_kml"] = None
+    st.session_state["avaliando_meta"].pop("renda_ibge_kml", None)
     st.session_state["base_mesclada_cidades"] = []
 
 
@@ -5946,47 +6139,142 @@ elif st.session_state["etapa"] == 3:
                         st.rerun()
 
                 with st.expander("🗺️ Cruzamento Geográfico Local (KML IBGE, PGV, Polo)", expanded=False):
+                    n_sem_coord = int(
+                        pd.to_numeric(df_atual.get("Latitude"), errors="coerce").isna().sum()
+                        if "Latitude" in df_atual.columns
+                        else len(df_atual)
+                    )
+                    if n_sem_coord > 0:
+                        st.caption(
+                            f"📍 **{n_sem_coord} de {len(df_atual)} amostras** ainda estão sem Latitude/Longitude. "
+                            "Com a opção abaixo ligada, o robô **busca as coordenadas automaticamente pelo endereço** (OpenStreetMap gratuito) "
+                            "e já cruza com o KML do IBGE em 1 clique — sem precisar usar o Modo Detetive nem pagar API!"
+                        )
+                    auto_geo_kml = st.checkbox(
+                        "📍 Buscar Latitude e Longitude automaticamente pelo endereço (gratuito — p/ linhas sem coordenadas)",
+                        value=True,
+                        key="wiz_auto_geo_kml",
+                    )
                     arq_kml = st.file_uploader("KML do IBGE da cidade (.kml — opcional)", type=["kml"], key="wiz_kml")
                     arq_pgv = st.file_uploader("Planilha PGV Municipal (.xlsx — opcional)", type=["xlsx"], key="wiz_pgv")
                     cp1, cp2 = st.columns(2)
                     polo_lat = cp1.number_input("Latitude Polo (opcional)", value=-19.932000, format="%.6f", key="wiz_plat")
                     polo_lon = cp2.number_input("Longitude Polo (opcional)", value=-43.938000, format="%.6f", key="wiz_plon")
 
-                    if st.button("⚡ Enriquecer com KML / PGV / Polo", use_container_width=True):
+                    if st.button("⚡ Geocodificar Endereços e Enriquecer com KML / PGV / Polo", type="primary", use_container_width=True):
                         df_e = df_atual.copy()
                         setores = None
+                        bbox_kml = None
+                        fmt_kml = ""
                         if arq_kml:
-                            setores, fmt = carregar_kml_ibge(arq_kml)
-                            st.caption(f"KML carregado: {len(setores)} setores ({fmt}).")
+                            setores, fmt_kml = carregar_kml_ibge(arq_kml)
+                            bbox_kml = _calcular_bbox_kml(setores)
                         df_pgv = carregar_pgv_rio(arq_pgv) if arq_pgv else None
 
-                        rendas, pgvs, dists = [], [], []
-                        for _, row in df_e.iterrows():
-                            lat = pd.to_numeric(row.get("Latitude"), errors="coerce")
-                            lon = pd.to_numeric(row.get("Longitude"), errors="coerce")
-                            if setores and pd.notna(lat) and pd.notna(lon):
-                                s_hit = consultar_ponto_kml(float(lat), float(lon), setores)
-                                rendas.append(s_hit["renda_media"] if s_hit else row.get("Renda Censitária (IBGE)"))
-                            else:
-                                rendas.append(row.get("Renda Censitária (IBGE)"))
-                            if df_pgv is not None and str(row.get("Endereço", "")).strip():
-                                p_hit = consultar_pgv(df_pgv, str(row.get("Endereço", "")), str(row.get("Bairro", "")))
-                                pgvs.append(p_hit["valor"] if p_hit else row.get("PGV Prefeitura"))
-                            else:
-                                pgvs.append(row.get("PGV Prefeitura"))
-                            if pd.notna(lat) and pd.notna(lon):
-                                dists.append(distancia_haversine_m(float(lat), float(lon), polo_lat, polo_lon))
-                            else:
-                                dists.append(row.get("Distância ao Polo (m)"))
+                        prog_geo = st.progress(0.0)
+                        cache_geo = {}
+                        n_geo_rua = 0
+                        n_geo_bai = 0
+                        n_renda_ok = 0
+                        total_rows_g = max(1, len(df_e))
 
-                        if setores:
-                            df_e["Renda Censitária (IBGE)"] = rendas
-                        if df_pgv is not None:
-                            df_e["PGV Prefeitura"] = pgvs
-                        df_e["Distância ao Polo (m)"] = dists
+                        with st.status("🗺️ Geocodificando endereços e cruzando com o KML do IBGE...", expanded=True) as st_geo:
+                            if setores:
+                                st.write(f"📂 KML carregado: **{len(setores)} setores censitários** ({fmt_kml}).")
+                            lats_out, lons_out, rendas, pgvs, dists = [], [], [], [], []
+                            for pos_r, (idx_r, row) in enumerate(df_e.iterrows()):
+                                lat = pd.to_numeric(row.get("Latitude"), errors="coerce")
+                                lon = pd.to_numeric(row.get("Longitude"), errors="coerce")
+
+                                if (pd.isna(lat) or pd.isna(lon)) and auto_geo_kml:
+                                    g_lat, g_lon, g_prec = geocodificar_endereco_gratuito(
+                                        endereco=row.get("Endereço", ""),
+                                        bairro=row.get("Bairro", ""),
+                                        cidade=row.get("Cidade", "") or cidade_atual,
+                                        uf=row.get("UF", ""),
+                                        bbox_kml=bbox_kml,
+                                        cache_geo=cache_geo,
+                                    )
+                                    if g_lat is not None and g_lon is not None:
+                                        lat, lon = g_lat, g_lon
+                                        if g_prec in ("Exata/Rua", "Rua"):
+                                            n_geo_rua += 1
+                                        else:
+                                            n_geo_bai += 1
+                                        if "Rastreio_Detetive" in df_e.columns:
+                                            df_e.at[idx_r, "Rastreio_Detetive"] = _append_rastreio(
+                                                df_e.at[idx_r, "Rastreio_Detetive"], f"Geo OSM ({g_prec})"
+                                            )
+
+                                lats_out.append(lat)
+                                lons_out.append(lon)
+
+                                if setores and pd.notna(lat) and pd.notna(lon):
+                                    s_hit = consultar_ponto_kml(float(lat), float(lon), setores)
+                                    if s_hit and s_hit.get("renda_media") is not None:
+                                        rendas.append(s_hit["renda_media"])
+                                        n_renda_ok += 1
+                                    else:
+                                        rendas.append(row.get("Renda Censitária (IBGE)"))
+                                else:
+                                    rendas.append(row.get("Renda Censitária (IBGE)"))
+
+                                if df_pgv is not None and str(row.get("Endereço", "")).strip():
+                                    p_hit = consultar_pgv(df_pgv, str(row.get("Endereço", "")), str(row.get("Bairro", "")))
+                                    pgvs.append(p_hit["valor"] if p_hit else row.get("PGV Prefeitura"))
+                                else:
+                                    pgvs.append(row.get("PGV Prefeitura"))
+
+                                if pd.notna(lat) and pd.notna(lon):
+                                    dists.append(distancia_haversine_m(float(lat), float(lon), polo_lat, polo_lon))
+                                else:
+                                    dists.append(row.get("Distância ao Polo (m)"))
+
+                                prog_geo.progress((pos_r + 1) / total_rows_g)
+
+                            df_e["Latitude"] = lats_out
+                            df_e["Longitude"] = lons_out
+                            if setores:
+                                df_e["Renda Censitária (IBGE)"] = rendas
+                            if df_pgv is not None:
+                                df_e["PGV Prefeitura"] = pgvs
+                            df_e["Distância ao Polo (m)"] = dists
+
+                            # Geocodifica também o Imóvel Avaliando para já preencher a Renda IBGE dele na Etapa 4!
+                            renda_av_msg = ""
+                            if setores and (meta.get("endereco") or meta.get("bairro")):
+                                av_lat, av_lon, av_prec = geocodificar_endereco_gratuito(
+                                    endereco=meta.get("endereco", ""),
+                                    bairro=meta.get("bairro", ""),
+                                    cidade=cidade_atual,
+                                    bbox_kml=bbox_kml,
+                                    cache_geo=cache_geo,
+                                )
+                                if av_lat is not None and av_lon is not None:
+                                    s_av = consultar_ponto_kml(float(av_lat), float(av_lon), setores)
+                                    if s_av and s_av.get("renda_media") is not None:
+                                        meta["renda_ibge_kml"] = round(float(s_av["renda_media"]), 2)
+                                        renda_av_msg = f"Avaliando localizado ({av_prec}) → Renda IBGE = **{fmt_moeda_ptbr(meta['renda_ibge_kml'])}**"
+
+                            st_geo.update(
+                                label=(
+                                    f"✅ Concluído: +{n_geo_rua + n_geo_bai} coordenadas encontradas "
+                                    + (f"· {n_renda_ok}/{len(df_e)} rendas IBGE preenchidas pelo KML" if setores else "")
+                                ),
+                                state="complete",
+                                expanded=False,
+                            )
 
                         st.session_state["df_pesquisa"] = padronizar_para_planilha_mae(df_e)
-                        st.success("Base enriquecida com KML / PGV / Polo!")
+                        st.session_state["ultimo_log_kml"] = {
+                            "n_total": len(df_e),
+                            "geo_rua": n_geo_rua,
+                            "geo_bai": n_geo_bai,
+                            "tem_kml": bool(setores),
+                            "n_setores": len(setores) if setores else 0,
+                            "renda_ok": n_renda_ok,
+                            "renda_av_msg": renda_av_msg,
+                        }
                         st.rerun()
 
     # ==================================================================
@@ -5994,6 +6282,16 @@ elif st.session_state["etapa"] == 3:
     # ==================================================================
     if st.session_state.get("ultimo_log_importacao"):
         st.info(st.session_state["ultimo_log_importacao"])
+
+    log_kml = st.session_state.get("ultimo_log_kml")
+    if log_kml:
+        st.success(
+            f"🗺️ **Geocodificação & Cruzamento KML concluídos:** "
+            f"**+{log_kml['geo_rua'] + log_kml['geo_bai']} coordenadas** "
+            f"({log_kml['geo_rua']} por rua/endereço · {log_kml['geo_bai']} por bairro)"
+            + (f" · **{log_kml['renda_ok']}/{log_kml['n_total']} rendas IBGE** preenchidas pelo KML ({log_kml['n_setores']} setores)" if log_kml["tem_kml"] else "")
+            + (f"  \n🎯 {log_kml['renda_av_msg']}" if log_kml.get("renda_av_msg") else "")
+        )
 
     log_pdf = st.session_state.get("ultimo_log_lote_pdfs")
     if log_pdf:
