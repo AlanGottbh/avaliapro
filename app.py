@@ -116,7 +116,7 @@ IGNORA_COLUNAS_VAR = (
     "ID", "DADO", "ENDERE", "COMPLEMENTO", "BAIRRO", "INFORMANTE", "TELEFONE",
     "FONE", "CONTATO", "LINK", "ORIGEM", "FONTE", "OBSERVA", "ARQUIVO", "CIDADE",
     "UF", "CEP", "TIPOLOGIA", "LATITUDE", "LONGITUDE", "VALOR TOTAL", "VALOR UNIT",
-    "DATA", "CD_SETOR",
+    "DATA", "CD_SETOR", "RASTREIO",
 )
 
 # Planilha-Mãe Padrão Universal (SisReN + SisDEA Web + Variáveis Fixas e Coringas CAIXA/NBR)
@@ -176,11 +176,12 @@ COLUNAS_PLANILHA_MAE_PADRAO = [
     "Valor Total (R$)",
     "Valor Unitário (R$/m²)",
     "Origem_Dado",
+    "Rastreio_Detetive",
 ]
 
 COLUNAS_TEXTO_MAE = {
     "Endereço", "Complemento", "Bairro", "Cidade", "UF", "CEP",
-    "Informante", "Telefone", "Link_Anuncio", "Tipologia", "Data_Coleta", "Origem_Dado",
+    "Informante", "Telefone", "Link_Anuncio", "Tipologia", "Data_Coleta", "Origem_Dado", "Rastreio_Detetive",
 }
 
 # Mapeamento inteligente de sinônimos (Excel antigo, SisReN, SisDEA Web, Gemini IA) -> Coluna Canônica
@@ -234,6 +235,7 @@ SINONIMOS_PLANILHA_MAE = {
     "Valor Total (R$)": ["valor total (r$)", "valor total", "valor_total", "preco", "preço", "valor"],
     "Valor Unitário (R$/m²)": ["valor unitário (r$/m²)", "valor unitario", "valor_unitario", "vu", "r$/m2", "r$/m²"],
     "Origem_Dado": ["origem_dado", "origem", "origem dado"],
+    "Rastreio_Detetive": ["rastreio_detetive", "rastreio", "observacao_origem", "confianca_dados"],
 }
 
 
@@ -908,18 +910,116 @@ Retorne SOMENTE um bloco JSON válido delimitado por ```json e ``` no formato:
     return df_novos, fontes_web, usou_web, aviso_web
 
 
-def enriquecer_planilha_mae_web(
-    api_key,
-    df_base,
-    cidade_padrao="",
-    tipologia_padrao="",
-    colunas_alvo=None,
-    max_linhas=25,
-    callback_progresso=None,
-):
+def _norm_cmp_texto(s):
+    """Normaliza cidade/tipologia para comparação segura (remove acentos, UF '- MG' e espaços extras)."""
+    t = unicodedata.normalize("NFKD", str(s or "")).encode("ascii", "ignore").decode("ascii")
+    t = re.sub(r"\s*[-/]\s*[a-z]{2}$", "", t.lower().strip())
+    return re.sub(r"\s+", " ", t).strip()
+
+
+def _canon_tipologia(s):
+    t = _norm_cmp_texto(s)
+    if any(k in t for k in ("apto", "apart", "cobertura", "flat", "kitnet", "studio")):
+        return "Apto"
+    if any(k in t for k in ("lote", "terr", "gleba")):
+        return "Lote"
+    if any(k in t for k in ("comerc", "sala", "loja", "galp", "ponto", "predio")):
+        return "Comercial"
+    if any(k in t for k in ("casa", "sobrado", "geminad", "resid")):
+        return "Casa"
+    return "Casa"
+
+
+def _append_rastreio(atual, novo_trecho):
+    a = str(atual or "").strip()
+    if a.lower() in ("nan", "none"):
+        a = ""
+    if not novo_trecho:
+        return a
+    if not a:
+        return novo_trecho
+    if novo_trecho in a:
+        return a
+    return f"{a} | {novo_trecho}"
+
+
+def estimar_terreno_padrao_regional(df_in, cidade_padrao="", tipologia_padrao=""):
     """
-    Cruza dados na internet (Gemini + Google Search Grounding) para tentar completar
-    células vazias da Planilha-Mãe Padrão sem nunca sobrescrever dados já preenchidos pelo avaliador.
+    Aprende o padrão regional de Área de Terreno com a própria base ativa:
+    para casas/imóveis sem terreno preenchido, busca imóveis da mesma tipologia e bairro (ou cidade)
+    com área construída semelhante (±25%) e aplica a mediana regional, registrando em Rastreio_Detetive.
+    Nunca sobrescreve terrenos já preenchidos.
+    """
+    df = padronizar_para_planilha_mae(df_in, cidade_default=cidade_padrao, tipologia_default=tipologia_padrao)
+    if len(df) == 0:
+        return df, 0
+
+    ar_const = pd.to_numeric(df["Área Total (m²)"], errors="coerce").fillna(
+        pd.to_numeric(df["Área Privativa (m²)"], errors="coerce")
+    )
+    ar_terr = pd.to_numeric(df["Área Terreno (m²)"], errors="coerce")
+
+    n_est = 0
+    for idx, row in df.iterrows():
+        tip_row = _canon_tipologia(row.get("Tipologia") or tipologia_padrao)
+        if tip_row == "Apto":
+            continue
+        t_val = ar_terr.loc[idx]
+        c_val = ar_const.loc[idx]
+        if (pd.notna(t_val) and t_val > 0) or pd.isna(c_val) or c_val <= 0:
+            continue
+
+        bai_norm = _norm_cmp_texto(row.get("Bairro"))
+        cid_norm = _norm_cmp_texto(row.get("Cidade") or cidade_padrao)
+
+        mask_valido = (ar_terr.notna()) & (ar_terr > 0) & (df.index != idx)
+        mask_tip = df["Tipologia"].apply(lambda x: _canon_tipologia(x or tipologia_padrao) == tip_row)
+        mask_faixa = ar_const.notna() & (ar_const >= c_val * 0.75) & (ar_const <= c_val * 1.25)
+
+        est_val = None
+        nota_origem = ""
+
+        # Nível 1: Mesmo bairro + faixa de área construída semelhante (±25%)
+        if bai_norm:
+            mask_bai = df["Bairro"].apply(_norm_cmp_texto) == bai_norm
+            cand1 = df[mask_valido & mask_tip & mask_bai & mask_faixa]
+            if len(cand1) >= 2:
+                est_val = round(float(ar_terr.loc[cand1.index].median()), 1)
+                nota_origem = f"Terreno estimado ({est_val:.0f} m²) pelo padrão da base ({tip_row}s ~{c_val:.0f} m² em {row.get('Bairro')})"
+
+        # Nível 2: Mesma cidade + faixa de área construída semelhante (±25%)
+        if est_val is None and cid_norm:
+            mask_cid = df["Cidade"].apply(_norm_cmp_texto) == cid_norm
+            cand2 = df[mask_valido & mask_tip & mask_cid & mask_faixa]
+            if len(cand2) >= 2:
+                est_val = round(float(ar_terr.loc[cand2.index].median()), 1)
+                nota_origem = f"Terreno estimado ({est_val:.0f} m²) pelo padrão da base ({tip_row}s ~{c_val:.0f} m² em {row.get('Cidade') or cidade_padrao})"
+
+        # Nível 3: Mediana da relação Terreno/Construção da base na mesma tipologia
+        if est_val is None:
+            cand3 = df[mask_valido & mask_tip & ar_const.notna() & (ar_const > 0)]
+            if len(cand3) >= 2:
+                ratios = (ar_terr.loc[cand3.index] / ar_const.loc[cand3.index]).dropna()
+                if len(ratios) >= 2:
+                    med_r = float(ratios.median())
+                    est_val = round(float(c_val * med_r), 1)
+                    nota_origem = f"Terreno estimado ({est_val:.0f} m²) via relação média Terreno/Constr. ({med_r:.2f}x) da base"
+
+        if est_val is not None and est_val > 0:
+            df.at[idx, "Área Terreno (m²)"] = est_val
+            df.at[idx, "Rastreio_Detetive"] = _append_rastreio(df.at[idx, "Rastreio_Detetive"], nota_origem)
+            n_est += 1
+
+    if n_est > 0:
+        df = padronizar_para_planilha_mae(df, cidade_default=cidade_padrao, tipologia_default=tipologia_padrao)
+    return df, n_est
+
+
+def modo_detetive_anuncio(api_key, texto_anuncio, fotos_bytes=None, cidade="", bairro="", tipologia="Casa"):
+    """
+    Analisa anúncio sem descartar por falta de rua: faz trabalho de detetive cruzando
+    fotos, descrição, pontos de referência e busca na internet (anúncios duplicados, Google Maps / Street View)
+    para inferir rua/número, coordenadas, área de terreno pelo padrão do bairro e demais variáveis.
     """
     from google import genai
     from google.genai import types
@@ -927,10 +1027,134 @@ def enriquecer_planilha_mae_web(
     client = genai.Client(api_key=api_key)
     modelo = "gemini-3.5-flash-lite"
 
-    df = padronizar_para_planilha_mae(df_base, cidade_default=cidade_padrao, tipologia_default=tipologia_padrao)
+    prompt_det = f"""
+Você é um Engenheiro de Avaliações investigativo (ABNT NBR 14.653-2, SisReN / SisDEA).
+Analise o anúncio abaixo (e as fotos, se enviadas) e use a busca na internet (Google Search) para fazer um TRABALHO DE DETETIVE:
+1. Se o anúncio NÃO trouxer nome da rua ou número, cruze descrição, nome do condomínio/loteamento, pontos de referência, imobiliária/código do anúncio e características visuais das fotos na internet e no Google Maps / Street View para tentar localizar a rua mais provável (ou o trecho/referência principal do bairro). NUNCA descarte o imóvel por falta de endereço completo.
+2. Se for casa/lote/comercial e o anúncio NÃO informar Área de Terreno, pesquise o padrão de lote/meio-lote daquele bairro ou loteamento e estime de forma coerente com a área construída.
+3. Estime pelas fotos e texto as escalas CAIXA:
+   - Padrão de Acabamento: 1 a 7 (1=Mínimo, 2=Baixo, 3=Normal/Baixo, 4=Normal, 5=Normal/Alto, 6=Alto, 7=Luxo)
+   - Estado de Conservação: 1 a 6 (1=Demolição, 2=Ruim, 3=Reparos Imp., 4=Reparos Simples, 5=Bom, 6=Novo/Reformado)
+   - Setor Urbano: 1 a 5 (3=Médio Consolidado)
+   - Varanda: 0=Sem, 1=Comum, 2=Gourmet | Infra Lazer: 1=Sem, 2=Básica, 3=Básica+Piscina
+   - Oferta/Transação: 0 (Oferta)
+
+CONTEXTO DO CÁLCULO: Cidade={cidade or 'Não informada'} | Bairro={bairro or 'Não informado'} | Tipologia={tipologia}
+
+Retorne SOMENTE um bloco JSON válido delimitado por ```json e ```:
+```json
+{{
+  "Endereço": "",
+  "Complemento": "",
+  "Bairro": "{bairro}",
+  "Cidade": "{cidade}",
+  "CEP": "",
+  "Informante": "",
+  "Telefone": "",
+  "Link_Anuncio": "",
+  "Tipologia": "{tipologia}",
+  "Latitude": null,
+  "Longitude": null,
+  "Setor Urbano": 3,
+  "Área Privativa (m²)": null,
+  "Área Total (m²)": null,
+  "Área Terreno (m²)": null,
+  "Padrão de Acabamento": 4,
+  "Estado de Conservação": 5,
+  "Idade Aparente": null,
+  "Nº de Pavimentos": null,
+  "Andar": null,
+  "Elevador": null,
+  "Dormitórios": null,
+  "Suítes": null,
+  "Banheiros": null,
+  "Total Geral de Vagas": null,
+  "Varanda": null,
+  "Infra Lazer": null,
+  "Condomínio (R$/mês)": null,
+  "IPTU Anual (R$)": null,
+  "Oferta/Transação": 0,
+  "Valor Total (R$)": null,
+  "Valor Unitário (R$/m²)": null,
+  "Rastreio_Detetive": "Explique brevemente o que veio do anúncio e o que foi inferido via Web/Maps/Fotos"
+}}
+```
+"""
+    conteudos = [prompt_det, f"=== ANÚNCIO ===\n{texto_anuncio.strip()}"]
+    for fb, fmime in (fotos_bytes or []):
+        conteudos.append(types.Part.from_bytes(data=fb, mime_type=fmime or "image/jpeg"))
+
+    try:
+        cfg = types.GenerateContentConfig(
+            tools=[types.Tool(google_search=types.GoogleSearch())],
+            temperature=0.15,
+        )
+        resp = client.models.generate_content(model=modelo, contents=conteudos, config=cfg)
+    except Exception:
+        resp = client.models.generate_content(
+            model=modelo,
+            contents=conteudos,
+            config=types.GenerateContentConfig(temperature=0.15),
+        )
+
+    dados = _extrair_json_bloco(getattr(resp, "text", "") or "")
+    if not dados:
+        # Fallback para o extrator padrão
+        dados = extrair_imovel_de_pdf_e_fotos(api_key=api_key, texto_extra=texto_anuncio, fotos_bytes=fotos_bytes or []) or {}
+    if not str(dados.get("Endereço") or dados.get("endereco") or "").strip():
+        bai_fb = str(dados.get("Bairro") or bairro or "Região").strip()
+        dados["Endereço"] = f"Imóvel em {bai_fb} (endereço em apuração)"
+        dados["Rastreio_Detetive"] = _append_rastreio(
+            dados.get("Rastreio_Detetive"), "Endereço não localizado no anúncio/Maps; mantido para conferência"
+        )
+    return dados
+
+
+def enriquecer_planilha_mae_web(
+    api_key,
+    df_base,
+    cidade_padrao="",
+    tipologia_padrao="",
+    colunas_alvo=None,
+    max_linhas=15,
+    callback_progresso=None,
+    callback_status=None,
+):
+    """
+    MODO DETETIVE COMPLETO:
+    1) Aprende com a própria base para estimar Área de Terreno pelo padrão regional (mesmo bairro/cidade e faixa de área).
+    2) Cruza na internet (anúncios, portais, imobiliárias, Google Maps e Street View) para localizar os imóveis,
+       descobrir rua/número quando ausentes e completar variáveis faltantes da Planilha-Mãe (SisReN/SisDEA)
+       sem nunca sobrescrever dados já informados pelo avaliador.
+    """
+    from google import genai
+    from google.genai import types
+
+    if callback_status:
+        callback_status("📐 Analisando padrão regional da própria base para estimar terrenos faltantes...")
+
+    df, n_terrenos_base = estimar_terreno_padrao_regional(
+        df_base, cidade_padrao=cidade_padrao, tipologia_padrao=tipologia_padrao
+    )
+
+    if not api_key:
+        stats = {
+            "amostras_analisadas": len(df),
+            "celulas_web": 0,
+            "terrenos_base": n_terrenos_base,
+            "enderecos_descobertos": 0,
+            "usou_web_ok": False,
+            "pendentes_restantes": 0,
+            "msg": f"Estimativa regional concluída: **{n_terrenos_base} terreno(s)** estimado(s) pela própria base (informe a Chave Gemini para cruzar na web/Maps).",
+        }
+        return df, stats
+
+    client = genai.Client(api_key=api_key)
+    modelo = "gemini-3.5-flash-lite"
+
     if not colunas_alvo:
         colunas_alvo = [
-            "CEP", "Latitude", "Longitude", "Setor Urbano", "Renda Censitária (IBGE)",
+            "Endereço", "CEP", "Latitude", "Longitude", "Setor Urbano", "Renda Censitária (IBGE)",
             "Infraestrutura Urbana", "Localização / Vocação", "Área Privativa (m²)",
             "Área Total (m²)", "Área Terreno (m²)", "Testada / Frente (m)", "Topografia",
             "Situação na Quadra", "Padrão de Acabamento", "Estado de Conservação",
@@ -939,36 +1163,59 @@ def enriquecer_planilha_mae_web(
             "Piscina / Área Gourmet", "Condomínio (R$/mês)", "IPTU Anual (R$)", "Oferta/Transação",
         ]
 
-    # Seleciona linhas que possuem endereço ou link e têm células faltantes nas colunas alvo
-    indices_para_buscar = []
+    # Identifica linhas com lacunas nas colunas alvo
+    indices_todos = []
     for idx, row in df.iterrows():
         tem_ref = any(
             str(row.get(c, "")).strip() not in ("", "nan", "None")
-            for c in ("Endereço", "Link_Anuncio", "Bairro")
+            for c in ("Endereço", "Link_Anuncio", "Bairro", "Informante")
         )
         if not tem_ref:
             continue
         faltam = []
+        tip_r = _canon_tipologia(row.get("Tipologia") or tipologia_padrao)
         for ca in colunas_alvo:
+            if ca == "Área Terreno (m²)" and tip_r == "Apto":
+                continue
             if ca in df.columns:
                 val = row[ca]
-                vazio = (pd.isna(val)) or (str(val).strip() in ("", "nan", "None"))
+                s_v = str(val).strip()
+                vazio = (pd.isna(val)) or (s_v in ("", "nan", "None")) or (
+                    ca == "Endereço" and ("em apuração" in s_v.lower() or len(s_v) < 5)
+                )
                 if vazio:
                     faltam.append(ca)
         if faltam:
-            indices_para_buscar.append((idx, faltam))
+            indices_todos.append((idx, faltam))
 
-    indices_para_buscar = indices_para_buscar[:max_linhas]
+    total_com_lacuna = len(indices_todos)
+    indices_para_buscar = indices_todos[:max_linhas]
+    pendentes_restantes = max(0, total_com_lacuna - len(indices_para_buscar))
+
     if not indices_para_buscar:
-        return df, 0, "Nenhuma célula faltante com endereço/bairro para pesquisar."
+        stats = {
+            "amostras_analisadas": 0,
+            "celulas_web": 0,
+            "terrenos_base": n_terrenos_base,
+            "enderecos_descobertos": 0,
+            "usou_web_ok": True,
+            "pendentes_restantes": 0,
+            "msg": f"Modo Detetive concluído: **{n_terrenos_base} terreno(s)** estimado(s) pelo padrão da base; nenhuma lacuna web pendente.",
+        }
+        return df, stats
 
     lote_tam = 5
-    celulas_preenchidas = 0
+    celulas_web = 0
+    enderecos_descobertos = 0
     usou_web_ok = True
     total_lotes = (len(indices_para_buscar) + lote_tam - 1) // lote_tam
 
     for b_idx in range(total_lotes):
         lote = indices_para_buscar[b_idx * lote_tam : (b_idx + 1) * lote_tam]
+        if callback_status:
+            callback_status(
+                f"🕵️ Modo Detetive — Lote {b_idx + 1}/{total_lotes}: cruzando {len(lote)} imóvel(is) em anúncios, Google Maps e Street View..."
+            )
         itens_prompt = []
         for idx, faltam in lote:
             row = df.loc[idx]
@@ -980,32 +1227,38 @@ def enriquecer_planilha_mae_web(
                 "cidade": str(row.get("Cidade", "") or cidade_padrao),
                 "tipologia": str(row.get("Tipologia", "") or tipologia_padrao),
                 "informante": str(row.get("Informante", "")),
+                "telefone": str(row.get("Telefone", "")),
                 "link": str(row.get("Link_Anuncio", "")),
+                "area_total": None if pd.isna(row.get("Área Total (m²)")) else float(row.get("Área Total (m²)")),
+                "area_privativa": None if pd.isna(row.get("Área Privativa (m²)")) else float(row.get("Área Privativa (m²)")),
                 "valor_total": None if pd.isna(row.get("Valor Total (R$)")) else float(row.get("Valor Total (R$)")),
                 "valor_unitario": None if pd.isna(row.get("Valor Unitário (R$/m²)")) else float(row.get("Valor Unitário (R$/m²)")),
                 "campos_faltantes": faltam,
             })
 
         prompt_enriq = f"""
-Você é um Engenheiro de Avaliações (ABNT NBR 14.653-2, SisReN e SisDEA Web).
-Use a busca na internet (Google Search) para cruzar informações reais (anúncios de imobiliárias, portais ZAP/VivaReal/OLX, CEP/Correios, localização/coordenadas aproximadas da rua, dados de bairro/IBGE) e completar APENAS os `campos_faltantes` dos imóveis abaixo quando houver evidência razoável.
+Você é um Engenheiro de Avaliações operando em MODO DETETIVE (ABNT NBR 14.653-2, SisReN e SisDEA Web).
+Use a busca na internet (Google Search) para localizar cada imóvel abaixo cruzando endereço, bairro, imobiliária/informante, preço, área e referências em portais (ZAP, VivaReal, OLX, Imovelweb, imobiliárias locais) e referências do Google Maps / Street View / Correios / IBGE.
 
-REGRAS ESTRITAS:
-1. Se NÃO encontrar informação confiável para um campo, devolva `null` nesse campo (NUNCA invente valores absurdos).
-2. Respeite rigorosamente as escalas numéricas oficiais:
+OBJETIVOS DO MODO DETETIVE:
+1. Localizar o imóvel em anúncios ou no Google Maps / Street View para completar o máximo possível dos `campos_faltantes` (ex.: rua/número quando ausente, CEP, coordenadas Lat/Lon, dormitórios, suítes, banheiros, vagas, pavimentos, elevador, lazer, varanda, padrão, conservação, condomínio, IPTU, setor urbano, renda IBGE).
+2. Se `Área Terreno (m²)` estiver faltando em casa/lote/comercial e não constar no anúncio, pesquise o padrão de lote/meio-lote daquele bairro/loteamento e estime um valor coerente com a área construída, explicando no campo `rastreio`.
+3. Se NÃO houver evidência razoável para um campo, devolva `null` (NUNCA chute valores sem base).
+4. Respeite rigorosamente as escalas numéricas oficiais:
    - `Padrão de Acabamento`: 1 a 7 (1=Mínimo, 2=Baixo, 3=Normal/Baixo, 4=Normal, 5=Normal/Alto, 6=Alto, 7=Luxo)
    - `Estado de Conservação`: 1 a 6 (1=Demolição, 2=Ruim, 3=Reparos Imp., 4=Reparos Simples, 5=Bom, 6=Novo/Reformado)
    - `Setor Urbano`, `Localização / Vocação`, `Infraestrutura Urbana`: 1 a 5 (1=Baixo, 3=Médio Consolidado, 5=Alto Padrão)
-   - `Topografia`: 1=Aclive/Declive acentuado, 2=Leve, 3=Plano
-   - `Situação na Quadra`: 1=Meio de quadra, 2=Esquina
+   - `Topografia`: 1=Aclive/Declive acentuado, 2=Leve, 3=Plano | `Situação na Quadra`: 1=Meio de quadra, 2=Esquina
    - `Elevador`, `Piscina / Área Gourmet`, `Oferta/Transação`: 0 ou 1 (Oferta=0, Transação=1)
    - `Varanda`: 0=Sem, 1=Comum, 2=Gourmet | `Infra Lazer`: 1=Sem, 2=Básica, 3=Básica+Piscina
-3. Retorne SOMENTE um bloco JSON válido delimitado por ```json e ``` no formato:
+
+Retorne SOMENTE um bloco JSON válido delimitado por ```json e ```:
 ```json
 {{
   "resultados": [
     {{
       "linha_id": 0,
+      "rastreio": "Cruzamento Web/Maps: completou CEP, Lat/Lon, Dormitórios e Terreno (padrão meio-lote 125m² do bairro)",
       "campos": {{
         "CEP": "35160-000",
         "Latitude": -19.4701,
@@ -1017,7 +1270,7 @@ REGRAS ESTRITAS:
 }}
 ```
 
-IMÓVEIS PARA CRUZAR NA INTERNET:
+IMÓVEIS PARA INVESTIGAR NO MODO DETETIVE:
 {json.dumps(itens_prompt, ensure_ascii=False, indent=2)}
 """
         try:
@@ -1038,38 +1291,66 @@ IMÓVEIS PARA CRUZAR NA INTERNET:
         for item_res in (dados_lote.get("resultados") or []):
             lid = item_res.get("linha_id")
             campos_novos = item_res.get("campos") or {}
+            rastreio_ia = str(item_res.get("rastreio") or "").strip()
             if lid is None or lid not in df.index:
                 continue
+            preencheu_nesta = []
             for col_c, val_c in campos_novos.items():
                 if col_c not in df.columns or val_c is None:
                     continue
                 val_atual = df.at[lid, col_c]
-                esta_vazio = pd.isna(val_atual) or (str(val_atual).strip() in ("", "nan", "None"))
+                s_at = str(val_atual).strip()
+                esta_vazio = pd.isna(val_atual) or (s_at in ("", "nan", "None")) or (
+                    col_c == "Endereço" and ("em apuração" in s_at.lower() or len(s_at) < 5)
+                )
                 if not esta_vazio:
                     continue  # Nunca sobrescreve dado informado pelo avaliador
                 if col_c in COLUNAS_TEXTO_MAE:
                     txt_v = str(val_c).strip()
                     if txt_v and txt_v.lower() not in ("null", "none", "n/d"):
                         df.at[lid, col_c] = txt_v
-                        celulas_preenchidas += 1
+                        celulas_web += 1
+                        preencheu_nesta.append(col_c)
+                        if col_c == "Endereço":
+                            enderecos_descobertos += 1
                 else:
                     try:
                         num_v = float(str(val_c).replace(",", "."))
                         df.at[lid, col_c] = num_v
-                        celulas_preenchidas += 1
+                        celulas_web += 1
+                        preencheu_nesta.append(col_c)
                     except Exception:
                         pass
+
+            if preencheu_nesta:
+                nota_row = rastreio_ia if rastreio_ia else ("Detetive Web/Maps: " + ", ".join(preencheu_nesta[:6]))
+                df.at[lid, "Rastreio_Detetive"] = _append_rastreio(df.at[lid, "Rastreio_Detetive"], nota_row)
 
         if callback_progresso:
             callback_progresso((b_idx + 1) / total_lotes)
 
     # Recalcula campos deriváveis após preenchimento web
     df = padronizar_para_planilha_mae(df, cidade_default=cidade_padrao, tipologia_default=tipologia_padrao)
+    msg_pend = f" (Restam {pendentes_restantes} amostra(s) — clique no botão do Modo Detetive para continuar.)" if pendentes_restantes > 0 else ""
     status_msg = (
-        f"Varredura web concluída em {len(indices_para_buscar)} amostra(s): **{celulas_preenchidas} célula(s)** completada(s) sem alterar seus dados originais."
+        f"Modo Detetive concluiu **{len(indices_para_buscar)} amostra(s)**: "
+        f"**+{celulas_web} célula(s)** via Web/Maps/Street View · "
+        f"**+{n_terrenos_base} terreno(s)** pelo padrão regional da base"
+        + (f" · **+{enderecos_descobertos} endereço(s)** localizado(s)" if enderecos_descobertos > 0 else "")
+        + "."
+        + msg_pend
         + ("" if usou_web_ok else " (Aviso: Google Search indisponível na chave; usadas estimativas de referência.)")
     )
-    return df, celulas_preenchidas, status_msg
+    stats = {
+        "amostras_analisadas": len(indices_para_buscar),
+        "celulas_web": celulas_web,
+        "terrenos_base": n_terrenos_base,
+        "enderecos_descobertos": enderecos_descobertos,
+        "usou_web_ok": usou_web_ok,
+        "pendentes_restantes": pendentes_restantes,
+        "msg": status_msg,
+    }
+    return df, stats
 
 
 def ler_planilha_mae(file_or_bytes, sheet_name=None):
@@ -1891,6 +2172,14 @@ def inicializar_estado():
         "rev_valor_pleiteado_txt": "",
         "ultimo_log_busca_web": None,
         "ultimo_log_enriq_web": "",
+        "ultimo_log_detetive": None,
+        "ultimo_log_importacao": "",
+        "ultimo_log_lote_pdfs": None,
+        "df_planilha_mae_drive": None,
+        "mae_drive_info": None,
+        "usar_planilha_mae": True,
+        "df_novos_sessao": None,
+        "modo_detetive_auto": True,
     }
     for k, v in defaults.items():
         if k not in st.session_state:
@@ -1916,6 +2205,13 @@ def resetar_novo_calculo():
     st.session_state["avaliando_meta"]["valor_financiado"] = 0.0
     st.session_state["ultimo_log_busca_web"] = None
     st.session_state["ultimo_log_enriq_web"] = ""
+    st.session_state["ultimo_log_detetive"] = None
+    st.session_state["ultimo_log_importacao"] = ""
+    st.session_state["ultimo_log_lote_pdfs"] = None
+    st.session_state["df_planilha_mae_drive"] = None
+    st.session_state["mae_drive_info"] = None
+    st.session_state["usar_planilha_mae"] = True
+    st.session_state["df_novos_sessao"] = None
 
 
 inicializar_estado()
@@ -2271,105 +2567,267 @@ elif st.session_state["etapa"] == 2:
 elif st.session_state["etapa"] == 3:
     mostrar_stepper(3)
     meta = st.session_state["avaliando_meta"]
+    cidade_atual = str(meta.get("cidade") or "").strip()
+    regiao_atual = str(meta.get("regiao") or "").strip()
+    bairro_atual = str(meta.get("bairro") or "").strip()
+    tip_atual = str(meta.get("tipologia") or "Casa").strip()
+
     st.header("Etapa 3 — Base de Dados da Pesquisa de Mercado")
     st.caption(
-        f"Imóvel: **{meta['tipologia']}** em **{meta['bairro'] or 'Bairro não informado'} — {meta['cidade'] or 'Cidade não informada'}** | "
+        f"Imóvel: **{tip_atual}** em **{bairro_atual or 'Bairro não informado'} — {cidade_atual or 'Cidade não informada'}** | "
         f"Software: **{st.session_state['modo_software']}**"
     )
 
-    # ------------------------------------------------------------------
-    # BLOCO A: O QUE O AVALIADOR JÁ TEM (DRIVE + EXCEL + SISREN + PDFs)
-    # ------------------------------------------------------------------
-    st.subheader("1️⃣ Carregar dados que você já tem (ou buscar Planilha-Mãe no Drive)")
-    fonte_tab1, fonte_tab2, fonte_tab3, fonte_tab4 = st.tabs([
-        "☁️ Planilha-Mãe no Drive",
+    def _reconstruir_base_ativa():
+        """Reconstrói df_pesquisa respeitando a chavinha Usar Planilha-Mãe + dados novos da sessão."""
+        df_mae = st.session_state.get("df_planilha_mae_drive")
+        df_nov = st.session_state.get("df_novos_sessao")
+        usar_mae = bool(st.session_state.get("usar_planilha_mae", True))
+        if usar_mae and df_mae is not None and len(df_mae) > 0:
+            if df_nov is not None and len(df_nov) > 0:
+                st.session_state["df_pesquisa"] = mesclar_sem_duplicatas(df_mae, df_nov)
+            else:
+                st.session_state["df_pesquisa"] = df_mae.copy().reset_index(drop=True)
+        elif df_nov is not None and len(df_nov) > 0:
+            st.session_state["df_pesquisa"] = df_nov.copy().reset_index(drop=True)
+        else:
+            st.session_state["df_pesquisa"] = None
+
+    def _executar_detetive_com_status(df_alvo, max_rows=15, cols_alvo=None, contexto_titulo="Modo Detetive automático"):
+        """Executa o Modo Detetive exibindo indicador ao vivo (st.status + barra de progresso) e salva o resumo."""
+        prog_det = st.progress(0.0)
+        with st.status(
+            f"🕵️ {contexto_titulo}: localizando imóveis em anúncios, Google Maps/Street View e padrão regional...",
+            expanded=True,
+        ) as st_det:
+            def _cb_msg(m):
+                st.write(m)
+            df_enr, stats_det = enriquecer_planilha_mae_web(
+                api_key=api_key,
+                df_base=df_alvo,
+                cidade_padrao=cidade_atual,
+                tipologia_padrao=tip_atual,
+                colunas_alvo=cols_alvo,
+                max_linhas=max_rows,
+                callback_progresso=lambda p: prog_det.progress(min(1.0, p)),
+                callback_status=_cb_msg,
+            )
+            st.write(f"✅ {stats_det['msg']}")
+            st_det.update(
+                label=(
+                    f"✅ Modo Detetive concluído: +{stats_det['celulas_web']} célula(s) Web/Maps · "
+                    f"+{stats_det['terrenos_base']} terreno(s) regional"
+                ),
+                state="complete",
+                expanded=True,
+            )
+        st.session_state["ultimo_log_detetive"] = stats_det
+        return df_enr, stats_det
+
+    def _integrar_dados_importados(df_novos_raw, modo_integracao, origem_lbl, salvar_no_drive=True):
+        """Aplica explicitamente Somar vs. Usar apenas estes, roda Modo Detetive automático e sincroniza Drive."""
+        df_pad = padronizar_para_planilha_mae(
+            df_novos_raw,
+            cidade_default=cidade_atual,
+            tipologia_default=tip_atual,
+            origem_default=origem_lbl,
+        )
+        n_rec = len(df_pad)
+
+        # Roda Modo Detetive automaticamente nos novos dados (se ligado)
+        if st.session_state.get("modo_detetive_auto", True) and n_rec > 0:
+            df_pad, _ = _executar_detetive_com_status(
+                df_pad,
+                max_rows=min(15, n_rec),
+                contexto_titulo=f"Modo Detetive automático ({origem_lbl})",
+            )
+
+        if "Somar" in modo_integracao:
+            st.session_state["usar_planilha_mae"] = True
+            df_antes_base = st.session_state.get("df_pesquisa")
+            n_antes = len(df_antes_base) if df_antes_base is not None else 0
+            df_nov_ant = st.session_state.get("df_novos_sessao")
+            st.session_state["df_novos_sessao"] = (
+                mesclar_sem_duplicatas(df_nov_ant, df_pad) if df_nov_ant is not None else df_pad.copy()
+            )
+            _reconstruir_base_ativa()
+            # Reaplica estimativa regional na base inteira somada (agora com mais amostras para aprender!)
+            if st.session_state["df_pesquisa"] is not None:
+                df_comb_est, n_tb = estimar_terreno_padrao_regional(
+                    st.session_state["df_pesquisa"], cidade_padrao=cidade_atual, tipologia_padrao=tip_atual
+                )
+                st.session_state["df_pesquisa"] = df_comb_est
+                if n_tb > 0 and st.session_state.get("ultimo_log_detetive"):
+                    st.session_state["ultimo_log_detetive"]["terrenos_base"] += n_tb
+            n_depois = len(st.session_state["df_pesquisa"]) if st.session_state["df_pesquisa"] is not None else 0
+            n_somados = max(0, n_depois - n_antes)
+            n_dups = max(0, n_rec - n_somados)
+            st.session_state["origem_pesquisa"] = (
+                f"Planilha-Mãe + {origem_lbl}" if st.session_state.get("df_planilha_mae_drive") is not None else origem_lbl
+            )
+            resumo_imp = (
+                f"📊 **Base ativa: {n_depois} amostras** "
+                f"({n_antes} anteriores + **{n_somados} novas somadas** de {origem_lbl} · {n_dups} duplicata(s) ignorada(s))."
+            )
+        else:
+            st.session_state["usar_planilha_mae"] = False
+            st.session_state["df_novos_sessao"] = df_pad.copy()
+            st.session_state["df_pesquisa"] = df_pad.copy()
+            st.session_state["origem_pesquisa"] = f"Somente {origem_lbl} (Planilha-Mãe desabilitada)"
+            resumo_imp = (
+                f"🔄 **Usando apenas estes dados neste cálculo:** **{n_rec} amostras** de {origem_lbl} "
+                "(a Planilha-Mãe do Drive foi desabilitada apenas para este cálculo e continua intacta)."
+            )
+
+        if salvar_no_drive:
+            srv_d, _ = obter_servico_drive()
+            if srv_d is not None:
+                try:
+                    nm_m, nm_c, tot_m, ac_m = drive_alimentar_planilha_mae(
+                        srv_d,
+                        cidade_atual or "Geral",
+                        tip_atual,
+                        df_pad,
+                        origem_tag=origem_lbl,
+                        regiao=regiao_atual,
+                        bairro=bairro_atual,
+                    )
+                    resumo_imp += f"  \n☁️ Planilha-Mãe `{nm_c}/{nm_m}` {ac_m} no Drive (**{tot_m}** amostras acumuladas)."
+                except Exception as e_drv:
+                    resumo_imp += f"  \n⚠️ Aviso ao sincronizar Drive: {e_drv}"
+
+        st.session_state["ultimo_log_importacao"] = resumo_imp
+
+    # ==================================================================
+    # FAIXA TOPO: PLANILHA-MÃE DO DRIVE (CARREGAMENTO AUTOMÁTICO + CHAVE)
+    # ==================================================================
+    chave_pasta_atual = f"{_norm_cmp_texto(cidade_atual)}|{_norm_cmp_texto(regiao_atual)}|{_norm_cmp_texto(bairro_atual)}|{tip_atual}"
+    service_drv, err_drive = obter_servico_drive()
+
+    if service_drv is None:
+        auth_url = gerar_url_login_google()
+        if auth_url and DRIVE_LIBS_OK:
+            c_dr1, c_dr2 = st.columns([2.6, 1.2])
+            c_dr1.info("☁️ **Google Drive desconectado.** Conecte para carregar e alimentar sua Planilha-Mãe automaticamente.")
+            c_dr2.link_button("🔐 Conectar Drive (Escolher Conta)", auth_url, type="primary", use_container_width=True)
+        else:
+            st.info(f"☁️ **Google Drive:** {err_drive}")
+    else:
+        mae_info = st.session_state.get("mae_drive_info")
+        precisa_checar_drive = (mae_info is None) or (mae_info.get("chave") != chave_pasta_atual)
+        if precisa_checar_drive:
+            try:
+                _, destino_id, _, caminho_drv = drive_garantir_arvore_cidade(
+                    service_drv,
+                    cidade_atual or "Geral",
+                    tipologia=tip_atual,
+                    regiao=regiao_atual,
+                    bairro=bairro_atual,
+                )
+                arqs_drv = drive_listar_planilhas(service_drv, destino_id)
+                if arqs_drv:
+                    # Prioriza Planilha_Mae_* da tipologia atual
+                    arq_pref = next(
+                        (a for a in arqs_drv if "planilha_mae" in a["name"].lower() and tip_atual.lower() in a["name"].lower()),
+                        arqs_drv[0],
+                    )
+                    buf_m = drive_baixar_bytes(service_drv, arq_pref["id"])
+                    df_mae_load, _, _ = ler_planilha_mae(buf_m, sheet_name=tip_atual)
+                    st.session_state["df_planilha_mae_drive"] = df_mae_load
+                    st.session_state["mae_drive_info"] = {
+                        "chave": chave_pasta_atual,
+                        "existe": True,
+                        "nome": arq_pref["name"],
+                        "caminho": f"{PASTA_DRIVE_PADRAO}/{caminho_drv}",
+                        "n": len(df_mae_load),
+                        "arquivos": arqs_drv,
+                    }
+                    # Carrega automaticamente na base ativa se usar_planilha_mae estiver ligado
+                    if st.session_state.get("usar_planilha_mae", True):
+                        _reconstruir_base_ativa()
+                        if not st.session_state.get("origem_pesquisa"):
+                            st.session_state["origem_pesquisa"] = f"Planilha-Mãe Drive ({arq_pref['name']})"
+                else:
+                    st.session_state["df_planilha_mae_drive"] = None
+                    st.session_state["mae_drive_info"] = {
+                        "chave": chave_pasta_atual,
+                        "existe": False,
+                        "nome": "",
+                        "caminho": f"{PASTA_DRIVE_PADRAO}/{caminho_drv}",
+                        "n": 0,
+                        "arquivos": [],
+                    }
+            except Exception as exc_d:
+                st.warning(f"Não foi possível consultar a pasta do Drive agora: {exc_d}")
+
+        mae_info = st.session_state.get("mae_drive_info") or {}
+        if mae_info.get("existe"):
+            c_m1, c_m2, c_m3 = st.columns([2.4, 1.3, 0.9])
+            if st.session_state.get("usar_planilha_mae", True):
+                c_m1.success(
+                    f"✅ **Planilha-Mãe carregada automaticamente ({mae_info['n']} amostras)**  \n"
+                    f"📁 `{mae_info['caminho']}/{mae_info['nome']}`"
+                )
+            else:
+                c_m1.warning(
+                    f"⏸️ **Planilha-Mãe desabilitada neste cálculo ({mae_info['n']} amostras no Drive)**  \n"
+                    f"📁 `{mae_info['caminho']}/{mae_info['nome']}` (seus dados no Drive continuam salvos)"
+                )
+            novo_usar_mae = c_m2.toggle(
+                "Usar Planilha-Mãe neste cálculo",
+                value=bool(st.session_state.get("usar_planilha_mae", True)),
+                key="wiz_toggle_mae",
+            )
+            if novo_usar_mae != bool(st.session_state.get("usar_planilha_mae", True)):
+                st.session_state["usar_planilha_mae"] = novo_usar_mae
+                _reconstruir_base_ativa()
+                st.rerun()
+            if c_m3.button("🔄 Recarregar", use_container_width=True, help="Busca novamente a Planilha-Mãe no Drive"):
+                st.session_state["mae_drive_info"] = None
+                st.rerun()
+        elif mae_info:
+            st.info(
+                f"📁 **Pasta pronta no Drive:** `{mae_info.get('caminho', PASTA_DRIVE_PADRAO)}` *(ainda sem Planilha-Mãe salva)*. "
+                "Os primeiros dados que você enviar ou buscar abaixo já criam a Planilha-Mãe automaticamente aqui."
+            )
+
+    # ==================================================================
+    # BLOCO 1: ADICIONAR DADOS (EXCEL, SISREN/SISDEA, LAUDOS PDF MISTURADOS)
+    # ==================================================================
+    st.subheader("1️⃣ Adicionar seus dados (Excel, SisReN/SisDEA ou Laudos PDF)")
+    tab_xlsx, tab_sisren, tab_pdfs = st.tabs([
         "📤 Subir Excel (.xlsx)",
-        "📋 Colar do SisReN (Ctrl+C)",
-        "📂 Importar Laudos Prontos (PDF)",
+        "📋 Colar do SisReN / SisDEA (Ctrl+C)",
+        "📂 Importar Laudos Prontos (PDF — aceita misturados)",
     ])
 
-    with fonte_tab1:
-        service, err_drive = obter_servico_drive()
-        if service is None:
-            auth_url = gerar_url_login_google()
-            if auth_url and DRIVE_LIBS_OK:
-                st.info(
-                    "☁️ **Escolha em qual conta Google (Empresa, Pessoal ou Escola) você quer criar/abrir a pasta `AvaliaPro_Bases`:**"
-                )
-                st.link_button(
-                    "🔐 Conectar Google Drive (Escolher Conta)",
-                    auth_url,
-                    type="primary",
-                    use_container_width=True,
-                )
-            else:
-                st.info(
-                    f"☁️ **Integração automática com Google Drive (pasta `{PASTA_DRIVE_PADRAO}`):** {err_drive}\n\n"
-                    "Enquanto não conecta o Drive nos Secrets, você pode usar normalmente as abas **Subir Excel (.xlsx)** ou **Colar do SisReN** ao lado."
-                )
-                with st.expander("Como ativar o Login com Escolha de Conta no AvaliaPro (1 vez só)"):
-                    st.markdown(
-                        """
-                        1. Suba o `requirements.txt` atualizado no GitHub (com `google-api-python-client` e `google-auth`).
-                        2. No Google Cloud (**console.cloud.google.com**), ative a **Google Drive API**, configure a **Tela de permissão OAuth** (Externo + adicione seu e-mail e o do seu sócio em Usuários de teste) e crie um **ID do cliente OAuth (Aplicativo da Web)** com URI de redirecionamento `https://avaliapro.streamlit.app/`.
-                        3. Nos **Secrets** do Streamlit Cloud, adicione `GOOGLE_CLIENT_ID` e `GOOGLE_CLIENT_SECRET`.
-                        """
-                    )
-        else:
-            _, cidade_id, _, nome_cidade_drv = drive_garantir_arvore_cidade(
-                service,
-                meta.get("cidade") or "Geral",
-                tipologia=meta.get("tipologia") or "Casa",
-                regiao=meta.get("regiao") or "",
-                bairro=meta.get("bairro") or "",
-            )
-            st.caption(f"📁 Pasta ativa no Drive: **`{PASTA_DRIVE_PADRAO}/{nome_cidade_drv}`** (subpasta `{PASTA_CALCULOS_LAUDOS}` criada automaticamente)")
-            arquivos_drive = drive_listar_planilhas(service, cidade_id)
-            if not arquivos_drive:
-                st.warning(
-                    f"A pasta **`{nome_cidade_drv}`** ainda não tem nenhuma Planilha-Mãe salva. "
-                    "Assim que você subir um Excel, colar do SisReN, importar laudos PDF ou adicionar anúncios nas abas ao lado, o robô cria e alimenta a Planilha-Mãe aqui automaticamente."
-                )
-            else:
-                tip_busca = (meta.get("tipologia") or "").strip().lower()
-                sugerido_idx = 0
-                for i, arq in enumerate(arquivos_drive):
-                    if tip_busca and tip_busca in arq["name"].lower():
-                        sugerido_idx = i
-                        break
-                nomes_arq = [a["name"] for a in arquivos_drive]
-                escolha_drive = st.selectbox(f"Planilhas-Mãe em `{nome_cidade_drv}`:", nomes_arq, index=sugerido_idx)
-                if st.button("📥 Carregar Planilha-Mãe do Drive", type="primary"):
-                    arq_sel = next(a for a in arquivos_drive if a["name"] == escolha_drive)
-                    with st.spinner(f"Baixando {escolha_drive} do Google Drive..."):
-                        buf_d = drive_baixar_bytes(service, arq_sel["id"])
-                        df_d, _, aba_d = ler_planilha_mae(buf_d, sheet_name=meta["tipologia"])
-                        st.session_state["df_pesquisa"] = df_d
-                        st.session_state["origem_pesquisa"] = f"Google Drive ({nome_cidade_drv}/{escolha_drive})"
-                    st.success(f"Carregadas **{len(df_d)} amostras** de `{escolha_drive}`!")
-
-    with fonte_tab2:
+    with tab_xlsx:
         arq_xlsx = st.file_uploader("Envie sua planilha Excel (.xlsx)", type=["xlsx"], key="wiz_up_xlsx")
         if arq_xlsx is not None:
             xls_tmp = pd.ExcelFile(arq_xlsx)
-            aba_padrao = meta["tipologia"] if meta["tipologia"] in xls_tmp.sheet_names else xls_tmp.sheet_names[0]
+            aba_padrao = tip_atual if tip_atual in xls_tmp.sheet_names else xls_tmp.sheet_names[0]
             aba_esc = st.selectbox("Aba da planilha:", xls_tmp.sheet_names, index=xls_tmp.sheet_names.index(aba_padrao))
-            if st.button("✅ Usar esta planilha Excel", type="primary"):
-                df_x, _, _ = ler_planilha_mae(arq_xlsx, sheet_name=aba_esc)
-                st.session_state["df_pesquisa"] = df_x
-                st.session_state["origem_pesquisa"] = f"Excel ({arq_xlsx.name} • aba {aba_esc})"
-                st.success(f"Base carregada: **{len(df_x)} amostras** válidas!")
-                srv_auto, _ = obter_servico_drive()
-                if srv_auto is not None:
-                    try:
-                        nm_m, nm_c, tot_m, ac_m = drive_alimentar_planilha_mae(srv_auto, meta.get("cidade") or "Geral", meta["tipologia"], df_x, origem_tag=f"Excel: {arq_xlsx.name}", regiao=meta.get("regiao") or "", bairro=meta.get("bairro") or "")
-                        st.info(f"☁️ Planilha-Mãe `{nm_c}/{nm_m}` {ac_m} automaticamente no Drive (**{tot_m}** amostras acumuladas).")
-                    except Exception as e_drv:
-                        st.warning(f"Aviso ao sincronizar Drive: {e_drv}")
+            modo_x = st.radio(
+                "O que fazer com os dados deste Excel?",
+                [
+                    "➕ Somar à base ativa (Planilha-Mãe + este Excel)",
+                    "🔄 Usar apenas este Excel neste cálculo",
+                ],
+                horizontal=True,
+                key="wiz_modo_xlsx",
+            )
+            salvar_drv_x = True
+            if "apenas" in modo_x:
+                salvar_drv_x = st.checkbox("Também guardar estas amostras na Planilha-Mãe do Drive para o futuro", value=True, key="wiz_salva_drv_x")
 
-    with fonte_tab3:
-        st.caption("No SisReN, selecione a tabela inteira, dê Ctrl+C e cole aqui. O robô já pré-configura Endereço → Telefone → Variáveis → Valor Unitário.")
-        texto_sisren = st.text_area("Cole aqui o bloco copiado do SisReN:", height=130, key="wiz_sisren_txt")
+            if st.button("✅ Carregar Excel na Base", type="primary", key="wiz_btn_xlsx"):
+                df_x, _, _ = ler_planilha_mae(arq_xlsx, sheet_name=aba_esc)
+                _integrar_dados_importados(df_x, modo_x, f"Excel ({arq_xlsx.name})", salvar_no_drive=salvar_drv_x)
+                st.rerun()
+
+    with tab_sisren:
+        st.caption("No SisReN ou SisDEA, selecione a tabela inteira, dê Ctrl+C e cole abaixo. O Modo Detetive completará automaticamente as variáveis que faltarem.")
+        texto_sisren = st.text_area("Cole aqui o bloco copiado do SisReN / SisDEA:", height=125, key="wiz_sisren_txt")
         if texto_sisren.strip():
             try:
                 df_raw = pd.read_csv(io.StringIO(texto_sisren.strip()), sep="\t", header=None, dtype=str)
@@ -2417,74 +2875,120 @@ elif st.session_state["etapa"] == 3:
                     if c not in cols_texto:
                         df_limpo[c] = _normalizar_num_ptbr(df_limpo[c])
 
-                if st.button("✅ Carregar esta tabela do SisReN", type="primary"):
-                    df_limpo = padronizar_para_planilha_mae(
-                        df_limpo,
-                        cidade_default=meta.get("cidade") or "",
-                        tipologia_default=meta.get("tipologia") or "",
-                        origem_default="SisReN",
-                    )
-                    st.session_state["df_pesquisa"] = df_limpo
-                    st.session_state["origem_pesquisa"] = "Colagem direta do SisReN"
-                    st.success(f"Tabela higienizada carregada com **{len(df_limpo)} amostras**!")
-                    srv_auto, _ = obter_servico_drive()
-                    if srv_auto is not None:
-                        try:
-                            nm_m, nm_c, tot_m, ac_m = drive_alimentar_planilha_mae(srv_auto, meta.get("cidade") or "Geral", meta["tipologia"], df_limpo, origem_tag="SisReN", regiao=meta.get("regiao") or "", bairro=meta.get("bairro") or "")
-                            st.info(f"☁️ Planilha-Mãe `{nm_c}/{nm_m}` {ac_m} automaticamente no Drive (**{tot_m}** amostras).")
-                        except Exception as e_drv:
-                            st.warning(f"Aviso ao sincronizar Drive: {e_drv}")
+                modo_s = st.radio(
+                    "O que fazer com esta tabela colada?",
+                    [
+                        "➕ Somar à base ativa (Planilha-Mãe + tabela SisReN)",
+                        "🔄 Usar apenas esta tabela neste cálculo",
+                    ],
+                    horizontal=True,
+                    key="wiz_modo_sis",
+                )
+                salvar_drv_s = True
+                if "apenas" in modo_s:
+                    salvar_drv_s = st.checkbox("Também guardar estas amostras na Planilha-Mãe do Drive para o futuro", value=True, key="wiz_salva_drv_s")
+
+                if st.button("✅ Carregar Tabela do SisReN / SisDEA", type="primary", key="wiz_btn_sis"):
+                    _integrar_dados_importados(df_limpo, modo_s, "SisReN/SisDEA", salvar_no_drive=salvar_drv_s)
+                    st.rerun()
             except Exception as exc:
                 st.error(f"Não consegui ler o texto colado: {exc}")
 
-    with fonte_tab4:
-        pdfs_lote = st.file_uploader("Suba laudos prontos em PDF para montar/somar à base", type=["pdf"], accept_multiple_files=True, key="wiz_pdfs_lote")
-        if st.button("🤖 Extrair Laudos PDF com Gemini"):
+    with tab_pdfs:
+        st.caption(
+            "Pode subir vários laudos PDF misturados de cidades/tipologias diferentes: o robô separa automaticamente — "
+            "**só entram no cálculo atual os da mesma cidade e tipologia**, e os outros são arquivados nas respectivas pastas do Drive sem contaminar seu cálculo."
+        )
+        pdfs_lote = st.file_uploader("Suba laudos prontos em PDF (pode misturar cidades/tipologias)", type=["pdf"], accept_multiple_files=True, key="wiz_pdfs_lote")
+        arquivar_outros = st.checkbox(
+            "Arquivar automaticamente no Google Drive os laudos de outras cidades/tipologias (sem incluir no cálculo atual)",
+            value=True,
+            key="wiz_arq_outros_pdfs",
+        )
+        if st.button("🤖 Ler e Separar Laudos PDF por Cidade / Tipologia", type="primary"):
             if not api_key:
                 st.warning("Informe sua Chave API Gemini na barra lateral.")
             elif not pdfs_lote:
                 st.warning("Selecione ao menos um PDF.")
             else:
-                registros = []
-                prog = st.progress(0)
-                for i_p, pdf_f in enumerate(pdfs_lote):
-                    try:
-                        d = extrair_imovel_de_pdf_e_fotos(api_key=api_key, pdf_bytes=pdf_f.read())
-                        d["Informante"] = "Laudo Próprio"
-                        registros.append(d)
-                    except Exception as exc:
-                        registros.append({"Observação": f"Erro em {pdf_f.name}: {exc}"})
-                    prog.progress((i_p + 1) / len(pdfs_lote))
-                df_lote = padronizar_para_planilha_mae(
-                    pd.DataFrame(registros),
-                    cidade_default=meta.get("cidade") or "",
-                    tipologia_default=meta.get("tipologia") or "",
-                    origem_default="Laudo PDF",
-                )
-                if st.session_state["df_pesquisa"] is not None:
-                    st.session_state["df_pesquisa"] = mesclar_sem_duplicatas(
-                        padronizar_para_planilha_mae(st.session_state["df_pesquisa"]), df_lote
-                    )
-                else:
-                    st.session_state["df_pesquisa"] = df_lote
-                st.session_state["origem_pesquisa"] = "Laudos PDF extraídos"
-                st.success(f"{len(df_lote)} laudo(s) adicionado(s) à base!")
-                srv_auto, _ = obter_servico_drive()
-                if srv_auto is not None:
-                    try:
-                        nm_m, nm_c, tot_m, ac_m = drive_alimentar_planilha_mae(srv_auto, meta.get("cidade") or "Geral", meta["tipologia"], df_lote, origem_tag="Laudo PDF", regiao=meta.get("regiao") or "", bairro=meta.get("bairro") or "")
-                        st.info(f"☁️ Planilha-Mãe `{nm_c}/{nm_m}` {ac_m} automaticamente no Drive (**{tot_m}** amostras).")
-                    except Exception as e_drv:
-                        st.warning(f"Aviso ao sincronizar Drive: {e_drv}")
+                compativeis = []
+                outros_grupos = {}  # (cidade, regiao, bairro, tipologia) -> list of dicts
+                log_linhas = []
+                prog = st.progress(0.0)
+                with st.status(f"📂 Lendo e separando {len(pdfs_lote)} laudo(s) PDF...", expanded=True) as st_pdf:
+                    for i_p, pdf_f in enumerate(pdfs_lote):
+                        st.write(f"📄 Lendo ({i_p + 1}/{len(pdfs_lote)}): `{pdf_f.name}`...")
+                        try:
+                            d = extrair_imovel_de_pdf_e_fotos(api_key=api_key, pdf_bytes=pdf_f.read()) or {}
+                            d["Informante"] = "Laudo Próprio"
+                            cid_pdf = str(d.get("cidade") or d.get("Cidade") or "").strip()
+                            reg_pdf = str(d.get("regiao") or d.get("Região") or "").strip()
+                            bai_pdf = str(d.get("bairro") or d.get("Bairro") or "").strip()
+                            tip_pdf = _canon_tipologia(d.get("tipologia") or d.get("Tipologia") or tip_atual)
 
-    # ------------------------------------------------------------------
-    # BLOCO B E C: BUSCAR NOVOS DADOS + TENTAR COMPLETAR DADOS EXISTENTES
-    # ------------------------------------------------------------------
+                            mesma_cid = (not cidade_atual) or (not cid_pdf) or (_norm_cmp_texto(cid_pdf) == _norm_cmp_texto(cidade_atual))
+                            mesma_tip = (tip_pdf == _canon_tipologia(tip_atual))
+
+                            if mesma_cid and mesma_tip:
+                                compativeis.append(d)
+                                log_linhas.append({"Arquivo": pdf_f.name, "Cidade": cid_pdf or cidade_atual, "Tipologia": tip_pdf, "Destino": "✅ Entrou no cálculo atual"})
+                            else:
+                                chave_o = (cid_pdf or "Outros", reg_pdf, bai_pdf, tip_pdf)
+                                outros_grupos.setdefault(chave_o, []).append(d)
+                                log_linhas.append({
+                                    "Arquivo": pdf_f.name,
+                                    "Cidade": cid_pdf or "Não identificada",
+                                    "Tipologia": tip_pdf,
+                                    "Destino": "📁 Arquivado em outra pasta do Drive" if arquivar_outros else "⏭️ Ignorado (outra cidade/tipologia)",
+                                })
+                        except Exception as exc:
+                            log_linhas.append({"Arquivo": pdf_f.name, "Cidade": "—", "Tipologia": "—", "Destino": f"⚠️ Erro: {exc}"})
+                        prog.progress((i_p + 1) / len(pdfs_lote))
+
+                    # Arquiva laudos de outras cidades/tipologias nas pastas certas do Drive (se conectado)
+                    n_arquivados_drv = 0
+                    if arquivar_outros and outros_grupos:
+                        srv_o, _ = obter_servico_drive()
+                        if srv_o is not None:
+                            for (c_o, r_o, b_o, t_o), lista_o in outros_grupos.items():
+                                try:
+                                    st.write(f"☁️ Arquivando {len(lista_o)} laudo(s) de **{c_o} / {t_o}** na pasta correta do Drive...")
+                                    drive_alimentar_planilha_mae(
+                                        srv_o, c_o, t_o, pd.DataFrame(lista_o), origem_tag="Laudo PDF", regiao=r_o, bairro=b_o
+                                    )
+                                    n_arquivados_drv += len(lista_o)
+                                except Exception:
+                                    pass
+
+                    st_pdf.update(
+                        label=f"✅ Triagem concluída: {len(compativeis)} no cálculo atual · {sum(len(v) for v in outros_grupos.values())} de outras cidades/tipologias",
+                        state="complete",
+                        expanded=True,
+                    )
+
+                st.session_state["ultimo_log_lote_pdfs"] = {
+                    "compativeis": len(compativeis),
+                    "outros": sum(len(v) for v in outros_grupos.values()),
+                    "arquivados_drv": n_arquivados_drv,
+                    "tabela": log_linhas,
+                }
+                if compativeis:
+                    _integrar_dados_importados(
+                        pd.DataFrame(compativeis),
+                        "➕ Somar à base ativa",
+                        "Laudos PDF",
+                        salvar_no_drive=True,
+                    )
+                st.rerun()
+
+    # ==================================================================
+    # BLOCO 2: BUSCAR NOVOS DADOS NA WEB + MODO DETETIVE / COMPLETAR LACUNAS
+    # ==================================================================
     st.divider()
     col_acao1, col_acao2 = st.columns(2)
 
     with col_acao1:
-        with st.expander("🔎 Buscar Novos Dados na Internet (Automático + Anúncios)", expanded=True):
+        with st.expander("🔎 Buscar Novos Dados na Internet (Automático + Anúncio)", expanded=True):
             st.markdown("**🌐 1. Varredura Automática na Internet (Imobiliárias e Portais)**")
             qtd_busca_web = st.slider(
                 "Quantos novos imóveis comparáveis tentar buscar?",
@@ -2497,31 +3001,27 @@ elif st.session_state["etapa"] == 3:
             if st.button("🌐 Buscar Novos Dados na Internet Agora", type="primary", use_container_width=True):
                 if not api_key:
                     st.warning("Informe sua Chave API Gemini na barra lateral esquerda.")
-                elif not str(meta.get("cidade") or "").strip():
+                elif not cidade_atual:
                     st.warning("Informe ao menos a **Cidade** na Etapa 2 para o robô buscar imóveis na internet.")
                 else:
-                    local_lbl = " — ".join([x for x in [meta.get("bairro"), meta.get("cidade")] if str(x or "").strip()])
-                    with st.status(f"🌐 Buscando novos dados na internet ({meta['tipologia']} em {local_lbl})...", expanded=True) as status_busca:
-                        st.write(f"🔎 Varrendo portais (ZAP, VivaReal, OLX, Imovelweb) e imobiliárias locais para **{meta['tipologia']}** em **{local_lbl}**...")
+                    local_lbl = " — ".join([x for x in [bairro_atual, cidade_atual] if x])
+                    with st.status(f"🌐 Buscando novos dados na internet ({tip_atual} em {local_lbl})...", expanded=True) as status_busca:
+                        st.write(f"🔎 Varrendo portais (ZAP, VivaReal, OLX, Imovelweb) e imobiliárias locais para **{tip_atual}** em **{local_lbl}**...")
                         df_web_novos, fontes_b, usou_w, aviso_w = buscar_novos_dados_web(
                             api_key=api_key,
-                            cidade=meta.get("cidade") or "",
-                            bairro=meta.get("bairro") or "",
-                            tipologia=meta.get("tipologia") or "Casa",
+                            cidade=cidade_atual,
+                            bairro=bairro_atual,
+                            tipologia=tip_atual,
                             area_ref=meta.get("area_principal") or 100.0,
                             qtd_desejada=qtd_busca_web,
-                            regiao=meta.get("regiao") or "",
+                            regiao=regiao_atual,
                         )
                         n_encontrados = len(df_web_novos)
                         if aviso_w:
                             st.warning(aviso_w)
 
                         if n_encontrados == 0:
-                            status_busca.update(
-                                label="⚠️ Nenhum anúncio novo completo encontrado nesta varredura.",
-                                state="error",
-                                expanded=True,
-                            )
+                            status_busca.update(label="⚠️ Nenhum anúncio novo completo encontrado nesta varredura.", state="error", expanded=True)
                             st.session_state["ultimo_log_busca_web"] = {
                                 "encontrados": 0,
                                 "integrados": 0,
@@ -2532,24 +3032,21 @@ elif st.session_state["etapa"] == 3:
                                 "local": local_lbl,
                             }
                         else:
-                            st.write(f"📦 **{n_encontrados} imóvel(is)** encontrado(s) na internet. Padronizando na Planilha-Mãe e verificando duplicatas...")
-                            if st.session_state["df_pesquisa"] is not None and len(st.session_state["df_pesquisa"]) > 0:
-                                df_antes = padronizar_para_planilha_mae(
-                                    st.session_state["df_pesquisa"],
-                                    cidade_default=meta.get("cidade") or "",
-                                    tipologia_default=meta.get("tipologia") or "",
+                            st.write(f"📦 **{n_encontrados} imóvel(is)** encontrado(s). Aplicando padrão regional de terreno e integrando à base...")
+                            n_antes = len(st.session_state["df_pesquisa"]) if st.session_state["df_pesquisa"] is not None else 0
+                            df_nov_ant = st.session_state.get("df_novos_sessao")
+                            st.session_state["df_novos_sessao"] = (
+                                mesclar_sem_duplicatas(df_nov_ant, df_web_novos) if df_nov_ant is not None else df_web_novos.copy()
+                            )
+                            _reconstruir_base_ativa()
+                            if st.session_state["df_pesquisa"] is not None:
+                                st.session_state["df_pesquisa"], _ = estimar_terreno_padrao_regional(
+                                    st.session_state["df_pesquisa"], cidade_padrao=cidade_atual, tipologia_padrao=tip_atual
                                 )
-                                n_antes = len(df_antes)
-                                df_depois = mesclar_sem_duplicatas(df_antes, df_web_novos)
-                            else:
-                                n_antes = 0
-                                df_depois = df_web_novos.copy()
-
-                            n_depois = len(df_depois)
+                            n_depois = len(st.session_state["df_pesquisa"]) if st.session_state["df_pesquisa"] is not None else 0
                             n_integrados = max(0, n_depois - n_antes)
                             n_duplicados = max(0, n_encontrados - n_integrados)
 
-                            st.session_state["df_pesquisa"] = df_depois
                             if not st.session_state.get("origem_pesquisa"):
                                 st.session_state["origem_pesquisa"] = "Busca Automática na Internet"
                             elif "Busca Automática" not in st.session_state["origem_pesquisa"]:
@@ -2562,12 +3059,12 @@ elif st.session_state["etapa"] == 3:
                                     st.write("☁️ Sincronizando os novos dados com a Planilha-Mãe no Google Drive...")
                                     nm_m, nm_c, tot_m, ac_m = drive_alimentar_planilha_mae(
                                         srv_b,
-                                        meta.get("cidade") or "Geral",
-                                        meta["tipologia"],
+                                        cidade_atual or "Geral",
+                                        tip_atual,
                                         df_web_novos,
                                         origem_tag="Busca Automática Web",
-                                        regiao=meta.get("regiao") or "",
-                                        bairro=meta.get("bairro") or "",
+                                        regiao=regiao_atual,
+                                        bairro=bairro_atual,
                                     )
                                     drive_msg_b = f"Planilha-Mãe `{nm_c}/{nm_m}` {ac_m} no Drive (**{tot_m}** amostras)."
                                 except Exception as e_drv:
@@ -2575,7 +3072,7 @@ elif st.session_state["etapa"] == 3:
 
                             st.write(
                                 f"✅ **+{n_integrados} dado(s) novo(s) integraram a base!** "
-                                f"({n_encontrados} encontrado(s) na web · {n_duplicados} já existia(m) na base · total agora: **{n_depois}** amostras)"
+                                f"({n_encontrados} encontrado(s) · {n_duplicados} já existia(m) · total: **{n_depois}**)"
                             )
                             status_busca.update(
                                 label=f"✅ Busca web concluída: +{n_integrados} novos dados integraram a base (total: {n_depois})",
@@ -2594,78 +3091,77 @@ elif st.session_state["etapa"] == 3:
                             st.rerun()
 
             st.divider()
-            st.markdown("**📋 2. Adicionar Anúncio Manualmente (Colar Texto/Link)**")
-            termo_q = f"{meta['tipologia']} à venda {meta['bairro']} {meta['cidade']}".strip()
+            st.markdown("**🕵️ 2. Adicionar Anúncio (com Modo Detetive para rua/terreno)**")
+            termo_q = f"{tip_atual} à venda {bairro_atual} {cidade_atual}".strip()
             q_url = urllib.parse.quote_plus(termo_q)
             st.markdown(
-                f"**Atalhos de busca rápida para `{termo_q}`:**  \n"
-                f"[🔍 Google](https://www.google.com/search?q={q_url}) · "
-                f"[🏠 ZAP Imóveis](https://www.google.com/search?q=site:zapimoveis.com.br+{q_url}) · "
+                f"Atalhos: [🔍 Google](https://www.google.com/search?q={q_url}) · "
+                f"[🏠 ZAP](https://www.google.com/search?q=site:zapimoveis.com.br+{q_url}) · "
                 f"[🏡 VivaReal](https://www.google.com/search?q=site:vivareal.com.br+{q_url}) · "
                 f"[🟠 OLX](https://www.google.com/search?q=site:olx.com.br+{q_url})"
             )
-            txt_an = st.text_area("Cole o texto/link de um anúncio encontrado:", height=95, key="wiz_an_txt")
-            fotos_an = st.file_uploader("Fotos do anúncio (opcional)", type=["jpg", "jpeg", "png"], accept_multiple_files=True, key="wiz_an_ft")
-            if st.button("➕ Extrair e Somar Anúncio à Base"):
+            txt_an = st.text_area("Cole o texto/link de um anúncio (mesmo sem rua ou terreno):", height=95, key="wiz_an_txt")
+            fotos_an = st.file_uploader("Fotos do anúncio (ajuda o Modo Detetive a identificar rua, fachada, padrão e conservação)", type=["jpg", "jpeg", "png"], accept_multiple_files=True, key="wiz_an_ft")
+            if st.button("🕵️ Investigar Anúncio e Somar à Base", use_container_width=True):
                 if not api_key:
                     st.warning("Informe sua Chave API Gemini na barra lateral.")
                 elif not txt_an.strip():
-                    st.warning("Cole o texto do anúncio.")
+                    st.warning("Cole o texto ou link do anúncio.")
                 else:
-                    with st.spinner("Validando rua e extraindo variáveis do anúncio..."):
+                    with st.status("🕵️ Modo Detetive investigando anúncio (fotos + descrição + Google Maps/Web)...", expanded=True) as st_an:
+                        st.write("🔎 Cruzando texto, fotos e portais para descobrir rua, número, terreno e escalas CAIXA...")
                         ft_list = [(f.read(), f.type) for f in (fotos_an or [])]
-                        dado = extrair_imovel_de_pdf_e_fotos(api_key=api_key, texto_extra=txt_an, fotos_bytes=ft_list)
-                    if not dado.get("endereco"):
-                        st.error("🚫 Trava de Endereço: nome da rua não encontrado no anúncio.")
-                    else:
+                        dado = modo_detetive_anuncio(
+                            api_key=api_key,
+                            texto_anuncio=txt_an,
+                            fotos_bytes=ft_list,
+                            cidade=cidade_atual,
+                            bairro=bairro_atual,
+                            tipologia=tip_atual,
+                        )
                         nova_linha = padronizar_para_planilha_mae(
                             pd.DataFrame([dado]),
-                            cidade_default=meta.get("cidade") or "",
-                            tipologia_default=meta.get("tipologia") or "",
-                            origem_default="Busca Web IA",
+                            cidade_default=cidade_atual,
+                            tipologia_default=tip_atual,
+                            origem_default="Anúncio (Modo Detetive)",
                         )
-                        n_antes_m = len(st.session_state["df_pesquisa"]) if st.session_state["df_pesquisa"] is not None else 0
-                        if st.session_state["df_pesquisa"] is not None:
-                            st.session_state["df_pesquisa"] = mesclar_sem_duplicatas(
-                                padronizar_para_planilha_mae(st.session_state["df_pesquisa"]), nova_linha
-                            )
-                        else:
-                            st.session_state["df_pesquisa"] = nova_linha
-                        n_depois_m = len(st.session_state["df_pesquisa"])
-                        n_add_m = max(0, n_depois_m - n_antes_m)
-                        if n_add_m > 0:
-                            st.success(f"✅ **+{n_add_m} nova amostra** integrada à base (total agora: **{n_depois_m}**).")
-                        else:
-                            st.info("ℹ️ Este imóvel já constava na base (dados atualizados sem duplicar).")
-                        srv_auto, _ = obter_servico_drive()
-                        if srv_auto is not None:
-                            try:
-                                nm_m, nm_c, tot_m, ac_m = drive_alimentar_planilha_mae(srv_auto, meta.get("cidade") or "Geral", meta["tipologia"], nova_linha, origem_tag="Busca Web IA", regiao=meta.get("regiao") or "", bairro=meta.get("bairro") or "")
-                                st.info(f"☁️ Planilha-Mãe `{nm_c}/{nm_m}` {ac_m} automaticamente no Drive (**{tot_m}** amostras).")
-                            except Exception as e_drv:
-                                st.warning(f"Aviso ao sincronizar Drive: {e_drv}")
+                        st_an.update(label="✅ Anúncio investigado e somado à base!", state="complete", expanded=False)
+                    # Integra somando sem rodar o detetive em lote novamente (já rodou acima)
+                    prev_auto = st.session_state.get("modo_detetive_auto", True)
+                    st.session_state["modo_detetive_auto"] = False
+                    _integrar_dados_importados(nova_linha, "➕ Somar à base ativa", "Anúncio (Modo Detetive)", salvar_no_drive=True)
+                    st.session_state["modo_detetive_auto"] = prev_auto
+                    st.rerun()
 
     with col_acao2:
-        with st.expander("🧩 Completar Dados Faltantes (Internet + Planilha-Mãe Padrão + KML/PGV)", expanded=True):
+        with st.expander("🕵️ Modo Detetive & Completar Lacunas (Web / Maps / Street View)", expanded=True):
+            st.session_state["modo_detetive_auto"] = st.toggle(
+                "🕵️ Ativar Modo Detetive automaticamente ao importar dados",
+                value=bool(st.session_state.get("modo_detetive_auto", True)),
+                help="Quando ligado, ao subir Excel, colar do SisReN ou importar laudos, o robô já investiga lacunas via Web/Maps e estima terrenos pelo padrão regional.",
+            )
             st.download_button(
-                "📥 Baixar Modelo Vazio da Planilha-Mãe Padrão (49 colunas SisReN + SisDEA)",
+                "📥 Baixar Modelo Vazio da Planilha-Mãe Padrão (50 colunas)",
                 data=gerar_template_planilha_mae_bytes(),
                 file_name="Planilha_Mae_Padrao_AvaliaPro.xlsx",
                 mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                 use_container_width=True,
             )
+
             if st.session_state["df_pesquisa"] is None:
-                st.info("Carregue uma base acima primeiro: o robô encaixa seus dados na **Planilha-Mãe Padrão** e tenta completar as lacunas na internet.")
+                st.info("Carregue uma base acima ou conecte o Drive: o Modo Detetive preenche lacunas do SisReN/Excel cruzando anúncios, Google Maps e padrão regional.")
             else:
                 df_atual = padronizar_para_planilha_mae(
                     st.session_state["df_pesquisa"],
-                    cidade_default=meta.get("cidade") or "",
-                    tipologia_default=meta.get("tipologia") or "",
+                    cidade_default=cidade_atual,
+                    tipologia_default=tip_atual,
                 )
                 st.session_state["df_pesquisa"] = df_atual
 
                 faltantes_dict = {}
                 for c in COLUNAS_PLANILHA_MAE_PADRAO:
+                    if c == "Rastreio_Detetive":
+                        continue
                     if c in COLUNAS_TEXTO_MAE:
                         n_v = int(df_atual[c].astype(str).str.strip().isin(["", "nan", "None"]).sum())
                     else:
@@ -2674,40 +3170,39 @@ elif st.session_state["etapa"] == 3:
                         faltantes_dict[c] = n_v
 
                 if faltantes_dict:
-                    resumo_falt = ", ".join([f"**{k}** ({v})" for k, v in list(faltantes_dict.items())[:12]])
-                    extra_cnt = f" e +{len(faltantes_dict) - 12} colunas" if len(faltantes_dict) > 12 else ""
-                    st.caption(f"🔎 Lacunas detectadas na Planilha-Mãe Padrão: {resumo_falt}{extra_cnt}.")
+                    resumo_falt = ", ".join([f"**{k}** ({v})" for k, v in list(faltantes_dict.items())[:10]])
+                    extra_cnt = f" e +{len(faltantes_dict) - 10} colunas" if len(faltantes_dict) > 10 else ""
+                    st.caption(f"🔎 Lacunas na base atual: {resumo_falt}{extra_cnt}.")
                 else:
                     st.success("Todas as colunas da Planilha-Mãe Padrão estão preenchidas!")
 
-                st.markdown("**🌐 1. Cruzamento Automático na Internet (Google Search + IA)**")
                 grupos_web = st.multiselect(
-                    "Quais grupos de variáveis faltantes o robô deve buscar na internet?",
+                    "Grupos para investigar no Modo Detetive (sob demanda):",
                     options=[
-                        "Localização & Geo (CEP, Lat/Lon, Setor Urbano, Renda IBGE, Infra)",
-                        "Dimensões & Terreno (Áreas, Testada, Topografia, Esquina)",
+                        "Endereço, Localização & Geo (Rua/Nº, CEP, Lat/Lon, Setor Urbano, Renda IBGE)",
+                        "Dimensões & Terreno (Áreas, Terreno padrão regional, Testada, Topografia, Esquina)",
                         "Qualidade & Conforto (Padrão, Conservação, Idade, Elevador, Dorms, Vagas, Lazer, Varanda)",
                         "Custos & Mercado (Condomínio, IPTU, Oferta/Transação)",
                     ],
                     default=[
-                        "Localização & Geo (CEP, Lat/Lon, Setor Urbano, Renda IBGE, Infra)",
-                        "Dimensões & Terreno (Áreas, Testada, Topografia, Esquina)",
+                        "Endereço, Localização & Geo (Rua/Nº, CEP, Lat/Lon, Setor Urbano, Renda IBGE)",
+                        "Dimensões & Terreno (Áreas, Terreno padrão regional, Testada, Topografia, Esquina)",
                         "Qualidade & Conforto (Padrão, Conservação, Idade, Elevador, Dorms, Vagas, Lazer, Varanda)",
                     ],
                     key="wiz_grupos_web",
                 )
-                max_am_web = st.slider("Máximo de amostras para cruzar agora:", min_value=5, max_value=50, value=min(20, max(5, len(df_atual))), step=5, key="wiz_max_web")
+                max_am_web = st.slider("Máximo de amostras para investigar agora:", min_value=5, max_value=50, value=min(15, max(5, len(df_atual))), step=5, key="wiz_max_web")
 
-                if st.button("🌐 Cruzar na Internet e Completar Lacunas Agora", type="primary", use_container_width=True):
+                if st.button("🕵️ Rodar Modo Detetive na Base Inteira Agora", type="primary", use_container_width=True):
                     if not api_key:
                         st.warning("Informe sua Chave API Gemini na barra lateral esquerda.")
                     else:
                         mapa_grupos = {
-                            "Localização & Geo (CEP, Lat/Lon, Setor Urbano, Renda IBGE, Infra)": [
-                                "CEP", "Latitude", "Longitude", "Setor Urbano", "Renda Censitária (IBGE)",
-                                "Localização / Vocação", "Infraestrutura Urbana",
+                            "Endereço, Localização & Geo (Rua/Nº, CEP, Lat/Lon, Setor Urbano, Renda IBGE)": [
+                                "Endereço", "CEP", "Latitude", "Longitude", "Setor Urbano",
+                                "Renda Censitária (IBGE)", "Localização / Vocação", "Infraestrutura Urbana",
                             ],
-                            "Dimensões & Terreno (Áreas, Testada, Topografia, Esquina)": [
+                            "Dimensões & Terreno (Áreas, Terreno padrão regional, Testada, Topografia, Esquina)": [
                                 "Área Privativa (m²)", "Área Total (m²)", "Área Terreno (m²)",
                                 "Testada / Frente (m)", "Topografia", "Situação na Quadra",
                             ],
@@ -2724,90 +3219,98 @@ elif st.session_state["etapa"] == 3:
                         cols_alvo_web = []
                         for g in grupos_web:
                             cols_alvo_web.extend(mapa_grupos.get(g, []))
-                        prog_web = st.progress(0.0)
-                        with st.status("🌐 Buscando dados na internet para completar lacunas da Planilha-Mãe...", expanded=True) as status_enr:
-                            st.write(f"🔎 Cruzando até **{max_am_web} amostra(s)** na internet (Google Search + IA)...")
-                            df_enr, n_fill, msg_web = enriquecer_planilha_mae_web(
-                                api_key=api_key,
-                                df_base=df_atual,
-                                cidade_padrao=meta.get("cidade") or "",
-                                tipologia_padrao=meta.get("tipologia") or "",
-                                colunas_alvo=cols_alvo_web,
-                                max_linhas=max_am_web,
-                                callback_progresso=lambda p: prog_web.progress(min(1.0, p)),
-                            )
-                            st.session_state["df_pesquisa"] = df_enr
-                            msg_extra_drv = ""
-                            srv_w, _ = obter_servico_drive()
-                            if srv_w is not None and n_fill > 0:
-                                try:
-                                    st.write("☁️ Atualizando a Planilha-Mãe no Google Drive...")
-                                    nm_m, nm_c, tot_m, ac_m = drive_alimentar_planilha_mae(
-                                        srv_w, meta.get("cidade") or "Geral", meta["tipologia"], df_enr, origem_tag="Enriquecido Web", regiao=meta.get("regiao") or "", bairro=meta.get("bairro") or ""
-                                    )
-                                    msg_extra_drv = f" ☁️ Planilha-Mãe `{nm_c}/{nm_m}` {ac_m} no Drive (**{tot_m}** amostras)."
-                                except Exception as e_drv:
-                                    msg_extra_drv = f" (Aviso Drive: {e_drv})"
-                            st.write(f"✅ {msg_web}{msg_extra_drv}")
-                            status_enr.update(
-                                label=f"✅ Enriquecimento web concluído: +{n_fill} célula(s) completada(s)!",
-                                state="complete",
-                                expanded=True,
-                            )
-                            st.session_state["ultimo_log_enriq_web"] = f"{msg_web}{msg_extra_drv}"
+
+                        df_enr, stats_d = _executar_detetive_com_status(
+                            df_atual,
+                            max_rows=max_am_web,
+                            cols_alvo=cols_alvo_web,
+                            contexto_titulo="Modo Detetive (Base Completa)",
+                        )
+                        st.session_state["df_pesquisa"] = df_enr
+                        srv_w, _ = obter_servico_drive()
+                        if srv_w is not None and (stats_d["celulas_web"] > 0 or stats_d["terrenos_base"] > 0):
+                            try:
+                                nm_m, nm_c, tot_m, ac_m = drive_alimentar_planilha_mae(
+                                    srv_w, cidade_atual or "Geral", tip_atual, df_enr, origem_tag="Modo Detetive", regiao=regiao_atual, bairro=bairro_atual
+                                )
+                                st.session_state["ultimo_log_detetive"]["drive_msg"] = f"Planilha-Mãe `{nm_c}/{nm_m}` {ac_m} no Drive (**{tot_m}** amostras)."
+                            except Exception:
+                                pass
                         st.rerun()
 
-                st.divider()
-                st.markdown("**🗺️ 2. Cruzamento Geográfico Local (KML IBGE, PGV, Distância ao Polo)**")
-                arq_kml = st.file_uploader("KML do IBGE da cidade (.kml — opcional)", type=["kml"], key="wiz_kml")
-                arq_pgv = st.file_uploader("Planilha PGV Municipal (.xlsx — opcional)", type=["xlsx"], key="wiz_pgv")
-                cp1, cp2 = st.columns(2)
-                polo_lat = cp1.number_input("Latitude Polo (opcional)", value=-19.932000, format="%.6f", key="wiz_plat")
-                polo_lon = cp2.number_input("Longitude Polo (opcional)", value=-43.938000, format="%.6f", key="wiz_plon")
+                with st.expander("🗺️ Cruzamento Geográfico Local (KML IBGE, PGV, Polo)", expanded=False):
+                    arq_kml = st.file_uploader("KML do IBGE da cidade (.kml — opcional)", type=["kml"], key="wiz_kml")
+                    arq_pgv = st.file_uploader("Planilha PGV Municipal (.xlsx — opcional)", type=["xlsx"], key="wiz_pgv")
+                    cp1, cp2 = st.columns(2)
+                    polo_lat = cp1.number_input("Latitude Polo (opcional)", value=-19.932000, format="%.6f", key="wiz_plat")
+                    polo_lon = cp2.number_input("Longitude Polo (opcional)", value=-43.938000, format="%.6f", key="wiz_plon")
 
-                if st.button("⚡ Enriquecer com KML / PGV / Polo", use_container_width=True):
-                    df_e = df_atual.copy()
-                    setores = None
-                    if arq_kml:
-                        setores, fmt = carregar_kml_ibge(arq_kml)
-                        st.caption(f"KML carregado: {len(setores)} setores ({fmt}).")
-                    df_pgv = carregar_pgv_rio(arq_pgv) if arq_pgv else None
+                    if st.button("⚡ Enriquecer com KML / PGV / Polo", use_container_width=True):
+                        df_e = df_atual.copy()
+                        setores = None
+                        if arq_kml:
+                            setores, fmt = carregar_kml_ibge(arq_kml)
+                            st.caption(f"KML carregado: {len(setores)} setores ({fmt}).")
+                        df_pgv = carregar_pgv_rio(arq_pgv) if arq_pgv else None
 
-                    rendas, pgvs, dists = [], [], []
-                    for _, row in df_e.iterrows():
-                        lat = pd.to_numeric(row.get("Latitude"), errors="coerce")
-                        lon = pd.to_numeric(row.get("Longitude"), errors="coerce")
-                        if setores and pd.notna(lat) and pd.notna(lon):
-                            s_hit = consultar_ponto_kml(float(lat), float(lon), setores)
-                            rendas.append(s_hit["renda_media"] if s_hit else row.get("Renda Censitária (IBGE)"))
-                        else:
-                            rendas.append(row.get("Renda Censitária (IBGE)"))
-                        if df_pgv is not None and str(row.get("Endereço", "")).strip():
-                            p_hit = consultar_pgv(df_pgv, str(row.get("Endereço", "")), str(row.get("Bairro", "")))
-                            pgvs.append(p_hit["valor"] if p_hit else row.get("PGV Prefeitura"))
-                        else:
-                            pgvs.append(row.get("PGV Prefeitura"))
-                        if pd.notna(lat) and pd.notna(lon):
-                            dists.append(distancia_haversine_m(float(lat), float(lon), polo_lat, polo_lon))
-                        else:
-                            dists.append(row.get("Distância ao Polo (m)"))
+                        rendas, pgvs, dists = [], [], []
+                        for _, row in df_e.iterrows():
+                            lat = pd.to_numeric(row.get("Latitude"), errors="coerce")
+                            lon = pd.to_numeric(row.get("Longitude"), errors="coerce")
+                            if setores and pd.notna(lat) and pd.notna(lon):
+                                s_hit = consultar_ponto_kml(float(lat), float(lon), setores)
+                                rendas.append(s_hit["renda_media"] if s_hit else row.get("Renda Censitária (IBGE)"))
+                            else:
+                                rendas.append(row.get("Renda Censitária (IBGE)"))
+                            if df_pgv is not None and str(row.get("Endereço", "")).strip():
+                                p_hit = consultar_pgv(df_pgv, str(row.get("Endereço", "")), str(row.get("Bairro", "")))
+                                pgvs.append(p_hit["valor"] if p_hit else row.get("PGV Prefeitura"))
+                            else:
+                                pgvs.append(row.get("PGV Prefeitura"))
+                            if pd.notna(lat) and pd.notna(lon):
+                                dists.append(distancia_haversine_m(float(lat), float(lon), polo_lat, polo_lon))
+                            else:
+                                dists.append(row.get("Distância ao Polo (m)"))
 
-                    if setores:
-                        df_e["Renda Censitária (IBGE)"] = rendas
-                    if df_pgv is not None:
-                        df_e["PGV Prefeitura"] = pgvs
-                    df_e["Distância ao Polo (m)"] = dists
+                        if setores:
+                            df_e["Renda Censitária (IBGE)"] = rendas
+                        if df_pgv is not None:
+                            df_e["PGV Prefeitura"] = pgvs
+                        df_e["Distância ao Polo (m)"] = dists
 
-                    st.session_state["df_pesquisa"] = padronizar_para_planilha_mae(df_e)
-                    st.success("Base enriquecida com KML / PGV / Polo!")
-                    st.rerun()
+                        st.session_state["df_pesquisa"] = padronizar_para_planilha_mae(df_e)
+                        st.success("Base enriquecida com KML / PGV / Polo!")
+                        st.rerun()
 
-    # ------------------------------------------------------------------
-    # PAINEL PERSISTENTE: RESULTADO DA BUSCA / ENRIQUECIMENTO NA INTERNET
-    # ------------------------------------------------------------------
+    # ==================================================================
+    # PAINÉIS PERSISTENTES DE RESULTADO (IMPORTAÇÃO, LOTE PDF, WEB, DETETIVE)
+    # ==================================================================
+    if st.session_state.get("ultimo_log_importacao"):
+        st.info(st.session_state["ultimo_log_importacao"])
+
+    log_pdf = st.session_state.get("ultimo_log_lote_pdfs")
+    if log_pdf:
+        with st.expander(
+            f"📂 Triagem do Lote de Laudos PDF: {log_pdf['compativeis']} no cálculo atual · {log_pdf['outros']} de outras cidades/tipologias",
+            expanded=True,
+        ):
+            if log_pdf["arquivados_drv"] > 0:
+                st.caption(f"☁️ {log_pdf['arquivados_drv']} laudo(s) de outras cidades/tipologias arquivado(s) automaticamente nas pastas corretas do Drive.")
+            st.dataframe(pd.DataFrame(log_pdf["tabela"]), use_container_width=True, hide_index=True)
+
+    log_det = st.session_state.get("ultimo_log_detetive")
+    if log_det:
+        st.success(f"🕵️ **Relatório do Modo Detetive:** {log_det['msg']}")
+        md1, md2, md3, md4 = st.columns(4)
+        md1.metric("Amostras Investigadas", log_det["amostras_analisadas"])
+        md2.metric("Células Web / Maps", f"+{log_det['celulas_web']}")
+        md3.metric("Terrenos (Padrão Base)", f"+{log_det['terrenos_base']}")
+        md4.metric("Endereços Descobertos", f"+{log_det['enderecos_descobertos']}")
+        if log_det.get("drive_msg"):
+            st.caption(f"☁️ {log_det['drive_msg']}")
+
     log_b = st.session_state.get("ultimo_log_busca_web")
     if log_b:
-        st.divider()
         if log_b["integrados"] > 0:
             st.success(
                 f"🌐 **Busca na internet concluída ({log_b['local']}):** "
@@ -2832,16 +3335,15 @@ elif st.session_state["etapa"] == 3:
                 for fw in log_b["fontes"]:
                     st.markdown(f"- [{fw['titulo']}]({fw['url']})")
 
-    if st.session_state.get("ultimo_log_enriq_web"):
-        st.success(f"🧩 **Enriquecimento na Internet:** {st.session_state['ultimo_log_enriq_web']}")
-
-    # ------------------------------------------------------------------
+    # ==================================================================
     # PRÉVIA EDITÁVEL DA BASE ATUAL
-    # ------------------------------------------------------------------
+    # ==================================================================
     if st.session_state["df_pesquisa"] is not None:
         st.divider()
         st.subheader(f"📋 Base Ativa ({len(st.session_state['df_pesquisa'])} amostras) — {st.session_state['origem_pesquisa']}")
-        st.caption("Você pode editar ou completar qualquer célula diretamente na tabela abaixo antes de avançar.")
+        st.caption(
+            "Você pode editar qualquer célula diretamente abaixo. A última coluna **`Rastreio_Detetive`** mostra exatamente o que foi inferido/estimado pelo robô."
+        )
         df_editado = st.data_editor(
             st.session_state["df_pesquisa"],
             num_rows="dynamic",
