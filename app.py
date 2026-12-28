@@ -126,6 +126,318 @@ def _normalizar_num_ptbr(serie):
     return pd.to_numeric(s_clean, errors="coerce")
 
 
+def parse_moeda_ptbr(texto):
+    """Converte string monetária PT-BR (ex: '312.000,00', 'R$ 460.000,00', '460.000', '460 mil') em float."""
+    if texto is None:
+        return 0.0, True
+    s = str(texto).strip()
+    if not s:
+        return 0.0, True
+    s_low = s.lower()
+    mult = 1.0
+    if "milh" in s_low:
+        mult = 1_000_000.0
+    elif re.search(r"\bmil\b", s_low):
+        mult = 1_000.0
+
+    num_str = re.sub(r"[^\d.,]", "", s)
+    if not num_str:
+        return 0.0, False
+
+    try:
+        if "," in num_str and "." in num_str:
+            if num_str.rfind(",") > num_str.rfind("."):
+                val = float(num_str.replace(".", "").replace(",", "."))
+            else:
+                val = float(num_str.replace(",", ""))
+        elif "," in num_str:
+            val = float(num_str.replace(",", "."))
+        elif "." in num_str:
+            parts = num_str.split(".")
+            if len(parts) >= 2 and all(len(p) == 3 for p in parts[1:]):
+                val = float("".join(parts))
+            else:
+                val = float(num_str)
+        else:
+            val = float(num_str)
+        return round(val * mult, 2), True
+    except Exception:
+        return 0.0, False
+
+
+def fmt_moeda_ptbr(val):
+    """Formata float em moeda brasileira: R$ 312.000,00."""
+    try:
+        v = float(val or 0.0)
+    except Exception:
+        v = 0.0
+    return f"R$ {v:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+
+
+def _extrair_texto_pdf_bytes(pdf_bytes, max_chars=25000):
+    try:
+        from pypdf import PdfReader
+        reader = PdfReader(io.BytesIO(pdf_bytes))
+        partes = []
+        for idx, page in enumerate(reader.pages):
+            txt = page.extract_text() or ""
+            if txt.strip():
+                partes.append(f"--- Página {idx + 1} ---\n{txt.strip()}")
+        out = "\n".join(partes)
+        return out[:max_chars]
+    except Exception:
+        return ""
+
+
+def _resumir_arquivo_calculo(nome, raw_bytes):
+    """Lê arquivos de cálculo (.xlsx, .csv, .ren, .dea, .pdf, .txt, imagens) para auditoria imparcial."""
+    ext = os.path.splitext(nome.lower())[1]
+    resumo = ""
+    df_lido = None
+    midia = None  # (bytes, mime_type)
+
+    if ext in (".xlsx", ".xls"):
+        try:
+            df_lido, abas, aba_usada = ler_planilha_mae(io.BytesIO(raw_bytes))
+            cols = list(df_lido.columns)
+            desc = []
+            for c in cols[:15]:
+                s_n = _normalizar_num_ptbr(df_lido[c])
+                if s_n.notna().sum() >= 2:
+                    desc.append(f"{c}: min={s_n.min():.2f}, med={s_n.median():.2f}, max={s_n.max():.2f}")
+            amostra_csv = df_lido.head(35).to_csv(index=False)
+            resumo = (
+                f"[EXCEL DO CÁLCULO: {nome} | Abas: {abas} | Aba lida: {aba_usada} | {len(df_lido)} linhas]\n"
+                f"Colunas: {cols}\nResumo numérico: {'; '.join(desc)}\n"
+                f"Primeiras linhas:\n{amostra_csv[:8000]}"
+            )
+            # Se tiver abas Equacao_e_Resumo ou Coeficientes (planilha gerada pelo AvaliaPro), lê também
+            xls_all = pd.ExcelFile(io.BytesIO(raw_bytes))
+            for aba_extra in ("Equacao_e_Resumo", "Coeficientes"):
+                if aba_extra in xls_all.sheet_names:
+                    df_ex = pd.read_excel(xls_all, sheet_name=aba_extra)
+                    resumo += f"\n--- Aba {aba_extra} ---\n{df_ex.to_csv(index=False)[:4000]}"
+        except Exception as exc:
+            resumo = f"[EXCEL {nome}: erro ao ler ({exc})]"
+
+    elif ext == ".csv":
+        try:
+            df_lido = pd.read_csv(io.BytesIO(raw_bytes), sep=None, engine="python")
+            resumo = f"[CSV DO CÁLCULO: {nome} | {len(df_lido)} linhas]\n{df_lido.head(35).to_csv(index=False)[:8000]}"
+        except Exception as exc:
+            resumo = f"[CSV {nome}: erro ao ler ({exc})]"
+
+    elif ext in (".ren", ".dea", ".txt"):
+        # Arquivos .ren (SisReN) e .dea (SisDEA) podem ser texto estruturado ou binário com strings legíveis
+        try:
+            txt_dec = raw_bytes.decode("utf-8", errors="ignore")
+            if len(re.findall(r"[A-Za-zÀ-ÿ0-9]{3,}", txt_dec)) < 15:
+                txt_dec = raw_bytes.decode("latin-1", errors="ignore")
+            # Extrai linhas/trechos legíveis para evitar lixo binário
+            linhas_leg = re.findall(r"[A-Za-zÀ-ÿ0-9.,:/;%$()_+\-*=\s]{6,}", txt_dec)
+            conteudo_limpo = "\n".join([l.strip() for l in linhas_leg if l.strip()])[:12000]
+            resumo = f"[ARQUIVO {ext.upper()} ({nome}) — conteúdo extraído]:\n{conteudo_limpo}"
+        except Exception as exc:
+            resumo = f"[ARQUIVO {nome}: não foi possível decodificar ({exc})]"
+
+    elif ext == ".pdf":
+        txt_pdf = _extrair_texto_pdf_bytes(raw_bytes, max_chars=12000)
+        resumo = f"[PDF DO CÁLCULO: {nome}]\n{txt_pdf}"
+        midia = (raw_bytes, "application/pdf")
+
+    elif ext in (".png", ".jpg", ".jpeg", ".webp"):
+        mime = "image/png" if ext == ".png" else ("image/webp" if ext == ".webp" else "image/jpeg")
+        resumo = f"[IMAGEM/GRÁFICO DO CÁLCULO ANEXADO: {nome}]"
+        midia = (raw_bytes, mime)
+
+    return resumo, df_lido, midia
+
+
+def _extrair_json_bloco(texto):
+    """Extrai o último bloco ```json ... ``` de uma resposta textual da IA."""
+    if not texto:
+        return {}
+    matches = re.findall(r"```json\s*(\{.*?\})\s*```", texto, flags=re.DOTALL | re.IGNORECASE)
+    if matches:
+        for m in reversed(matches):
+            try:
+                return json.loads(m)
+            except Exception:
+                continue
+    return {}
+
+
+def analisar_revisao_imparcial(
+    api_key,
+    laudo_bytes,
+    laudo_nome,
+    valor_pleiteado,
+    texto_cliente="",
+    carta_cliente_bytes=None,
+    carta_cliente_nome="",
+    links_amostras_cliente="",
+    fotos_cliente=None,
+    resumos_calculo=None,
+    midias_calculo=None,
+):
+    """
+    Realiza auditoria imparcial (sem viés para a empresa ou cliente) de pedido de contestação de valor
+    com varredura ativa na internet (Google Search Grounding) via Gemini.
+    """
+    from google import genai
+    from google.genai import types
+
+    client = genai.Client(api_key=api_key)
+    modelo = "gemini-3.5-flash-lite"
+
+    texto_laudo = _extrair_texto_pdf_bytes(laudo_bytes, max_chars=20000)
+    texto_carta = _extrair_texto_pdf_bytes(carta_cliente_bytes, max_chars=10000) if carta_cliente_bytes else ""
+
+    prompt_sistema = f"""
+Você é um Perito Auditor Independente especialista em Engenharia de Avaliações (ABNT NBR 14.653-1 e NBR 14.653-2, SisReN, SisDEA e normativos da Caixa Econômica Federal).
+
+SUA MISSÃO: Analisar de forma ESTRITAMENTE IMPARCIAL (sem nenhum viés para a empresa avaliadora e sem viés para o cliente) um pedido de REVISÃO / CONTESTAÇÃO DE VALOR de imóvel.
+
+REGRAS OBRIGATÓRIAS:
+1. IMPARCIALIDADE ABSOLUTA: Se a empresa avaliadora errou (subavaliou, desconsiderou benfeitorias/padrão/área/localização, usou amostras defasadas, teve falhas estatísticas no modelo ou deixou de captar o valor real de mercado), aponte com clareza técnica e dê o pedido como PROCEDENTE ou PARCIALMENTE PROCEDENTE. Se o laudo original está tecnicamente sólido e aderente ao mercado e o valor pleiteado está acima da realidade, dê como IMPROCEDENTE e fundamente com rigor.
+2. VARREDURA OBRIGATÓRIA NA INTERNET: Mesmo que o cliente não tenha enviado amostras, ou que as amostras/links do cliente sejam incompletos, sem endereço ou inadequados, NUNCA descarte o pedido apenas por falha nos dados do cliente. Use a ferramenta de busca na internet (Google Search) para pesquisar ativamente anúncios atuais em imobiliárias locais, portais (ZAP, VivaReal, OLX, Imovelweb, Chaves na Mão, sites de imobiliárias da cidade), além de referências de cartório/ITBI/mercado na mesma cidade, bairro e tipologia do imóvel avaliando.
+3. AUDITORIA DO CÁLCULO (quando enviado): Analise o Excel, arquivos .ren/.dea, relatórios ou gráficos (micronumerosidade 3*(k+1), significância <= 10%/20%/30%, FIV < 5, R², amplitude IC 80%, campo de arbítrio ±15%, aderência das variáveis, amostras desabilitadas ou defasadas).
+4. ANÁLISE DAS AMOSTRAS DO CLIENTE (quando enviadas): Verifique comparabilidade (bairro, tipologia, área, padrão, conservação, oferta vs. transação / fator de elasticidade de oferta ~5% a 10%).
+
+VALOR PLEITEADO PELO CLIENTE: {fmt_moeda_ptbr(valor_pleiteado)} (R$ {valor_pleiteado:.2f})
+
+ESTRUTURA OBRIGATÓRIA DA RESPOSTA EM MARKDOWN:
+## 1. Veredito Técnico Imparcial
+Informe claramente: **PROCEDENTE**, **PARCIALMENTE PROCEDENTE** ou **IMPROCEDENTE**, acompanhado de um resumo executivo comparando Valor do Laudo Original vs. Valor Pleiteado vs. Faixa de Mercado Apurada (R$/m² e R$ total).
+
+## 2. Auditoria do Laudo e do Cálculo Original
+Análise crítica imparcial do laudo enviado (e dos arquivos de cálculo/gráficos, se anexados). Aponte acertos e eventuais fragilidades técnicas.
+
+## 3. Análise da Justificativa e Amostras do Cliente
+Avalie os argumentos e links/amostras enviados pelo cliente (ou registre caso não tenham sido enviados).
+
+## 4. Varredura Independente de Mercado (Imobiliárias, Portais e Referências)
+Liste os imóveis comparáveis encontrados na sua pesquisa web (em tabela Markdown com Endereço/Bairro, Tipologia, Área m², Valor Total, R$/m² e Fonte/Imobiliária) e explique como eles posicionam o imóvel avaliando.
+
+## 5. Justificativa Técnica Fundamentada (Pronta para Resposta)
+Texto objetivo, técnico e imparcial justificando a procedência ou improcedência do pedido.
+
+## 6. Indicações Técnicas para Novo Cálculo (se Procedente ou Parcialmente Procedente)
+Liste exatamente quais variáveis ajustar, quais dados do cliente aproveitar e quais novos dados da varredura incluir (ou, se Improcedente, indique eventuais pontos de defesa do laudo original).
+
+AO FINAL DA RESPOSTA, inclua OBRIGATORIAMENTE um bloco JSON válido delimitado por ```json e ``` seguindo exatamente este esquema (para permitir carregar os dados em um novo cálculo com 1 clique):
+```json
+{{
+  "veredito": "PROCEDENTE | PARCIALMENTE PROCEDENTE | IMPROCEDENTE",
+  "valor_laudo_original": 0.0,
+  "valor_mercado_estimado_min": 0.0,
+  "valor_mercado_estimado_max": 0.0,
+  "imovel": {{
+    "endereco": "",
+    "cidade": "",
+    "bairro": "",
+    "tipologia": "Casa | Apto | Lote | Comercial",
+    "area_principal": 0.0
+  }},
+  "amostras_sugeridas": [
+    {{
+      "Endereço": "",
+      "Complemento": "",
+      "Bairro": "",
+      "Informante": "",
+      "Telefone": "",
+      "Área Total (m²)": 0.0,
+      "Área Terreno (m²)": 0.0,
+      "Padrão de Acabamento": 4,
+      "Estado de Conservação": 5,
+      "Valor Total (R$)": 0.0,
+      "Valor Unitário (R$/m²)": 0.0,
+      "Origem_Dado": "Revisão - Cliente ou Varredura Web"
+    }}
+  ]
+}}
+```
+"""
+
+    conteudos = [prompt_sistema]
+
+    # Laudo original (texto + PDF multimodal)
+    if texto_laudo:
+        conteudos.append(f"=== TEXTO EXTRAÍDO DO LAUDO ORIGINAL ({laudo_nome}) ===\n{texto_laudo}")
+    if laudo_bytes:
+        conteudos.append(types.Part.from_bytes(data=laudo_bytes, mime_type="application/pdf"))
+
+    # Texto e carta do cliente (opcionais)
+    if texto_cliente and texto_cliente.strip():
+        conteudos.append(f"=== JUSTIFICATIVA / TEXTO DO CLIENTE ===\n{texto_cliente.strip()}")
+    if carta_cliente_bytes:
+        if texto_carta:
+            conteudos.append(f"=== CARTA DE CONTESTAÇÃO ANEXADA ({carta_cliente_nome}) ===\n{texto_carta}")
+        if carta_cliente_nome.lower().endswith(".pdf"):
+            conteudos.append(types.Part.from_bytes(data=carta_cliente_bytes, mime_type="application/pdf"))
+
+    # Links e amostras do cliente (opcionais)
+    if links_amostras_cliente and links_amostras_cliente.strip():
+        conteudos.append(f"=== LINKS E AMOSTRAS ENVIADOS PELO CLIENTE ===\n{links_amostras_cliente.strip()}")
+    for f_bytes, f_mime in (fotos_cliente or []):
+        conteudos.append(types.Part.from_bytes(data=f_bytes, mime_type=f_mime))
+
+    # Resumos e mídias dos arquivos de cálculo (Excel, .ren, .dea, gráficos, PDFs)
+    if resumos_calculo:
+        conteudos.append("=== ARQUIVOS DO CÁLCULO ORIGINAL (SISREN / SISDEA / EXCEL) ===\n" + "\n\n".join(resumos_calculo))
+    for m_bytes, m_mime in (midias_calculo or [])[:8]:
+        conteudos.append(types.Part.from_bytes(data=m_bytes, mime_type=m_mime))
+
+    usou_web = True
+    aviso_web = ""
+    try:
+        cfg = types.GenerateContentConfig(
+            tools=[types.Tool(google_search=types.GoogleSearch())],
+            temperature=0.2,
+        )
+        resp = client.models.generate_content(model=modelo, contents=conteudos, config=cfg)
+    except Exception as exc_search:
+        usou_web = False
+        aviso_web = f"Busca Google Search indisponível nesta chave ({exc_search}); análise executada com os documentos enviados."
+        resp = client.models.generate_content(
+            model=modelo,
+            contents=conteudos,
+            config=types.GenerateContentConfig(temperature=0.2),
+        )
+
+    texto_resp = getattr(resp, "text", "") or ""
+
+    # Extrai fontes reais do Google Search Grounding (se houver)
+    fontes_web = []
+    try:
+        cand = resp.candidates[0]
+        gm = getattr(cand, "grounding_metadata", None)
+        chunks = getattr(gm, "grounding_chunks", None) or []
+        vistos = set()
+        for ch in chunks:
+            web = getattr(ch, "web", None)
+            if web:
+                uri = getattr(web, "uri", "")
+                title = getattr(web, "title", "") or uri
+                if uri and uri not in vistos:
+                    vistos.add(uri)
+                    fontes_web.append({"titulo": title, "url": uri})
+    except Exception:
+        pass
+
+    dados_json = _extrair_json_bloco(texto_resp)
+    # Remove o bloco JSON cru do parecer exibido para ficar limpo na tela
+    texto_limpo = re.sub(r"```json\s*\{.*?\}\s*```", "", texto_resp, flags=re.DOTALL | re.IGNORECASE).strip()
+
+    return {
+        "parecer_md": texto_limpo,
+        "dados_json": dados_json,
+        "fontes_web": fontes_web,
+        "usou_web": usou_web,
+        "aviso_web": aviso_web,
+    }
+
+
 def _fmt_coef_ptbr(val):
     sinal = "+" if val >= 0 else "-"
     return f"{sinal}{abs(val):.10g}".replace(".", ",")
@@ -665,6 +977,12 @@ def inicializar_estado():
         "ultimo_resultado": None,
         "ultimo_col_y": None,
         "ultimo_df_trab": None,
+        "valor_compra_venda_txt": "",
+        "valor_financiado_txt": "",
+        "rev_resultado": None,
+        "rev_df_calculo": None,
+        "rev_valor_pleiteado": 0.0,
+        "rev_valor_pleiteado_txt": "",
     }
     for k, v in defaults.items():
         if k not in st.session_state:
@@ -684,6 +1002,10 @@ def resetar_novo_calculo():
     st.session_state["ultimo_df_trab"] = None
     st.session_state["calculo_salvo_drive"] = False
     st.session_state["info_salvamento_drive"] = ""
+    st.session_state["valor_compra_venda_txt"] = ""
+    st.session_state["valor_financiado_txt"] = ""
+    st.session_state["avaliando_meta"]["valor_compra_venda"] = 0.0
+    st.session_state["avaliando_meta"]["valor_financiado"] = 0.0
 
 
 inicializar_estado()
@@ -699,6 +1021,10 @@ with st.sidebar:
 
     if st.button("➕ Novo Cálculo", type="primary", use_container_width=True):
         resetar_novo_calculo()
+        st.rerun()
+
+    if st.button("⚖️ Revisão / Contestação", use_container_width=True):
+        st.session_state["etapa"] = "revisao"
         st.rerun()
 
     st.divider()
@@ -731,7 +1057,7 @@ with st.sidebar:
         help="Usada para ler rascunhos em PDF, fotos e anúncios. Os cálculos estatísticos rodam em Python puro.",
     )
 
-    if st.session_state["etapa"] > 0:
+    if isinstance(st.session_state["etapa"], int) and st.session_state["etapa"] > 0:
         st.caption(f"Software ativo: **{st.session_state['modo_software']}**")
         if st.session_state["df_pesquisa"] is not None:
             st.caption(f"Base carregada: **{len(st.session_state['df_pesquisa'])} amostras**")
@@ -801,10 +1127,14 @@ if st.session_state["etapa"] == 0:
         unsafe_allow_html=True,
     )
 
-    c_l, c_mid, c_r = st.columns([1, 2, 1])
-    with c_mid:
+    c_l, c_b1, c_b2, c_r = st.columns([0.5, 2, 2, 0.5])
+    with c_b1:
         if st.button("➕ NOVO CÁLCULO", type="primary", use_container_width=True):
             resetar_novo_calculo()
+            st.rerun()
+    with c_b2:
+        if st.button("⚖️ REVISÃO / CONTESTAÇÃO DE VALOR", use_container_width=True):
+            st.session_state["etapa"] = "revisao"
             st.rerun()
 
     st.markdown("##### Como funciona (5 passos simples):")
@@ -940,8 +1270,43 @@ elif st.session_state["etapa"] == 2:
         meta["area_principal"] = c4.number_input("Área Principal (m²)", min_value=1.0, value=float(meta["area_principal"]), step=1.0)
 
         c5, c6 = st.columns(2)
-        meta["valor_compra_venda"] = c5.number_input("Valor Compra & Venda (R$ — opcional)", min_value=0.0, value=float(meta["valor_compra_venda"]), step=10000.0)
-        meta["valor_financiado"] = c6.number_input("Valor Proposto a Financiar (R$ — opcional)", min_value=0.0, value=float(meta["valor_financiado"]), step=10000.0)
+        with c5:
+            cv_init = st.session_state.get("valor_compra_venda_txt", "")
+            if not cv_init and float(meta.get("valor_compra_venda", 0.0)) > 0:
+                cv_init = fmt_moeda_ptbr(meta["valor_compra_venda"]).replace("R$ ", "")
+            cv_txt = st.text_input(
+                "Valor Compra & Venda (R$ — pode colar direto do Habitação/SIOPI)",
+                value=cv_init,
+                placeholder="Ex.: 460.000,00",
+                key="input_cv_ptbr",
+            )
+            st.session_state["valor_compra_venda_txt"] = cv_txt
+            v_cv_num, cv_ok = parse_moeda_ptbr(cv_txt)
+            meta["valor_compra_venda"] = v_cv_num
+            if cv_txt.strip():
+                if cv_ok and v_cv_num > 0:
+                    st.caption(f"✅ Valor lido: **{fmt_moeda_ptbr(v_cv_num)}**")
+                elif not cv_ok:
+                    st.error("⚠️ Formato inválido. Cole como `460.000,00`.")
+
+        with c6:
+            fin_init = st.session_state.get("valor_financiado_txt", "")
+            if not fin_init and float(meta.get("valor_financiado", 0.0)) > 0:
+                fin_init = fmt_moeda_ptbr(meta["valor_financiado"]).replace("R$ ", "")
+            fin_txt = st.text_input(
+                "Valor Proposto a Financiar (R$ — pode colar direto do Habitação/SIOPI)",
+                value=fin_init,
+                placeholder="Ex.: 312.000,00",
+                key="input_fin_ptbr",
+            )
+            st.session_state["valor_financiado_txt"] = fin_txt
+            v_fin_num, fin_ok = parse_moeda_ptbr(fin_txt)
+            meta["valor_financiado"] = v_fin_num
+            if fin_txt.strip():
+                if fin_ok and v_fin_num > 0:
+                    st.caption(f"✅ Valor lido: **{fmt_moeda_ptbr(v_fin_num)}**")
+                elif not fin_ok:
+                    st.error("⚠️ Formato inválido. Cole como `312.000,00`.")
         meta["obs_equacao"] = st.text_input(
             "Observação adicional para a equação no laudo (opcional)",
             value=meta["obs_equacao"],
@@ -1070,7 +1435,7 @@ elif st.session_state["etapa"] == 3:
                 if tem_col_dado:
                     ignorar_desab = st.checkbox("Remover linhas desabilitadas (com '*' na coluna Dado)", value=True, key="wiz_ign_ast")
                     if ignorar_desab:
-                        df_raw = df_raw[~df_raw.iloc[:, 0].astype(str).str.contains("\*", regex=True, na=False)].reset_index(drop=True)
+                        df_raw = df_raw[~df_raw.iloc[:, 0].astype(str).str.contains(r"\*", regex=True, na=False)].reset_index(drop=True)
 
                 opcoes_padrao = [
                     "Dado (Ignorar)", "Endereço", "Complemento", "Bairro", "Informante", "Telefone",
@@ -1624,4 +1989,263 @@ elif st.session_state["etapa"] == 5:
             st.rerun()
         if b_novo.button("➕ Iniciar Novo Cálculo", type="primary", use_container_width=True):
             resetar_novo_calculo()
+            st.rerun()
+
+
+# ==============================================================================
+# MÓDULO DEDICADO — REVISÃO / CONTESTAÇÃO IMPARCIAL DE VALOR
+# ==============================================================================
+elif st.session_state["etapa"] == "revisao":
+    st.header("⚖️ Revisão / Contestação de Valor — Auditoria Imparcial")
+    st.caption(
+        "Análise técnica sem viés (ABNT NBR 14.653-2 + varredura independente na internet em imobiliárias, portais e referências). "
+        "Apenas o **Laudo** e o **Valor Pleiteado pelo Cliente** são obrigatórios."
+    )
+
+    # BLOCO 1: OBRIGATÓRIOS
+    st.subheader("1️⃣ Itens Obrigatórios")
+    ob1, ob2 = st.columns([1.3, 1])
+    with ob1:
+        rev_laudo_pdf = st.file_uploader(
+            "📄 Laudo Original emitido (PDF) *",
+            type=["pdf"],
+            key="rev_up_laudo",
+        )
+    with ob2:
+        pleit_txt = st.text_input(
+            "💰 Valor Pleiteado pelo Cliente (R$) *",
+            value=st.session_state.get("rev_valor_pleiteado_txt", ""),
+            placeholder="Ex.: 480.000,00 (pode colar direto)",
+            key="rev_in_pleiteado",
+        )
+        st.session_state["rev_valor_pleiteado_txt"] = pleit_txt
+        v_pleit, pleit_ok = parse_moeda_ptbr(pleit_txt)
+        st.session_state["rev_valor_pleiteado"] = v_pleit
+        if pleit_txt.strip():
+            if pleit_ok and v_pleit > 0:
+                st.caption(f"✅ Valor pleiteado lido: **{fmt_moeda_ptbr(v_pleit)}**")
+            elif not pleit_ok:
+                st.error("⚠️ Não consegui interpretar este valor. Ex.: `480.000,00`")
+
+    st.divider()
+    # BLOCO 2: OPCIONAIS DO CLIENTE E DO CÁLCULO
+    st.subheader("2️⃣ Materiais Complementares (Todos Opcionais)")
+    op_c1, op_c2 = st.columns(2)
+
+    with op_c1:
+        st.markdown("**🗣️ Argumentos e Amostras do Cliente**")
+        rev_txt_cliente = st.text_area(
+            "Texto do cliente / Justificativa da contestação (opcional)",
+            height=120,
+            placeholder="Cole aqui o texto, e-mail ou justificativa enviada pelo cliente...",
+            key="rev_txt_cli",
+        )
+        rev_carta_arq = st.file_uploader(
+            "Carta de contestação em PDF ou TXT (opcional)",
+            type=["pdf", "txt"],
+            key="rev_carta_cli",
+        )
+        rev_links_cliente = st.text_area(
+            "Amostras e links de anúncios enviados pelo cliente (opcional)",
+            height=110,
+            placeholder="Cole aqui links de anúncios (ZAP, VivaReal, OLX, imobiliárias) ou dados de amostras que o cliente mandou...",
+            key="rev_links_cli",
+        )
+        rev_fotos_cliente = st.file_uploader(
+            "Prints ou fotos enviadas pelo cliente (opcional)",
+            type=["png", "jpg", "jpeg", "webp"],
+            accept_multiple_files=True,
+            key="rev_fotos_cli",
+        )
+
+    with op_c2:
+        st.markdown("**📐 Cálculo Original (AvaliaPro, SisReN ou SisDEA)**")
+        rev_excel_calc = st.file_uploader(
+            "Excel do cálculo (.xlsx / .csv — opcional, ex.: criado pelo AvaliaPro)",
+            type=["xlsx", "xls", "csv"],
+            key="rev_xlsx_calc",
+        )
+        rev_arqs_sis = st.file_uploader(
+            "Arquivos do SisReN / SisDEA (.ren, .dea, gráficos, tabelas, relatórios PDF/PNG — opcional)",
+            type=["ren", "dea", "pdf", "png", "jpg", "jpeg", "txt", "csv", "xlsx"],
+            accept_multiple_files=True,
+            key="rev_arqs_sisren_dea",
+            help="Você pode subir vários arquivos juntos: .ren, .dea, gráficos de aderência/resíduos, relatório estatístico ou tabela de amostras.",
+        )
+        st.info(
+            "🌐 **Garantia de Imparcialidade:** Mesmo que os dados do cliente estejam incompletos ou inadequados (ou que você não envie nenhum anexo opcional), "
+            "o robô fará uma varredura ativa na internet (imobiliárias, portais e referências de mercado) para avaliar se o pedido procede ou não."
+        )
+
+    st.divider()
+    bt_voltar_rev, bt_rodar_rev = st.columns([1, 2.5])
+    if bt_voltar_rev.button("⬅️ Voltar ao Início", use_container_width=True):
+        st.session_state["etapa"] = 0
+        st.rerun()
+
+    if bt_rodar_rev.button("⚖️ ANALISAR CONTESTAÇÃO (IMPARCIAL + VARREDURA WEB)", type="primary", use_container_width=True):
+        if not api_key:
+            st.warning("Informe sua Chave API Gemini na barra lateral esquerda.")
+        elif rev_laudo_pdf is None:
+            st.error("Envie o **Laudo Original (PDF)** — é um dos 2 itens obrigatórios.")
+        elif not pleit_ok or v_pleit <= 0:
+            st.error("Informe um **Valor Pleiteado pelo Cliente** válido — é um dos 2 itens obrigatórios.")
+        else:
+            with st.spinner("Auditando laudo, verificando cálculo, analisando amostras do cliente e fazendo varredura na internet..."):
+                resumos_calc = []
+                midias_calc = []
+                df_calc_encontrado = None
+
+                if rev_excel_calc is not None:
+                    r_x, df_x, m_x = _resumir_arquivo_calculo(rev_excel_calc.name, rev_excel_calc.read())
+                    if r_x:
+                        resumos_calc.append(r_x)
+                    if df_x is not None:
+                        df_calc_encontrado = df_x
+                    if m_x:
+                        midias_calc.append(m_x)
+
+                for arq_s in (rev_arqs_sis or []):
+                    r_s, df_s, m_s = _resumir_arquivo_calculo(arq_s.name, arq_s.read())
+                    if r_s:
+                        resumos_calc.append(r_s)
+                    if df_s is not None and df_calc_encontrado is None:
+                        df_calc_encontrado = df_s
+                    if m_s:
+                        midias_calc.append(m_s)
+
+                fotos_cli_list = [(f.read(), f.type or "image/jpeg") for f in (rev_fotos_cliente or [])]
+                carta_bytes = rev_carta_arq.read() if rev_carta_arq is not None else None
+                carta_nome = rev_carta_arq.name if rev_carta_arq is not None else ""
+
+                try:
+                    res_rev = analisar_revisao_imparcial(
+                        api_key=api_key,
+                        laudo_bytes=rev_laudo_pdf.read(),
+                        laudo_nome=rev_laudo_pdf.name,
+                        valor_pleiteado=v_pleit,
+                        texto_cliente=rev_txt_cliente,
+                        carta_cliente_bytes=carta_bytes,
+                        carta_cliente_nome=carta_nome,
+                        links_amostras_cliente=rev_links_cliente,
+                        fotos_cliente=fotos_cli_list,
+                        resumos_calculo=resumos_calc,
+                        midias_calculo=midias_calc,
+                    )
+                    st.session_state["rev_resultado"] = res_rev
+                    st.session_state["rev_df_calculo"] = df_calc_encontrado
+                except Exception as exc_rev:
+                    st.error(f"Erro ao executar análise de revisão: {exc_rev}")
+
+    # EXIBIÇÃO DO RESULTADO DA REVISÃO
+    if st.session_state.get("rev_resultado"):
+        res_rev = st.session_state["rev_resultado"]
+        d_json = res_rev.get("dados_json") or {}
+        veredito = str(d_json.get("veredito", "")).upper().strip()
+        v_pleit_res = float(st.session_state.get("rev_valor_pleiteado", 0.0))
+        v_laudo_orig = float(d_json.get("valor_laudo_original") or 0.0)
+
+        st.divider()
+        if "PARCIALMENTE" in veredito:
+            st.warning("### ⚠️ VEREDITO IMPARCIAL: PEDIDO PARCIALMENTE PROCEDENTE")
+        elif "IMPROCEDENTE" in veredito:
+            st.error("### ❌ VEREDITO IMPARCIAL: PEDIDO IMPROCEDENTE")
+        elif "PROCEDENTE" in veredito:
+            st.success("### ✅ VEREDITO IMPARCIAL: PEDIDO PROCEDENTE")
+        else:
+            st.info("### ⚖️ PARECER TÉCNICO DE REVISÃO CONCLUÍDO")
+
+        if res_rev.get("aviso_web"):
+            st.warning(res_rev["aviso_web"])
+
+        # Métricas comparativas
+        rm1, rm2, rm3 = st.columns(3)
+        rm1.metric("Valor do Laudo Original", fmt_moeda_ptbr(v_laudo_orig) if v_laudo_orig > 0 else "Ver parecer")
+        rm2.metric("Valor Pleiteado pelo Cliente", fmt_moeda_ptbr(v_pleit_res))
+        if v_laudo_orig > 0 and v_pleit_res > 0:
+            dif_pct = ((v_pleit_res - v_laudo_orig) / v_laudo_orig) * 100.0
+            rm3.metric("Diferença Pleiteada", f"{dif_pct:+.1f}%", fmt_moeda_ptbr(v_pleit_res - v_laudo_orig))
+        else:
+            v_min = float(d_json.get("valor_mercado_estimado_min") or 0.0)
+            v_max = float(d_json.get("valor_mercado_estimado_max") or 0.0)
+            if v_min > 0 and v_max > 0:
+                rm3.metric("Faixa de Mercado (Varredura)", f"{fmt_moeda_ptbr(v_min)} – {fmt_moeda_ptbr(v_max)}")
+            else:
+                rm3.metric("Varredura Web", "Ativa" if res_rev.get("usou_web") else "Offline")
+
+        # Parecer técnico completo
+        st.markdown(res_rev.get("parecer_md", ""))
+
+        # Fontes reais consultadas na web
+        fontes_web = res_rev.get("fontes_web") or []
+        if fontes_web:
+            with st.expander(f"🌐 Fontes consultadas na varredura web ({len(fontes_web)} links)", expanded=False):
+                for fw in fontes_web:
+                    st.markdown(f"- [{fw['titulo']}]({fw['url']})")
+
+        # Download do parecer em texto
+        st.download_button(
+            "⬇️ Baixar Parecer Técnico da Revisão (.txt)",
+            data=res_rev.get("parecer_md", "").encode("utf-8"),
+            file_name=f"Parecer_Revisao_{_sanitizar_nome_arquivo((d_json.get('imovel') or {}).get('endereco') or 'Laudo')}.txt",
+            mime="text/plain",
+        )
+
+        # Pergunta para rodar novo cálculo quando PROCEDENTE ou PARCIALMENTE PROCEDENTE (e opção manual sempre disponível)
+        eh_procedente = ("PROCEDENTE" in veredito) and ("IMPROCEDENTE" not in veredito)
+        st.divider()
+        if eh_procedente:
+            st.success(
+                "💡 **Deseja rodar um novo cálculo agora usando os dados enviados pelo cliente e os novos dados encontrados na varredura web?**"
+            )
+            lbl_novo_calc = "🚀 Sim, rodar Novo Cálculo com os Dados da Revisão"
+            tipo_bt = "primary"
+        else:
+            st.caption("Mesmo com parecer improcedente, você pode abrir uma nova simulação com os dados apurados caso queira fazer uma contraprova:")
+            lbl_novo_calc = "🔄 Abrir Simulação de Contraprova com os Dados da Revisão"
+            tipo_bt = "secondary"
+
+        if st.button(lbl_novo_calc, type=tipo_bt, use_container_width=True):
+            imv = d_json.get("imovel") or {}
+            resetar_novo_calculo()
+            meta = st.session_state["avaliando_meta"]
+            meta["endereco"] = str(imv.get("endereco") or "")
+            meta["cidade"] = str(imv.get("cidade") or "")
+            meta["bairro"] = str(imv.get("bairro") or "")
+            tip_raw = str(imv.get("tipologia") or "Casa").lower()
+            if "apto" in tip_raw or "apart" in tip_raw:
+                meta["tipologia"] = "Apto"
+            elif "lote" in tip_raw or "terr" in tip_raw:
+                meta["tipologia"] = "Lote"
+            elif "comerc" in tip_raw or "sala" in tip_raw or "loja" in tip_raw:
+                meta["tipologia"] = "Comercial"
+            else:
+                meta["tipologia"] = "Casa"
+            try:
+                ar_imv = float(str(imv.get("area_principal") or 100.0).replace(",", "."))
+                if ar_imv > 0:
+                    meta["area_principal"] = ar_imv
+            except Exception:
+                pass
+            meta["valor_compra_venda"] = v_pleit_res
+            st.session_state["valor_compra_venda_txt"] = fmt_moeda_ptbr(v_pleit_res).replace("R$ ", "")
+            st.session_state["modo_avaliando"] = "manual"
+
+            # Monta base unindo cálculo original (se enviado) + amostras sugeridas da revisão (cliente + web)
+            amostras_sug = d_json.get("amostras_sugeridas") or []
+            df_sug = pd.DataFrame(amostras_sug) if amostras_sug else None
+            df_orig_calc = st.session_state.get("rev_df_calculo")
+
+            if df_orig_calc is not None and df_sug is not None and len(df_sug) > 0:
+                df_novo = mesclar_sem_duplicatas(df_orig_calc, df_sug)
+                st.session_state["df_pesquisa"] = df_novo
+                st.session_state["origem_pesquisa"] = "Revisão (Cálculo Original + Cliente + Varredura Web)"
+            elif df_sug is not None and len(df_sug) > 0:
+                st.session_state["df_pesquisa"] = df_sug
+                st.session_state["origem_pesquisa"] = "Revisão (Amostras do Cliente + Varredura Web)"
+            elif df_orig_calc is not None:
+                st.session_state["df_pesquisa"] = df_orig_calc
+                st.session_state["origem_pesquisa"] = "Revisão (Excel do Cálculo Original)"
+
+            st.session_state["etapa"] = 3
             st.rerun()
