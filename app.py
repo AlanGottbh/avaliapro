@@ -6037,57 +6037,84 @@ elif st.session_state["etapa"] == 5:
             df_base_completa=st.session_state["df_pesquisa"],
         )
 
-        # Salvamento automático no Google Drive (se conectado):
-        # 1) Planilha exclusiva do laudo em AvaliaPro_Bases/<Cidade>/Calculos_Laudos/<Endereço>.xlsx
-        # 2) Alimenta a Planilha-Mãe da cidade com a base usada + o próprio avaliando calculado
-        service_save, _ = obter_servico_drive()
-        if service_save is not None and not st.session_state.get("calculo_salvo_drive"):
-            try:
-                _, _, calculos_id, nome_cid_drv = drive_garantir_arvore_cidade(
-                    service_save,
-                    meta.get("cidade") or "Geral",
-                    tipologia=meta.get("tipologia") or "Casa",
-                    regiao=meta.get("regiao") or "",
-                    bairro=meta.get("bairro") or "",
-                )
-                _, ac_laudo = drive_salvar_bytes(service_save, calculos_id, nome_arq_laudo, xlsx_laudo_dedicado)
+        # ==============================================================
+        # FINALIZAÇÃO MANUAL DO CÁLCULO (SÓ GRAVA NO DRIVE QUANDO CLICAR)
+        # ==============================================================
+        st.divider()
+        st.subheader("🏁 Finalizar Cálculo e Salvar Versão Oficial no Google Drive")
+        service_save, err_save_drv = obter_servico_drive()
 
-                # Monta linha do imóvel avaliado para alimentar também a Planilha-Mãe
-                df_feed = st.session_state["df_pesquisa"].copy()
-                if av_p and meta.get("endereco"):
-                    linha_av = {
-                        "Endereço": meta.get("endereco", ""),
-                        "Complemento": meta.get("tipologia", ""),
-                        "Bairro": meta.get("bairro", ""),
-                        "Informante": "Último Cálculo AvaliaPro",
-                        "Telefone": "",
-                        st.session_state["ultimo_col_y"]: round(float(av_p["vu_mediana"]), 2),
-                    }
-                    for v_k, v_val in st.session_state["av_valores_vars"].items():
-                        if v_k != "AREA_PRINCIPAL":
-                            linha_av[v_k] = v_val
-                    df_feed = mesclar_sem_duplicatas(df_feed, pd.DataFrame([linha_av]))
-
-                nm_mae, _, tot_mae, ac_mae = drive_alimentar_planilha_mae(
-                    service_save,
-                    meta.get("cidade") or "Geral",
-                    meta["tipologia"],
-                    df_feed,
-                    origem_tag="Último Cálculo",
-                    regiao=meta.get("regiao") or "",
-                    bairro=meta.get("bairro") or "",
-                )
-                st.session_state["calculo_salvo_drive"] = True
-                st.session_state["info_salvamento_drive"] = (
-                    f"☁️ **Salvo automaticamente no Google Drive:**  \n"
-                    f"• Planilha do laudo: `{PASTA_DRIVE_PADRAO}/{nome_cid_drv}/{PASTA_CALCULOS_LAUDOS}/{nome_arq_laudo}` ({ac_laudo})  \n"
-                    f"• Planilha-Mãe alimentada: `{PASTA_DRIVE_PADRAO}/{nome_cid_drv}/{nm_mae}` ({ac_mae} — **{tot_mae}** amostras)"
-                )
-            except Exception as exc_drv:
-                st.warning(f"Não foi possível salvar automaticamente no Drive: {exc_drv}")
-
-        if st.session_state.get("info_salvamento_drive"):
+        if st.session_state.get("calculo_salvo_drive") and st.session_state.get("info_salvamento_drive"):
             st.success(st.session_state["info_salvamento_drive"])
+        else:
+            st.info(
+                "📝 **Modo rascunho (ainda não gravado no Drive):** você pode testar quantas combinações de variáveis e dados quiser sem gerar versões extras. "
+                "Quando este for o **cálculo final**, clique no botão abaixo para gravar o Excel do laudo na pasta e registrar o dado do último cálculo na Planilha-Mãe."
+            )
+
+        if service_save is None:
+            st.caption(f"☁️ Google Drive não conectado no momento ({err_save_drv}). Você ainda pode baixar as planilhas manualmente abaixo.")
+        else:
+            gravar_ultimo_calc = st.checkbox(
+                "Incluir também o imóvel avaliado como dado do 'Último Cálculo' na Planilha-Mãe",
+                value=True,
+                key="e5_chk_gravar_ultimo",
+            )
+            lbl_btn_fin = (
+                "🔄 Atualizar Versão Final Salva no Drive"
+                if st.session_state.get("calculo_salvo_drive")
+                else "✅ Finalizar Cálculo e Salvar no Drive (Excel na Pasta + Último Cálculo)"
+            )
+            if st.button(lbl_btn_fin, type="primary", use_container_width=True, key="e5_btn_finalizar_drive"):
+                with st.spinner("Gravando planilha oficial do laudo e atualizando a Planilha-Mãe no Google Drive..."):
+                    try:
+                        _, _, calculos_id, nome_cid_drv = drive_garantir_arvore_cidade(
+                            service_save,
+                            meta.get("cidade") or "Geral",
+                            tipologia=meta.get("tipologia") or "Casa",
+                            regiao=meta.get("regiao") or "",
+                            bairro=meta.get("bairro") or "",
+                        )
+                        _, ac_laudo = drive_salvar_bytes(service_save, calculos_id, nome_arq_laudo, xlsx_laudo_dedicado)
+
+                        msg_mae_fin = ""
+                        if gravar_ultimo_calc:
+                            df_feed = st.session_state["df_pesquisa"].copy()
+                            if av_p and meta.get("endereco"):
+                                linha_av = {
+                                    "Habilitado": True,
+                                    "Endereço": meta.get("endereco", ""),
+                                    "Complemento": meta.get("tipologia", ""),
+                                    "Bairro": meta.get("bairro", ""),
+                                    "Informante": "Último Cálculo AvaliaPro",
+                                    "Telefone": "",
+                                    st.session_state["ultimo_col_y"]: round(float(av_p["vu_mediana"]), 2),
+                                }
+                                for v_k, v_val in st.session_state["av_valores_vars"].items():
+                                    if v_k != "AREA_PRINCIPAL":
+                                        linha_av[v_k] = v_val
+                                df_feed = mesclar_sem_duplicatas(df_feed, pd.DataFrame([linha_av]))
+
+                            nm_mae, _, tot_mae, ac_mae = drive_alimentar_planilha_mae(
+                                service_save,
+                                meta.get("cidade") or "Geral",
+                                meta["tipologia"],
+                                df_feed,
+                                origem_tag="Último Cálculo",
+                                regiao=meta.get("regiao") or "",
+                                bairro=meta.get("bairro") or "",
+                            )
+                            msg_mae_fin = f"  \n• Planilha-Mãe alimentada com o Último Cálculo: `{PASTA_DRIVE_PADRAO}/{nome_cid_drv}/{nm_mae}` ({ac_mae} — **{tot_mae}** amostras)"
+
+                        st.session_state["calculo_salvo_drive"] = True
+                        st.session_state["info_salvamento_drive"] = (
+                            f"✅ **Cálculo finalizado e salvo no Google Drive:**  \n"
+                            f"• Planilha do laudo: `{PASTA_DRIVE_PADRAO}/{nome_cid_drv}/{PASTA_CALCULOS_LAUDOS}/{nome_arq_laudo}` ({ac_laudo})"
+                            + msg_mae_fin
+                        )
+                        st.rerun()
+                    except Exception as exc_drv:
+                        st.error(f"Não foi possível salvar no Drive: {exc_drv}")
 
         # Downloads e Salvamento
         st.divider()
