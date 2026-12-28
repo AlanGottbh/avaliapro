@@ -1735,6 +1735,204 @@ TAREFA OBRIGATÓRIA:
     return {"texto_md": texto, "fontes": fontes, "usou_web": usou_web, "aviso": aviso}
 
 
+def estimar_referencia_local_amostra(df_base, meta, av_valores, col_y):
+    """
+    Calcula imediatamente uma estimativa de referência a partir dos imóveis mais assemelhados
+    da própria base ativa (mesmo bairro/padrão/faixa de área ±35%), servindo tanto como
+    trava de sanidade contra explosões matemáticas (ex.: 1/y) quanto como referência instantânea.
+    """
+    if df_base is None or len(df_base) == 0 or not col_y or col_y not in df_base.columns:
+        return None
+    df = df_base.copy()
+    vu = _normalizar_num_ptbr(df[col_y])
+    df["_vu_ref"] = vu
+    df = df[df["_vu_ref"].notna() & (df["_vu_ref"] > 0)].copy()
+    if len(df) == 0:
+        return None
+
+    area_av = float(meta.get("area_principal") or 0.0)
+    bai_av = _norm_cmp_texto(meta.get("bairro") or "")
+    av_vals = av_valores or {}
+
+    # Extrai padrão do avaliando se disponível
+    pad_av = None
+    for k, v in av_vals.items():
+        if "PADR" in str(k).upper() and v is not None:
+            pad_av = float(v)
+            break
+
+    col_area = next(
+        (c for c in df.columns if any(k in c.upper() for k in ("ÁREA PRIV", "AREA PRIV", "ÁREA TOTAL", "AREA TOTAL")) and "TERR" not in c.upper() and "RELA" not in c.upper()),
+        None,
+    )
+    col_pad = next((c for c in df.columns if "PADR" in c.upper()), None)
+    col_bai = next((c for c in df.columns if c.upper() == "BAIRRO"), None)
+
+    # Calcula distância de similaridade por linha
+    dist = pd.Series(0.0, index=df.index)
+    if col_pad and pad_av is not None:
+        s_pad = _normalizar_num_ptbr(df[col_pad])
+        dist += (s_pad.fillna(pad_av) - pad_av).abs() * 3.0
+    if col_area and area_av > 0:
+        s_ar = _normalizar_num_ptbr(df[col_area])
+        rel_ar = ((s_ar.fillna(area_av) - area_av).abs() / max(area_av, 1.0)).clip(0, 3.0)
+        dist += rel_ar * 2.0
+    if col_bai and bai_av:
+        m_bai = df[col_bai].apply(_norm_cmp_texto) == bai_av
+        dist += np.where(m_bai, 0.0, 1.2)
+
+    df["_sim_dist"] = dist
+    df_top = df.sort_values("_sim_dist").head(min(10, max(5, len(df) // 3)))
+    vu_vals = df_top["_vu_ref"].values.astype(float)
+    vu_med = float(np.median(vu_vals))
+    vu_min = float(np.percentile(vu_vals, 20))
+    vu_max = float(np.percentile(vu_vals, 80))
+
+    return {
+        "fonte": f"Base Local ({len(df_top)} imóveis mais assemelhados)",
+        "n_comp": int(len(df_top)),
+        "vu_min": round(vu_min, 2),
+        "vu_medio": round(vu_med, 2),
+        "vu_max": round(vu_max, 2),
+        "valor_total_min": round(vu_min * area_av, 2) if area_av > 0 else 0.0,
+        "valor_total_medio": round(vu_med * area_av, 2) if area_av > 0 else 0.0,
+        "valor_total_max": round(vu_max * area_av, 2) if area_av > 0 else 0.0,
+    }
+
+
+def estimar_valor_mercado_regional_web(api_key, meta, av_valores=None):
+    """
+    Consulta anúncios reais de imóveis assemelhados na região via Gemini + Google Search
+    para gerar uma Estimativa Independente de Mercado Regional (R$/m² e Valor Total)
+    e compará-la ao valor do cálculo estatístico.
+    """
+    area = float(meta.get("area_principal") or 100.0)
+    cidade = str(meta.get("cidade") or "").strip()
+    bairro = str(meta.get("bairro") or "").strip()
+    tipologia = str(meta.get("tipologia") or "Casa").strip()
+    local = " — ".join([x for x in [bairro, cidade] if x]) or "região informada"
+
+    # Monta resumo legível das características do imóvel avaliando
+    caracs = []
+    for k, v in (av_valores or {}).items():
+        if k != "AREA_PRINCIPAL" and v is not None:
+            caracs.append(_explicar_indice_variavel(k, float(v)))
+    caracs_str = ", ".join(caracs) if caracs else "padrão normal"
+
+    prompt_mkt = f"""
+Você é um Perito Avaliador de Imóveis (ABNT NBR 14.653-2 / CAIXA).
+Faça uma **CONSULTA INDEPENDENTE DE MERCADO NA INTERNET (Google Search)** buscando imóveis reais à venda ASSEMELHADOS ao avaliando abaixo na mesma região/bairro (e bairros vizinhos equivalentes se necessário), em imobiliárias locais e portais (ZAP, VivaReal, OLX, Imovelweb, Chaves na Mão).
+
+IMÓVEL AVALIANDO:
+- Tipologia: {tipologia}
+- Endereço / Bairro / Cidade: {meta.get('endereco') or ''} — {local}
+- Área Principal: {area:.2f} m²
+- Características: {caracs_str}
+
+REGRAS ESTRITAS:
+1. Busque de 5 a 10 anúncios reais assemelhados (mesma tipologia, faixa de área próxima a {area:.0f} m² e padrão compatível).
+2. Aplique mentalmente um fator de elasticidade de oferta prudente (~5% a 10% sobre anúncios de oferta) para estimar o **valor provável de mercado** (R$/m² e Valor Total para {area:.2f} m²).
+3. Retorne SOMENTE um bloco JSON válido delimitado por ```json e ``` no formato exato:
+```json
+{{
+  "vu_mercado_min": 0.0,
+  "vu_mercado_medio": 0.0,
+  "vu_mercado_max": 0.0,
+  "valor_total_mercado_min": 0.0,
+  "valor_total_mercado_medio": 0.0,
+  "valor_total_mercado_max": 0.0,
+  "resumo_tecnico": "Resumo objetivo (2 a 4 linhas) explicando a faixa de R$/m² encontrada nos anúncios assemelhados da região.",
+  "assemelhados": [
+    {{
+      "Bairro / Referência": "",
+      "Tipologia": "{tipologia}",
+      "Área (m²)": 0.0,
+      "Valor Anúncio (R$)": 0.0,
+      "R$/m²": 0.0,
+      "Fonte / Imobiliária": ""
+    }}
+  ]
+}}
+```
+"""
+    resp, mod_usado, usou_web, aviso = _chamar_gemini_inteligente(
+        api_key=api_key,
+        contents=prompt_mkt,
+        tipo_tarefa="profundo",
+        usar_web=True,
+        temperature=0.15,
+    )
+    txt = getattr(resp, "text", "") or ""
+    dados = _extrair_json_bloco(txt)
+
+    fontes = []
+    try:
+        cand = resp.candidates[0]
+        gm = getattr(cand, "grounding_metadata", None)
+        chunks = getattr(gm, "grounding_chunks", None) or []
+        vistos = set()
+        for ch in chunks:
+            web = getattr(ch, "web", None)
+            if web:
+                uri = getattr(web, "uri", "")
+                title = getattr(web, "title", "") or uri
+                if uri and uri not in vistos:
+                    vistos.add(uri)
+                    fontes.append({"titulo": title, "url": uri})
+    except Exception:
+        pass
+
+    assem = dados.get("assemelhados") or []
+    vu_med = _parse_float_seguro(dados.get("vu_mercado_medio")) or 0.0
+    vu_min = _parse_float_seguro(dados.get("vu_mercado_min")) or 0.0
+    vu_max = _parse_float_seguro(dados.get("vu_mercado_max")) or 0.0
+
+    # Se o JSON veio com assemelhados mas sem vu_medio, calcula a mediana diretamente
+    if vu_med <= 0 and assem:
+        vus_a = []
+        for it in assem:
+            v_u = _parse_float_seguro(it.get("R$/m²"))
+            if v_u and v_u > 0:
+                vus_a.append(v_u)
+            else:
+                vt_i = _parse_float_seguro(it.get("Valor Anúncio (R$)"))
+                ar_i = _parse_float_seguro(it.get("Área (m²)"))
+                if vt_i and ar_i and ar_i > 0:
+                    vus_a.append(vt_i / ar_i)
+        if vus_a:
+            vu_med = round(float(np.median(vus_a)) * 0.95, 2)  # Fator oferta 5%
+            vu_min = round(float(np.min(vus_a)) * 0.92, 2)
+            vu_max = round(float(np.max(vus_a)) * 0.98, 2)
+
+    v_tot_med = _parse_float_seguro(dados.get("valor_total_mercado_medio")) or (round(vu_med * area, 2) if vu_med > 0 else 0.0)
+    v_tot_min = _parse_float_seguro(dados.get("valor_total_mercado_min")) or (round(vu_min * area, 2) if vu_min > 0 else 0.0)
+    v_tot_max = _parse_float_seguro(dados.get("valor_total_mercado_max")) or (round(vu_max * area, 2) if vu_max > 0 else 0.0)
+
+    # Garante coerência se valor_total_mercado_medio divergir grosseiramente de vu_med * area
+    if vu_med > 0 and area > 0 and (v_tot_med <= 0 or abs(v_tot_med - vu_med * area) / (vu_med * area) > 0.25):
+        v_tot_med = round(vu_med * area, 2)
+        if vu_min > 0:
+            v_tot_min = round(vu_min * area, 2)
+        if vu_max > 0:
+            v_tot_max = round(vu_max * area, 2)
+
+    return {
+        "sucesso": vu_med > 0,
+        "vu_min": round(vu_min, 2),
+        "vu_medio": round(vu_med, 2),
+        "vu_max": round(vu_max, 2),
+        "valor_total_min": round(v_tot_min, 2),
+        "valor_total_medio": round(v_tot_med, 2),
+        "valor_total_max": round(v_tot_max, 2),
+        "resumo_tecnico": str(dados.get("resumo_tecnico") or "").strip(),
+        "assemelhados": assem,
+        "fontes": fontes,
+        "usou_web": usou_web,
+        "modelo": mod_usado,
+        "aviso": aviso,
+    }
+
+
 # ==============================================================================
 # CONECTOR GOOGLE DRIVE (OAUTH 2.0 COM ESCOLHA DE CONTA + FALLBACK SERVICE ACCOUNT)
 # ==============================================================================
@@ -2128,12 +2326,13 @@ def _inv_transf_y_sisren(yhat, transf_y):
     return y
 
 
-def _escolher_melhor_transf_sisren(df_clean, vars_x, col_y, sig_limite=20.0):
+def _escolher_melhor_transf_sisren(df_clean, vars_x, col_y, sig_limite=9.9, avaliando=None, vu_ref_mercado=None):
     """
     Busca de transformações fiel ao SisReN (x, ln(x), 1/x, x² para X; ln(y), y, 1/y para Y)
     em álgebra matricial vetorizada, priorizando:
-      1) Enquadramento na NBR 14.653-2 (Grau III <= 9,9% > Meta > Geral <= 29,9%);
-      2) Maior Coeficiente de Determinação (R² / R² ajustado), exatamente como o SisReN.
+      1) Estabilidade da projeção (rejeita explosões matemáticas como 1/y fora da faixa de mercado);
+      2) Enquadramento rigoroso na NBR 14.653-2 (TODAS as variáveis <= 9,9% Grau III > Meta > <= 29,9%);
+      3) Maior R² ajustado / correlação (com leve preferência por ln(y) em empate por ser o padrão multiplicativo estável do SisReN).
     """
     from scipy import stats as sp_stats
 
@@ -2144,6 +2343,10 @@ def _escolher_melhor_transf_sisren(df_clean, vars_x, col_y, sig_limite=20.0):
     if dof <= 1:
         return None
 
+    y_min_obs = float(np.min(y_raw))
+    y_max_obs = float(np.max(y_raw))
+    ref_vu = float(vu_ref_mercado) if (vu_ref_mercado and vu_ref_mercado > 0) else float(np.median(y_raw))
+
     ty_opts = []
     for ty in ("ln(y)", "y", "1/y"):
         yv = _aplicar_transf_sisren(y_raw, ty)
@@ -2153,13 +2356,21 @@ def _escolher_melhor_transf_sisren(df_clean, vars_x, col_y, sig_limite=20.0):
         return None
 
     tx_opts = {}
+    av_vals_list = []
+    tem_av = bool(avaliando)
     for v in vars_x:
         xv = df_clean[v].values.astype(float)
+        av_v = float(avaliando.get(v, float(np.median(xv)))) if tem_av else float(np.median(xv))
+        av_vals_list.append(av_v)
         opts = []
         for tx in ("ln(x)", "x", "1/x", "x²"):
             tv = _aplicar_transf_sisren(xv, tx)
-            if tv is not None and np.all(np.isfinite(tv)) and np.std(tv) > 1e-10:
-                opts.append((tx, tv))
+            av_t = _aplicar_transf_sisren([av_v], tx)
+            if (
+                tv is not None and np.all(np.isfinite(tv)) and np.std(tv) > 1e-10
+                and av_t is not None and np.isfinite(av_t[0])
+            ):
+                opts.append((tx, tv, float(av_t[0])))
         if not opts:
             return None
         tx_opts[v] = opts
@@ -2171,7 +2382,10 @@ def _escolher_melhor_transf_sisren(df_clean, vars_x, col_y, sig_limite=20.0):
     ones = np.ones(n)
     best = None
 
-    def _eval_fast(ty, yv, tx_names, cols_arr):
+    def _eval_fast(ty, yv, combo):
+        tx_names = [c[0] for c in combo]
+        cols_arr = [c[1] for c in combo]
+        av_t_vec = np.array([1.0] + [c[2] for c in combo], dtype=float)
         Xmat = np.column_stack([ones] + cols_arr)
         try:
             xtx = Xmat.T @ Xmat
@@ -2193,11 +2407,40 @@ def _escolher_melhor_transf_sisren(df_clean, vars_x, col_y, sig_limite=20.0):
             tvals = beta[1:] / se[1:]
             pvals_pct = 2.0 * (1.0 - sp_stats.t.cdf(np.abs(tvals), df=dof)) * 100.0
             max_sig = float(np.max(pvals_pct))
+
+            # Checa estabilidade da projeção no avaliando (evita explosões de 1/y ou variações de 100%)
+            y_av_hat = float(np.dot(av_t_vec, beta))
+            if ty == "1/y" and y_av_hat <= 1e-7:
+                return None
+            vu_av = float(_inv_transf_y_sisren(y_av_hat, ty))
+            if not np.isfinite(vu_av) or vu_av <= 0:
+                return None
+
+            # Limites plausíveis: não pode explodir para fora de [0.35*min, 2.2*max] nem divergir > 55% da ref
+            proj_estavel = 1
+            if vu_av < y_min_obs * 0.45 or vu_av > y_max_obs * 1.85:
+                proj_estavel = 0
+            elif ref_vu > 0 and abs(vu_av - ref_vu) / ref_vu > 0.55:
+                proj_estavel = 0
+
+            # R² na escala original (permite comparar justamente ln(y) vs y vs 1/y)
+            y_pred_orig = _inv_transf_y_sisren(yhat, ty)
+            if not np.all(np.isfinite(y_pred_orig)):
+                return None
+            ss_res_o = float(np.sum((y_raw - y_pred_orig) ** 2))
+            ss_tot_o = float(np.sum((y_raw - np.mean(y_raw)) ** 2))
+            r2_orig = max(0.0, 1.0 - ss_res_o / ss_tot_o) if ss_tot_o > 1e-12 else 0.0
+
+            # Bônus leve de estabilidade para ln(y) e y sobre 1/y
+            bonus_ty = 0.008 if ty == "ln(y)" else (0.004 if ty == "y" else 0.0)
+            r2_comb = 0.65 * r2 + 0.35 * r2_orig + bonus_ty
+
             rank_key = (
+                proj_estavel,
                 1 if max_sig <= 9.9 else 0,
                 1 if max_sig <= sig_limite else 0,
                 1 if max_sig <= 29.9 else 0,
-                round(r2, 5) if max_sig <= 29.9 else round(r2 - (max_sig - 29.9) * 0.004, 5),
+                round(r2_comb, 5) if max_sig <= 29.9 else round(r2_comb - (max_sig - 29.9) * 0.005, 5),
                 -max_sig,
             )
             return (rank_key, ty, dict(zip(vars_x, tx_names)), r2, max_sig)
@@ -2208,7 +2451,7 @@ def _escolher_melhor_transf_sisren(df_clean, vars_x, col_y, sig_limite=20.0):
         lists_x = [tx_opts[v] for v in vars_x]
         for ty, yv in ty_opts:
             for combo in itertools.product(*lists_x):
-                ev = _eval_fast(ty, yv, [c[0] for c in combo], [c[1] for c in combo])
+                ev = _eval_fast(ty, yv, combo)
                 if ev is not None and (best is None or ev[0] > best[0]):
                     best = ev
     else:
@@ -2222,7 +2465,7 @@ def _escolher_melhor_transf_sisren(df_clean, vars_x, col_y, sig_limite=20.0):
                         for cand_opt in tx_opts[v]:
                             trial = list(cur)
                             trial[idx_v] = cand_opt
-                            ev = _eval_fast(ty, yv, [c[0] for c in trial], [c[1] for c in trial])
+                            ev = _eval_fast(ty, yv, trial)
                             if ev is not None and (best_local is None or ev[0] > best_local[0][0]):
                                 best_local = (ev, cand_opt)
                         if best_local is not None and best_local[1][0] != cur[idx_v][0]:
@@ -2235,7 +2478,7 @@ def _escolher_melhor_transf_sisren(df_clean, vars_x, col_y, sig_limite=20.0):
     return best
 
 
-def _construir_resultado_sisren(df_base, vars_x, col_y, avaliando=None, modo="SisReN", transf_forcada=None, sig_limite=20.0):
+def _construir_resultado_sisren(df_base, vars_x, col_y, avaliando=None, modo="SisReN", transf_forcada=None, sig_limite=9.9, vu_ref_mercado=None):
     """
     Ajusta o modelo estatístico completo com statsmodels seguindo exatamente o SisReN
     (x, ln(x), 1/x, x² em X; ln(y), y, 1/y em Y) e devolve o dicionário padronizado
@@ -2291,7 +2534,9 @@ def _construir_resultado_sisren(df_base, vars_x, col_y, avaliando=None, modo="Si
     if transf_forcada is not None:
         ty, tx_map = transf_forcada
     else:
-        best_t = _escolher_melhor_transf_sisren(df_clean, vars_x, col_y, sig_limite=sig_limite)
+        best_t = _escolher_melhor_transf_sisren(
+            df_clean, vars_x, col_y, sig_limite=sig_limite, avaliando=avaliando, vu_ref_mercado=vu_ref_mercado
+        )
         if best_t is None:
             return {"sucesso": False, "erro": "TRANSFORMACAO_INVALIDA", "micro": micro}
         _, ty, tx_map, _, _ = best_t
@@ -2353,7 +2598,7 @@ def _construir_resultado_sisren(df_base, vars_x, col_y, avaliando=None, modo="Si
     except Exception:
         dw_val = 2.0
 
-    g_reg = "Grau III" if max_sig_pct <= 10.0 else ("Grau II" if max_sig_pct <= 20.0 else ("Grau I" if max_sig_pct <= 30.0 else "Fora NBR"))
+    g_reg = "Grau III" if max_sig_pct <= 9.9 else ("Grau II" if max_sig_pct <= 20.0 else ("Grau I" if max_sig_pct <= 29.9 else "Fora NBR"))
     g_dados = "Grau III" if n_val >= n_min_g3 else ("Grau II" if n_val >= n_min_g2 else "Grau I")
 
     av_pred = None
@@ -2446,9 +2691,12 @@ def _construir_resultado_sisren(df_base, vars_x, col_y, avaliando=None, modo="Si
     }
 
 
-def _pontuar_modelo_nbr(res, n_dados_desab=0, sig_limite=30.0):
+def _pontuar_modelo_nbr(res, n_dados_desab=0, sig_limite=9.9, vu_ref_mercado=None):
     """
-    Calcula pontuação técnica aderente à ABNT NBR 14.653-2 + SisReN para ranquear modelos.
+    Calcula pontuação técnica aderente à ABNT NBR 14.653-2 + SisReN:
+      - Prioridade absoluta para TODAS as variáveis <= 9,9% (Grau III);
+      - Penaliza modelos cuja projeção fuja muito da referência de mercado regional (evita oscilações de 100%);
+      - Recompensa alto R² ajustado, baixa amplitude IC 80%, baixo FIV e amostragem Grau III.
     """
     venc = res["vencedor"]
     diag = res["diagnosticos"]
@@ -2457,6 +2705,7 @@ def _pontuar_modelo_nbr(res, n_dados_desab=0, sig_limite=30.0):
     sig_max = float(venc.get("max_sig_pct", 100.0))
     fiv_max = float(diag.get("max_vif", 99.0))
     r2_adj = float(venc.get("r2_adj", 0.0))
+    r2_orig = float(venc.get("r2_orig", r2_adj))
     ic_amp = float(av_p.get("amplitude_ic80_pct", 99.0)) if av_p else 99.0
     shapiro_p = diag.get("shapiro_p")
     bp_p = diag.get("bp_p")
@@ -2465,18 +2714,20 @@ def _pontuar_modelo_nbr(res, n_dados_desab=0, sig_limite=30.0):
     k = len(res["vars_ativas"])
 
     score = 0.0
+    # 1. Significância — prioridade máxima para <= 9,9% (Grau III)
     if sig_max <= 9.9:
-        score += 50.0
+        score += 65.0
     elif sig_max <= 20.0:
-        score += 32.0
+        score += 22.0
     elif sig_max <= 29.9:
-        score += 15.0
+        score += 8.0
     else:
-        score -= 90.0 + min(50.0, (sig_max - 30.0) * 0.6)
+        score -= 100.0 + min(50.0, (sig_max - 30.0) * 0.6)
 
     if sig_max <= sig_limite:
-        score += 12.0
+        score += 15.0
 
+    # 2. Precisão — Amplitude IC 80%
     if ic_amp <= 30.0:
         score += 25.0
     elif ic_amp <= 40.0:
@@ -2486,15 +2737,33 @@ def _pontuar_modelo_nbr(res, n_dados_desab=0, sig_limite=30.0):
     else:
         score -= 15.0
 
+    # 3. Multicolinearidade
     if fiv_max < 5.0:
         score += 15.0
     elif fiv_max < 10.0:
         score += 4.0
     else:
-        score -= 35.0
+        score -= 40.0
 
-    score += max(0.0, min(1.0, r2_adj)) * 45.0
+    # 4. Poder explicativo (combina R² ajustado + R² na escala original)
+    score += max(0.0, min(1.0, 0.7 * r2_adj + 0.3 * r2_orig)) * 45.0
 
+    # 5. Estabilidade da transformação e aderência à referência regional (evita oscilações de 100%!)
+    if venc.get("transf_y") == "ln(y)":
+        score += 3.0
+    elif venc.get("transf_y") == "1/y":
+        score -= 4.0
+
+    if vu_ref_mercado and vu_ref_mercado > 0 and av_p and av_p.get("vu_mediana"):
+        desv_mkt = abs(float(av_p["vu_mediana"]) - float(vu_ref_mercado)) / float(vu_ref_mercado)
+        if desv_mkt > 0.45:
+            score -= 55.0
+        elif desv_mkt > 0.25:
+            score -= 18.0
+        elif desv_mkt <= 0.12:
+            score += 6.0
+
+    # 6. Amostragem e pressupostos
     if n_val >= 6 * (k + 1):
         score += 8.0
     elif n_val >= 4 * (k + 1):
@@ -2505,14 +2774,14 @@ def _pontuar_modelo_nbr(res, n_dados_desab=0, sig_limite=30.0):
     if bp_p is not None and bp_p > 0.05:
         score += 4.0
 
-    score += min(k, 5) * 1.4
-    score -= n_dados_desab * 0.12
-    score -= n_extrap * 3.5
+    score += min(k, 5) * 1.5
+    score -= n_dados_desab * 0.10
+    score -= n_extrap * 3.0
 
     return round(score, 2)
 
 
-def _enquadramento_nbr(res, sig_limite=30.0):
+def _enquadramento_nbr(res, sig_limite=9.9):
     """Retorna (atende_norma_geral, atende_meta_escolhida, motivos_reprovacao)."""
     venc = res["vencedor"]
     diag = res["diagnosticos"]
@@ -2559,23 +2828,29 @@ def _podar_dados_para_eficiencia(
     max_desab=14,
     sig_limite=9.9,
     max_testes_por_passo=8,
+    vu_ref_mercado=None,
 ):
     """
-    Poda rápida híbrida (DFBETA na variável de pior significância + |Resíduo Studentizado| + Cook)
-    sem trava artificial de penalidade, permitindo até 35% da amostra (respeitando n >= 3*(k+1)).
+    Motor Bidirecional de Habilitação/Desabilitação de Dados (Backward + Forward):
+      - Testa trajetórias partindo tanto de `ln(y)` (padrão SisReN multiplicativo) quanto da
+        transformação inicial (ex.: `y` linear), para nunca ficar preso em `y` linear;
+      - Em cada passo, avalia Top 4 |DFBETA| na variável de pior significância + Top 4 |Resíduo| + Top 2 Cook
+        para desabilitar o dado que MAIS derruba a significância abaixo de 9,9% e eleva R² ajustado;
+      - Passo Forward (REABILITAÇÃO): nos melhores pontos, testa reabilitar cada dado desabilitado —
+        se o dado puder voltar mantendo todas as variáveis <= 9,9% sem perder R² relevante, reabilita!
     """
     import statsmodels.api as sm
 
     venc_ini = res_inicial["vencedor"]
-    ty_cur = venc_ini.get("transf_y", "ln(y)")
-    tx_cur = dict(venc_ini.get("transf_x") or {v: "x" for v in comb})
+    ty_ini = venc_ini.get("transf_y", "ln(y)")
+    tx_ini = dict(venc_ini.get("transf_x") or {v: "x" for v in comb})
 
     df_num = df_inicial.copy()
     for c in comb + [col_y]:
         df_num[c] = _normalizar_num_ptbr(df_num[c])
-    df_sub = df_num.dropna(subset=comb + [col_y]).copy()
+    df_full_clean = df_num.dropna(subset=comb + [col_y]).copy()
 
-    n_ini = len(df_sub)
+    n_ini = len(df_full_clean)
     k = len(comb)
     n_min_abs = 3 * (k + 1)
     lim_rem = min(int(max_desab), max(1, int(n_ini * 0.35)), max(0, n_ini - n_min_abs))
@@ -2596,143 +2871,187 @@ def _podar_dados_para_eficiencia(
         y_s = pd.Series(y_a, index=d_cur.index)
         return sm.OLS(y_s, X_f).fit()
 
-    removidos = []
-    checkpoints = []
+    # Monta até 2 trajetórias iniciais: (1) transformação inicial, (2) ln(y) multiplicativo se inicial não for ln(y)
+    trajetorias = [(ty_ini, tx_ini)]
+    if ty_ini != "ln(y)":
+        tx_ln = {v: ("ln(x)" if _aplicar_transf_sisren(df_full_clean[v].values, "ln(x)") is not None else "x") for v in comb}
+        if _aplicar_transf_sisren(df_full_clean[col_y].values, "ln(y)") is not None:
+            trajetorias.append(("ln(y)", tx_ln))
 
-    for passo in range(lim_rem):
-        if len(df_sub) - 1 < n_min_abs:
-            break
+    todos_checkpoints = []
 
-        if passo > 0 and passo % 4 == 0:
-            bt = _escolher_melhor_transf_sisren(df_sub, comb, col_y, sig_limite=sig_limite)
-            if bt is not None:
-                _, ty_cur, tx_cur, _, _ = bt
+    for ty_start, tx_start in trajetorias:
+        df_sub = df_full_clean.copy()
+        ty_cur = ty_start
+        tx_cur = dict(tx_start)
+        removidos = []
 
-        m_cur = _fit_ols_fast(df_sub, ty_cur, tx_cur)
-        if m_cur is None:
-            break
+        for passo in range(lim_rem):
+            if len(df_sub) - 1 < n_min_abs:
+                break
 
-        pvals = {v: float(m_cur.pvalues[v]) * 100.0 for v in comb}
-        var_pior = max(pvals, key=pvals.get)
-        max_sig_cur = pvals[var_pior]
-        r2a_cur = float(m_cur.rsquared_adj)
+            if passo > 0 and passo % 4 == 0:
+                bt = _escolher_melhor_transf_sisren(
+                    df_sub, comb, col_y, sig_limite=sig_limite, avaliando=av_sub, vu_ref_mercado=vu_ref_mercado
+                )
+                if bt is not None:
+                    _, ty_cur, tx_cur, _, _ = bt
 
-        try:
-            infl = m_cur.get_influence()
-            rs = np.asarray(infl.resid_studentized_internal, dtype=float)
-            cooks = np.asarray(infl.cooks_distance[0], dtype=float)
-            dfbetas = np.asarray(infl.dfbetas, dtype=float)
-        except Exception:
-            break
+            m_cur = _fit_ols_fast(df_sub, ty_cur, tx_cur)
+            if m_cur is None:
+                break
 
-        if max_sig_cur <= min(9.9, sig_limite) and r2a_cur >= 0.92 and float(np.max(np.abs(rs))) < 1.80:
-            break
+            pvals = {v: float(m_cur.pvalues[v]) * 100.0 for v in comb}
+            var_pior = max(pvals, key=pvals.get)
+            max_sig_cur = pvals[var_pior]
+            r2a_cur = float(m_cur.rsquared_adj)
 
-        pos_cands = []
-        motivos_pos = {}
-        exog_names = list(m_cur.model.exog_names)
-        if var_pior in exog_names and dfbetas.shape[0] == len(df_sub):
-            col_j = exog_names.index(var_pior)
-            for p in np.argsort(np.abs(dfbetas[:, col_j]))[::-1][:4]:
+            try:
+                infl = m_cur.get_influence()
+                rs = np.asarray(infl.resid_studentized_internal, dtype=float)
+                cooks = np.asarray(infl.cooks_distance[0], dtype=float)
+                dfbetas = np.asarray(infl.dfbetas, dtype=float)
+            except Exception:
+                break
+
+            if max_sig_cur <= min(9.9, sig_limite) and r2a_cur >= 0.93 and float(np.max(np.abs(rs))) < 1.80:
+                break
+
+            pos_cands = []
+            motivos_pos = {}
+            exog_names = list(m_cur.model.exog_names)
+            if var_pior in exog_names and dfbetas.shape[0] == len(df_sub):
+                col_j = exog_names.index(var_pior)
+                for p in np.argsort(np.abs(dfbetas[:, col_j]))[::-1][:4]:
+                    p = int(p)
+                    if p not in pos_cands:
+                        pos_cands.append(p)
+                        motivos_pos[p] = f"Influência em '{var_pior}'"
+            for p in np.argsort(np.abs(rs))[::-1][:4]:
                 p = int(p)
                 if p not in pos_cands:
                     pos_cands.append(p)
-                    motivos_pos[p] = f"Influência em '{var_pior}'"
-        for p in np.argsort(np.abs(rs))[::-1][:4]:
-            p = int(p)
-            if p not in pos_cands:
-                pos_cands.append(p)
-                motivos_pos[p] = "Outlier / Resíduo elevado"
-        for p in np.argsort(cooks)[::-1][:2]:
-            p = int(p)
-            if p not in pos_cands:
-                pos_cands.append(p)
-                motivos_pos[p] = "Alta influência (Cook)"
+                    motivos_pos[p] = "Outlier / Resíduo elevado"
+            for p in np.argsort(cooks)[::-1][:2]:
+                p = int(p)
+                if p not in pos_cands:
+                    pos_cands.append(p)
+                    motivos_pos[p] = "Alta influência (Cook)"
 
-        melhor_p = None
-        for p in pos_cands[:max_testes_por_passo]:
-            idx_drop = df_sub.index[p]
-            df_try = df_sub.drop(index=[idx_drop])
-            m_try = _fit_ols_fast(df_try, ty_cur, tx_cur)
-            if m_try is None:
-                continue
-            max_sig_try = max(float(m_try.pvalues[v]) * 100.0 for v in comb)
-            r2a_try = float(m_try.rsquared_adj)
+            melhor_p = None
+            for p in pos_cands[:max_testes_por_passo]:
+                idx_drop = df_sub.index[p]
+                df_try = df_sub.drop(index=[idx_drop])
+                m_try = _fit_ols_fast(df_try, ty_cur, tx_cur)
+                if m_try is None:
+                    continue
+                max_sig_try = max(float(m_try.pvalues[v]) * 100.0 for v in comb)
+                r2a_try = float(m_try.rsquared_adj)
 
-            if max_sig_cur > sig_limite:
-                ganho_sig = max_sig_cur - max_sig_try
-                key_try = (
-                    1 if max_sig_try <= sig_limite else 0,
-                    1 if max_sig_try <= 29.9 else 0,
-                    round(ganho_sig, 3) if max_sig_try > sig_limite else 0.0,
-                    round(r2a_try, 5),
-                )
-                aceitavel = (ganho_sig > 0.25) or (r2a_try > r2a_cur + 0.005)
-            else:
-                key_try = (
-                    1 if max_sig_try <= sig_limite else 0,
-                    1 if max_sig_try <= 29.9 else 0,
-                    round(r2a_try, 5),
-                    -max_sig_try,
-                )
-                aceitavel = (max_sig_try <= sig_limite) and (
-                    (r2a_try > r2a_cur + 0.004) or (abs(float(rs[p])) >= 1.90)
-                )
+                if max_sig_cur > sig_limite:
+                    ganho_sig = max_sig_cur - max_sig_try
+                    key_try = (
+                        1 if max_sig_try <= sig_limite else 0,
+                        1 if max_sig_try <= 29.9 else 0,
+                        round(ganho_sig, 3) if max_sig_try > sig_limite else 0.0,
+                        round(r2a_try, 5),
+                    )
+                    aceitavel = (ganho_sig > 0.20) or (r2a_try > r2a_cur + 0.004)
+                else:
+                    key_try = (
+                        1 if max_sig_try <= sig_limite else 0,
+                        1 if max_sig_try <= 29.9 else 0,
+                        round(r2a_try, 5),
+                        -max_sig_try,
+                    )
+                    aceitavel = (max_sig_try <= sig_limite) and (
+                        (r2a_try > r2a_cur + 0.004) or (abs(float(rs[p])) >= 1.85)
+                    )
 
-            if aceitavel and (melhor_p is None or key_try > melhor_p[0]):
-                melhor_p = (key_try, idx_drop, round(float(rs[p]), 2), motivos_pos.get(p, "Ajuste estatístico"), df_try, max_sig_try, r2a_try)
+                if aceitavel and (melhor_p is None or key_try > melhor_p[0]):
+                    melhor_p = (key_try, idx_drop, round(float(rs[p]), 2), motivos_pos.get(p, "Ajuste estatístico"), df_try, max_sig_try, r2a_try)
 
-        if melhor_p is None:
-            break
+            if melhor_p is None:
+                break
 
-        _, idx_drop, val_r, mot_d, df_sub, ms_new, r2a_new = melhor_p
-        removidos.append((idx_drop, val_r, mot_d))
-        checkpoints.append((df_sub.copy(), list(removidos), ms_new, r2a_new))
+            _, idx_drop, val_r, mot_d, df_sub, ms_new, r2a_new = melhor_p
+            removidos.append((idx_drop, val_r, mot_d))
+            todos_checkpoints.append((df_sub.copy(), list(removidos), ms_new, r2a_new, ty_cur, dict(tx_cur)))
 
-    if not checkpoints:
+    if not todos_checkpoints:
         return []
 
+    # Seleciona até 3 checkpoints mais fortes (1º que bateu <= 9,9%, melhor Grau III amostra, melhor R² geral)
     selecionados = []
-    vistos_n = set()
+    vistos_keys = set()
 
     def _add_cp(cp):
-        if cp is not None and len(cp[0]) not in vistos_n:
-            vistos_n.add(len(cp[0]))
+        if cp is None:
+            return
+        ck = (len(cp[0]), tuple(sorted([x[0] for x in cp[1]])))
+        if ck not in vistos_keys:
+            vistos_keys.add(ck)
             selecionados.append(cp)
 
-    prim_meta = next((c for c in checkpoints if c[2] <= sig_limite), None)
-    _add_cp(prim_meta)
-
-    cps_g3_amostra = [c for c in checkpoints if len(c[0]) >= 6 * (k + 1) and c[2] <= 29.9]
-    if cps_g3_amostra:
-        _add_cp(max(cps_g3_amostra, key=lambda c: (1 if c[2] <= 9.9 else 0, c[3])))
-
-    cps_norma = [c for c in checkpoints if c[2] <= 29.9]
-    if cps_norma:
-        _add_cp(max(cps_norma, key=lambda c: (1 if c[2] <= 9.9 else 0, c[3])))
+    cps_meta = [c for c in todos_checkpoints if c[2] <= sig_limite]
+    if cps_meta:
+        # 1) Primeiro que atingiu <= 9,9% com maior número de amostras
+        _add_cp(max(cps_meta, key=lambda c: (len(c[0]), c[3])))
+        # 2) Melhor R² mantendo amostragem Grau III (n >= 6*(k+1))
+        cps_g3 = [c for c in cps_meta if len(c[0]) >= 6 * (k + 1)]
+        if cps_g3:
+            _add_cp(max(cps_g3, key=lambda c: c[3]))
+        # 3) Melhor R² absoluto <= 9,9%
+        _add_cp(max(cps_meta, key=lambda c: c[3]))
     else:
-        _add_cp(checkpoints[-1])
+        cps_norma = [c for c in todos_checkpoints if c[2] <= 29.9]
+        if cps_norma:
+            _add_cp(max(cps_norma, key=lambda c: (c[3], -c[2])))
+        else:
+            _add_cp(min(todos_checkpoints, key=lambda c: c[2]))
 
+    # Passo Forward (REABILITAÇÃO): tenta devolver dados desabilitados que não estragam o modelo!
     candidatos_finais = []
-    for df_cp, rem_cp, _, _ in selecionados[:3]:
+    for df_cp, rem_cp, ms_cp, r2a_cp, ty_cp, tx_cp in selecionados[:3]:
+        df_opt = df_cp.copy()
+        rem_opt = list(rem_cp)
+        if len(rem_opt) >= 2 and ms_cp <= sig_limite:
+            m_base_fw = _fit_ols_fast(df_opt, ty_cp, tx_cp)
+            if m_base_fw is not None:
+                r2a_ref = float(m_base_fw.rsquared_adj)
+                # Testa reabilitar cada dado removido (se mantiver todas vars <= sig_limite e perda de R²_adj < 0.004)
+                for item_rm in list(rem_opt):
+                    idx_back = item_rm[0]
+                    if idx_back in df_full_clean.index and idx_back not in df_opt.index:
+                        df_back = pd.concat([df_opt, df_full_clean.loc[[idx_back]]]).sort_index()
+                        m_bk = _fit_ols_fast(df_back, ty_cp, tx_cp)
+                        if m_bk is not None:
+                            ms_bk = max(float(m_bk.pvalues[v]) * 100.0 for v in comb)
+                            r2a_bk = float(m_bk.rsquared_adj)
+                            if ms_bk <= sig_limite and r2a_bk >= r2a_ref - 0.004:
+                                df_opt = df_back
+                                rem_opt.remove(item_rm)
+                                r2a_ref = r2a_bk
+
         res_cp = _construir_resultado_sisren(
-            df_base=df_cp,
+            df_base=df_opt,
             vars_x=comb,
             col_y=col_y,
             avaliando=av_sub,
             modo=modo_sw,
             sig_limite=sig_limite,
+            vu_ref_mercado=vu_ref_mercado,
         )
         if res_cp and res_cp.get("sucesso"):
             at_norma, at_meta, _ = _enquadramento_nbr(res_cp, sig_limite=sig_limite)
-            sc_cp = _pontuar_modelo_nbr(res_cp, n_dados_desab=len(rem_cp), sig_limite=sig_limite)
+            sc_cp = _pontuar_modelo_nbr(res_cp, n_dados_desab=len(rem_opt), sig_limite=sig_limite, vu_ref_mercado=vu_ref_mercado)
             candidatos_finais.append({
                 "score": sc_cp,
                 "vars": list(comb),
                 "av_valores": dict(av_sub),
                 "res": res_cp,
-                "df_trab_usado": df_cp.copy(),
-                "outliers_desabilitados": list(rem_cp),
+                "df_trab_usado": df_opt.copy(),
+                "outliers_desabilitados": list(rem_opt),
                 "atende_norma": at_norma,
                 "atende_meta": at_meta,
             })
@@ -2754,15 +3073,13 @@ def otimizar_modelos_nbr(
     max_dados_desab=14,
     sig_limite=9.9,
     exigir_var_terreno=False,
+    vu_ref_mercado=None,
     callback_progresso=None,
 ):
     """
-    Roda múltiplas simulações fiéis ao SisReN + ABNT NBR 14.653-2 combinando:
-      1) Habilitação/desabilitação de variáveis (exigindo variável de terreno para Casas);
-      2) Transformações SisReN (x, ln(x), 1/x, x² em X e ln(y), y, 1/y em Y);
-      3) Habilitação/desabilitação dirigida de dados completos via DFBETA / Resíduo / Cook
-         (até 35% da amostra / `max_dados_desab`, respeitando micronumerosidade n >= 3*(k+1));
-      4) Filtro normativo ABNT NBR 14.653-2 (Sig. Máx <= 29,9% e FIV < 10).
+    Roda simulações amplas combinando TODAS as combinações válidas de variáveis +
+    habilitação e desabilitação bidirecional de dados (Backward + Forward) em múltiplas trajetórias
+    (ln(y) e y), priorizando estritamente TODAS as significâncias <= 9,9% (Grau III) e estabilidade de mercado.
     """
     vars_obrig = [v for v in (vars_obrigatorias or []) if v in vars_candidatas]
     vars_terreno_disp = [v for v in vars_candidatas if _eh_variavel_terreno(v)]
@@ -2779,6 +3096,11 @@ def otimizar_modelos_nbr(
             ),
             "dados_sugeridos_buscar": 5,
         }
+
+    # Calcula referência local da amostra se não foi passada referência externa
+    if vu_ref_mercado is None:
+        ref_loc = estimar_referencia_local_amostra(df_trab, meta, {}, col_y)
+        vu_ref_mercado = ref_loc["vu_medio"] if ref_loc else None
 
     y_num = _normalizar_num_ptbr(df_trab[col_y])
 
@@ -2846,14 +3168,15 @@ def otimizar_modelos_nbr(
         }
 
     combos_validas.sort(key=lambda x: (x[1], len(x[0])), reverse=True)
-    combos_testar = [c for c, _ in combos_validas[:50]]
+    combos_testar = [c for c, _ in combos_validas[:60]]
 
     av_cache = {"AREA_PRINCIPAL": float(meta.get("area_principal") or 100.0)}
     for v in pool_vars:
         av_cache[v] = sugerir_valor_avaliando_por_coluna(v, df_trab, dados_ia, meta=meta)
 
     resultados = []
-    total_etapas = len(combos_testar) + (10 if permitir_desabilitar_dados else 0)
+    n_fase2 = min(16, len(combos_testar)) if permitir_desabilitar_dados else 0
+    total_etapas = len(combos_testar) + n_fase2
     feito = 0
 
     for comb in combos_testar:
@@ -2868,10 +3191,11 @@ def otimizar_modelos_nbr(
                 avaliando=av_sub,
                 modo=modo_sw,
                 sig_limite=sig_limite,
+                vu_ref_mercado=vu_ref_mercado,
             )
             if res_c and res_c.get("sucesso"):
                 at_norma, at_meta, _ = _enquadramento_nbr(res_c, sig_limite=sig_limite)
-                sc = _pontuar_modelo_nbr(res_c, n_dados_desab=0, sig_limite=sig_limite)
+                sc = _pontuar_modelo_nbr(res_c, n_dados_desab=0, sig_limite=sig_limite, vu_ref_mercado=vu_ref_mercado)
                 resultados.append({
                     "score": sc,
                     "vars": list(comb),
@@ -2886,14 +3210,15 @@ def otimizar_modelos_nbr(
             pass
         feito += 1
         if callback_progresso:
-            callback_progresso(min(0.60, feito / max(1, total_etapas)))
+            callback_progresso(min(0.55, feito / max(1, total_etapas)))
 
+    # FASE 2: Poda bidirecional (desabilitar + reabilitar) nas 16 combinações mais promissoras
     if permitir_desabilitar_dados and max_dados_desab > 0 and resultados:
-        resultados.sort(key=lambda x: (x["atende_norma"], x["score"]), reverse=True)
-        top_fase1 = list(resultados[:5])
+        resultados.sort(key=lambda x: (x["atende_meta"], x["atende_norma"], x["score"]), reverse=True)
+        top_fase1 = list(resultados[:8])
         por_r2 = sorted(resultados, key=lambda x: float(x["res"]["vencedor"].get("r2_adj", 0.0)), reverse=True)
         for cand_r2 in por_r2:
-            if len(top_fase1) >= 10:
+            if len(top_fase1) >= 16:
                 break
             if all(set(cand_r2["vars"]) != set(t["vars"]) for t in top_fase1):
                 top_fase1.append(cand_r2)
@@ -2910,6 +3235,7 @@ def otimizar_modelos_nbr(
                 max_desab=max_dados_desab,
                 sig_limite=sig_limite,
                 max_testes_por_passo=8,
+                vu_ref_mercado=vu_ref_mercado,
             )
             novos_podados.extend(cands_p)
             feito += 1
@@ -2921,11 +3247,13 @@ def otimizar_modelos_nbr(
     aprovados_norma = [r for r in resultados if r["atende_norma"]]
     aprovados_meta = [r for r in aprovados_norma if r["atende_meta"]]
 
-    aprovados_norma.sort(key=lambda x: (x["atende_meta"], x["score"]), reverse=True)
+    # Se existirem modelos <= 9,9% (meta), prioriza exclusivamente eles no topo!
+    pool_rank = aprovados_meta if aprovados_meta else aprovados_norma
+    pool_rank.sort(key=lambda x: (x["atende_meta"], x["score"]), reverse=True)
 
     top_unicos = []
     vistos_keys = set()
-    for r in aprovados_norma:
+    for r in pool_rank:
         chave_r = (tuple(sorted(r["vars"])), len(r["outliers_desabilitados"]))
         if chave_r not in vistos_keys:
             vistos_keys.add(chave_r)
@@ -2948,15 +3276,14 @@ def otimizar_modelos_nbr(
         motivo_alerta = (
             f"Mesmo testando {len(combos_testar)} combinações de variáveis"
             + (" (mantendo variável de terreno obrigatória para Casas)" if exigir_var_terreno else "")
-            + f" e desabilitando dados influentes (DFBETA/Resíduo/Cook), nenhum modelo atendeu à ABNT NBR 14.653-2 (Sig. ≤ 29,9% e FIV < 10){det_pior} "
+            + f" e habilitando/desabilitando dados influentes, nenhum modelo atendeu à ABNT NBR 14.653-2 (Sig. ≤ 29,9% e FIV < 10){det_pior} "
             "A base atual precisa de **mais dados comparáveis e homogêneos** na região do imóvel avaliando."
         )
         dados_sug = max(8, int(n_base * 0.30))
     elif len(aprovados_meta) == 0:
         motivo_alerta = (
-            f"Foram encontrados {len(top_unicos)} modelo(s) válidos na norma (Sig. ≤ 29,9%, Grau I/II), "
-            f"mas nenhum atingiu a meta mais rígida escolhida (≤ {sig_limite:.1f}%). "
-            "Para subir o Grau de Fundamentação, busque mais amostras semelhantes na Etapa 3."
+            f"Caso especial: nenhuma combinação atingiu todas as significâncias ≤ {sig_limite:.1f}% (Grau III) mesmo testando habilitar/desabilitar dados. "
+            f"Exibindo {len(top_unicos)} melhor(es) alternativa(s) em Grau II/I (≤ 29,9%). Para atingir ≤ 9,9%, busque mais amostras semelhantes na Etapa 3."
         )
         dados_sug = 6
 
@@ -3461,6 +3788,8 @@ def inicializar_estado():
         "avisos_rascunho_ia": [],
         "aderencia_web_res": None,
         "aderencia_web_chave": "",
+        "mercado_regional_res": None,
+        "mercado_regional_chave": "",
         "perfil_modelo_gemini": "🤖 Automático Híbrido (Pro p/ Análises & Revisões + Flash p/ Lotes)",
         "sugestoes_modelos_nbr": [],
         "diag_otimizacao_nbr": None,
@@ -3502,6 +3831,8 @@ def resetar_novo_calculo():
     st.session_state["avisos_rascunho_ia"] = []
     st.session_state["aderencia_web_res"] = None
     st.session_state["aderencia_web_chave"] = ""
+    st.session_state["mercado_regional_res"] = None
+    st.session_state["mercado_regional_chave"] = ""
     st.session_state["sugestoes_modelos_nbr"] = []
     st.session_state["diag_otimizacao_nbr"] = None
     st.session_state["total_combos_testadas"] = 0
@@ -4988,6 +5319,13 @@ elif st.session_state["etapa"] == 4:
                     key=f"wiz_av_{v}",
                 )
 
+        otimizar_dados_manual = st.checkbox(
+            "🎯 Otimizar automaticamente dados (habilitar/desabilitar) ao rodar para manter TODAS as variáveis ≤ 9,9% (Grau III)",
+            value=True,
+            key="wiz_opt_dados_manual",
+            help="Se alguma variável escolhida ficar acima de 9,9%, o robô testa automaticamente desabilitar e reabilitar dados influentes (DFBETA/Resíduo/Cook) até enquadrar em Grau III.",
+        )
+
         st.divider()
         nav1, nav2 = st.columns([1, 2])
         if nav1.button("⬅️ Voltar", use_container_width=True):
@@ -4997,7 +5335,9 @@ elif st.session_state["etapa"] == 4:
             if not vars_sel:
                 st.error("Selecione ao menos 1 variável independente.")
             else:
-                with st.spinner("Testando transformações SisReN (x, ln(x), 1/x, x²), FIV, Shapiro-Wilk, Breusch-Pagan e IC 80%..."):
+                ref_loc_m = estimar_referencia_local_amostra(df_trab, meta, av_valores, col_vu)
+                vu_ref_m = ref_loc_m["vu_medio"] if ref_loc_m else None
+                with st.spinner("Testando transformações SisReN (ln(y), y, 1/y) e otimizando dados habilitados/desabilitados para ≤ 9,9%..."):
                     res = _construir_resultado_sisren(
                         df_base=df_trab,
                         vars_x=vars_sel,
@@ -5005,14 +5345,41 @@ elif st.session_state["etapa"] == 4:
                         avaliando=av_valores,
                         modo=st.session_state["modo_software"],
                         sig_limite=9.9,
+                        vu_ref_mercado=vu_ref_m,
                     )
+                    df_usado_m = df_trab.copy()
+                    out_map_m = {}
+                    if otimizar_dados_manual and res and res.get("sucesso"):
+                        sig_ini_m = float(res["vencedor"].get("max_sig_pct", 100.0))
+                        if sig_ini_m > 9.9 or float(res["vencedor"].get("r2_adj", 0.0)) < 0.85:
+                            cands_m = _podar_dados_para_eficiencia(
+                                df_inicial=df_trab,
+                                comb=list(vars_sel),
+                                col_y=col_vu,
+                                av_sub=dict(av_valores),
+                                modo_sw=st.session_state["modo_software"],
+                                res_inicial=res,
+                                max_desab=min(14, max(4, int(len(df_trab) * 0.30))),
+                                sig_limite=9.9,
+                                max_testes_por_passo=8,
+                                vu_ref_mercado=vu_ref_m,
+                            )
+                            if cands_m:
+                                cands_m.sort(key=lambda x: (x["atende_meta"], x["atende_norma"], x["score"]), reverse=True)
+                                mel_m = cands_m[0]
+                                sc_ini_m = _pontuar_modelo_nbr(res, n_dados_desab=0, sig_limite=9.9, vu_ref_mercado=vu_ref_m)
+                                if (mel_m["atende_meta"] and sig_ini_m > 9.9) or (mel_m["score"] > sc_ini_m + 3.0):
+                                    res = mel_m["res"]
+                                    df_usado_m = mel_m["df_trab_usado"].copy()
+                                    out_map_m = _formatar_mapa_desabilitados(mel_m["outliers_desabilitados"])
+
                 st.session_state["ultimo_resultado"] = res
                 st.session_state["ultimo_col_y"] = col_vu
-                st.session_state["ultimo_df_trab"] = df_trab.copy()
+                st.session_state["ultimo_df_trab"] = df_usado_m
                 st.session_state["av_valores_vars"] = dict(av_valores)
                 st.session_state["calculo_salvo_drive"] = False
                 st.session_state["info_salvamento_drive"] = ""
-                st.session_state["outliers_desabilitados_map"] = {}
+                st.session_state["outliers_desabilitados_map"] = out_map_m
                 st.session_state["aderencia_web_res"] = None
                 st.session_state["aderencia_web_chave"] = ""
                 st.session_state["etapa"] = 5
@@ -5324,6 +5691,128 @@ elif st.session_state["etapa"] == 5:
                 f"📏 **Campo de Arbítrio (±15% sobre o Valor Total):** **{fmt_moeda_ptbr(arb_tot_inf)}** a **{fmt_moeda_ptbr(arb_tot_sup)}**  |  "
                 f"**Resumo NBR 14.653-2:** Fundamentação (Regressores: **{diag['g_reg']}** · Amostra: **{diag['g_dados']}**) · Precisão (IC 80%: **{av_p['grau_precisao']}**)."
             )
+
+            # ==============================================================
+            # ESTIMATIVA DE MERCADO REGIONAL (IMÓVEIS ASSEMELHADOS) VS. CÁLCULO
+            # ==============================================================
+            st.divider()
+            st.subheader("🏘️ Estimativa de Mercado Regional (Imóveis Assemelhados) vs. Cálculo")
+            ref_local = estimar_referencia_local_amostra(
+                st.session_state["df_pesquisa"], meta, st.session_state.get("av_valores_vars"), st.session_state["ultimo_col_y"]
+            )
+            chave_mkt = f"{meta.get('cidade')}|{meta.get('bairro')}|{meta.get('tipologia')}|{round(float(meta.get('area_principal') or 0), 1)}"
+
+            # Dispara consulta automática de imóveis assemelhados na região (1x por imóvel avaliando) se tiver API Key
+            rodar_mkt_auto = bool(api_key) and bool(str(meta.get("cidade") or "").strip()) and (st.session_state.get("mercado_regional_chave") != chave_mkt)
+            c_mk_hdr1, c_mk_hdr2 = st.columns([2.6, 1.4])
+            c_mk_hdr1.caption(
+                "Comparação direta entre o valor encontrado pela regressão e a **estimativa de mercado em imóveis assemelhados na região** "
+                "(imobiliárias/portais web + referência local), para detectar discrepâncias na hora."
+            )
+            rodar_mkt_btn = c_mk_hdr2.button(
+                "🔄 Atualizar Consulta Regional (Web)",
+                use_container_width=True,
+                key="e5_btn_refresh_mkt",
+            )
+
+            if rodar_mkt_auto or rodar_mkt_btn:
+                if not api_key:
+                    st.warning("Informe sua Chave API Gemini na barra lateral (ou conecte o Drive da empresa) para consultar anúncios assemelhados na web.")
+                else:
+                    with st.status("🌐 Consultando imóveis assemelhados na região para estimar o valor de mercado...", expanded=False) as st_mkt:
+                        try:
+                            res_mkt = estimar_valor_mercado_regional_web(
+                                api_key=api_key,
+                                meta=meta,
+                                av_valores=st.session_state.get("av_valores_vars"),
+                            )
+                            st.session_state["mercado_regional_res"] = res_mkt
+                            st.session_state["mercado_regional_chave"] = chave_mkt
+                            st_mkt.update(label="✅ Estimativa de mercado regional atualizada!", state="complete", expanded=False)
+                        except Exception as exc_mkt:
+                            st_mkt.update(label=f"⚠️ Consulta web indisponível ({exc_mkt}) — usando referência local.", state="error", expanded=False)
+
+            mkt_web = st.session_state.get("mercado_regional_res")
+            usar_web_mkt = bool(mkt_web and mkt_web.get("sucesso") and float(mkt_web.get("valor_total_medio") or 0) > 0)
+
+            if usar_web_mkt:
+                v_mkt_tot = float(mkt_web["valor_total_medio"])
+                vu_mkt = float(mkt_web["vu_medio"])
+                v_mkt_min = float(mkt_web.get("valor_total_min") or 0.0)
+                v_mkt_max = float(mkt_web.get("valor_total_max") or 0.0)
+                fonte_mkt_lbl = "Consulta Web (Imóveis Assemelhados)"
+            elif ref_local and float(ref_local.get("valor_total_medio") or 0) > 0:
+                v_mkt_tot = float(ref_local["valor_total_medio"])
+                vu_mkt = float(ref_local["vu_medio"])
+                v_mkt_min = float(ref_local.get("valor_total_min") or 0.0)
+                v_mkt_max = float(ref_local.get("valor_total_max") or 0.0)
+                fonte_mkt_lbl = ref_local["fonte"]
+            else:
+                v_mkt_tot = 0.0
+                vu_mkt = 0.0
+                v_mkt_min = 0.0
+                v_mkt_max = 0.0
+                fonte_mkt_lbl = ""
+
+            if v_mkt_tot > 0 and v_tot_med > 0:
+                disc_rs = v_tot_med - v_mkt_tot
+                disc_pct = (disc_rs / v_mkt_tot) * 100.0
+
+                mc1, mc2, mc3, mc4 = st.columns(4)
+                mc1.metric(
+                    "📌 Estimativa de Mercado (Região)",
+                    fmt_moeda_ptbr(v_mkt_tot),
+                    f"{fmt_moeda_ptbr(vu_mkt)}/m²",
+                )
+                mc2.metric(
+                    "🧮 Valor do Cálculo (Modelo)",
+                    fmt_moeda_ptbr(v_tot_med),
+                    f"{fmt_moeda_ptbr(vu_med)}/m²",
+                )
+                mc3.metric(
+                    "⚖️ Discrepância (Cálculo vs. Mercado)",
+                    f"{disc_pct:+.1f}%".replace(".", ","),
+                    fmt_moeda_ptbr(disc_rs),
+                )
+                mc4.metric(
+                    "📊 Faixa de Mercado Regional",
+                    f"{fmt_moeda_ptbr(v_mkt_min)}" if v_mkt_min > 0 else "—",
+                    f"até {fmt_moeda_ptbr(v_mkt_max)}" if v_mkt_max > 0 else fonte_mkt_lbl,
+                )
+
+                if abs(disc_pct) <= 12.0:
+                    st.success(
+                        f"✅ **CÁLCULO COERENTE COM O MERCADO REGIONAL ({fonte_mkt_lbl}):** "
+                        f"o valor estatístico ({fmt_moeda_ptbr(v_tot_med)}) está a apenas **{disc_pct:+.1f}%** da estimativa de mercado ({fmt_moeda_ptbr(v_mkt_tot)})."
+                    )
+                elif abs(disc_pct) <= 20.0:
+                    st.warning(
+                        f"⚠️ **ATENÇÃO — DIVERGÊNCIA MODERADA ({disc_pct:+.1f}%):** "
+                        f"o cálculo ({fmt_moeda_ptbr(v_tot_med)}) difere em **{fmt_moeda_ptbr(disc_rs)}** da estimativa de mercado regional ({fmt_moeda_ptbr(v_mkt_tot)}). "
+                        "Confira os parâmetros do imóvel avaliando acima (padrão, conservação, setor, relação terreno/construção) ou avalie o campo de arbítrio (±15%)."
+                    )
+                else:
+                    st.error(
+                        f"🚨 **ALERTA DE DISCREPÂNCIA CRÍTICA ({disc_pct:+.1f}% / {fmt_moeda_ptbr(disc_rs)}):** "
+                        f"o valor do cálculo ({fmt_moeda_ptbr(v_tot_med)}) está MUITO distante da estimativa de mercado regional ({fmt_moeda_ptbr(v_mkt_tot)})! "
+                        "NÃO entregue sem revisar: verifique se há extrapolação nas variáveis do avaliando, transformação instável (ex.: `1/y`), erro de unidade/área ou amostras fora do padrão."
+                    )
+
+                if usar_web_mkt:
+                    with st.expander(f"🔎 Ver imóveis assemelhados consultados na região ({len(mkt_web.get('assemelhados') or [])} registros)", expanded=False):
+                        if mkt_web.get("resumo_tecnico"):
+                            st.info(mkt_web["resumo_tecnico"])
+                        if mkt_web.get("assemelhados"):
+                            st.dataframe(pd.DataFrame(mkt_web["assemelhados"]), use_container_width=True, hide_index=True)
+                        if ref_local:
+                            st.caption(
+                                f"📊 Referência cruzada da própria base ({ref_local['n_comp']} mais próximos): "
+                                f"**{fmt_moeda_ptbr(ref_local['valor_total_medio'])}** ({fmt_moeda_ptbr(ref_local['vu_medio'])}/m²)."
+                            )
+                        if mkt_web.get("fontes"):
+                            st.markdown("**🔗 Fontes consultadas:**")
+                            for fw in mkt_web["fontes"]:
+                                st.markdown(f"- [{fw['titulo']}]({fw['url']})")
 
             # Quadro Completo de Aderência Compra & Venda vs. Cálculo + Justificativa com Pesquisa Web
             v_cv = float(meta.get("valor_compra_venda", 0.0))
