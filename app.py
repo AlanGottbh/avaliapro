@@ -5,6 +5,7 @@ Interface passo a passo intuitiva para Engenharia de Avaliações (CAIXA).
 import io
 import os
 import time
+import itertools
 import json
 import re
 import base64
@@ -378,6 +379,88 @@ def _resumir_arquivo_calculo(nome, raw_bytes):
     return resumo, df_lido, midia
 
 
+PERFIS_MODELO_GEMINI = {
+    "🤖 Automático Híbrido (Pro p/ Análises & Revisões + Flash p/ Lotes)": {
+        "profundo": "gemini-2.5-pro",
+        "rapido": "gemini-2.5-flash",
+    },
+    "🧠 Máxima Inteligência (gemini-2.5-pro em tudo)": {
+        "profundo": "gemini-2.5-pro",
+        "rapido": "gemini-2.5-pro",
+    },
+    "⚡ Equilibrado Rápido (gemini-2.5-flash em tudo)": {
+        "profundo": "gemini-2.5-flash",
+        "rapido": "gemini-2.5-flash",
+    },
+    "🪶 Econômico (gemini-2.5-flash-lite)": {
+        "profundo": "gemini-2.5-flash-lite",
+        "rapido": "gemini-2.5-flash-lite",
+    },
+}
+
+
+def _obter_cadeia_modelos_gemini(tipo_tarefa="profundo"):
+    """Retorna lista ordenada de modelos Gemini com fallback seguro (evita erro 404 ou cota isolada)."""
+    perfil = st.session_state.get(
+        "perfil_modelo_gemini",
+        "🤖 Automático Híbrido (Pro p/ Análises & Revisões + Flash p/ Lotes)",
+    )
+    cfg_p = PERFIS_MODELO_GEMINI.get(perfil) or list(PERFIS_MODELO_GEMINI.values())[0]
+    primario = cfg_p.get(tipo_tarefa, "gemini-2.5-pro")
+    fallback_ordem = [primario, "gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.5-flash-lite", "gemini-3.5-flash-lite"]
+    vistos = []
+    for m in fallback_ordem:
+        if m not in vistos:
+            vistos.append(m)
+    return vistos
+
+
+def _chamar_gemini_inteligente(api_key, contents, tipo_tarefa="profundo", usar_web=True, temperature=0.2):
+    """
+    Executa chamada ao Gemini usando o perfil de inteligência escolhido na barra lateral,
+    com fallback automático entre modelos caso algum esteja indisponível ou em 429.
+    Retorna: (resp, modelo_usado, usou_web_ok, aviso)
+    """
+    from google import genai
+    from google.genai import types
+
+    client = genai.Client(api_key=api_key)
+    cadeia = _obter_cadeia_modelos_gemini(tipo_tarefa=tipo_tarefa)
+    ultimo_erro = None
+
+    if usar_web:
+        for mod in cadeia:
+            try:
+                cfg = types.GenerateContentConfig(
+                    tools=[types.Tool(google_search=types.GoogleSearch())],
+                    temperature=temperature,
+                )
+                resp = client.models.generate_content(model=mod, contents=contents, config=cfg)
+                return resp, mod, True, ""
+            except Exception as exc:
+                ultimo_erro = exc
+                err_s = str(exc).lower()
+                # Se for erro de chave inválida, não adianta tentar outros modelos
+                if "api_key_invalid" in err_s or "api key not valid" in err_s:
+                    raise
+
+    # Fallback sem Google Search (se busca web falhou em todos os modelos ou não foi solicitada)
+    for mod in cadeia:
+        try:
+            cfg = types.GenerateContentConfig(temperature=temperature)
+            resp = client.models.generate_content(model=mod, contents=contents, config=cfg)
+            aviso = (
+                f"Busca Google Search indisponível ({ultimo_erro}); resposta gerada com `{mod}` sem pesquisa web."
+                if usar_web and ultimo_erro
+                else ""
+            )
+            return resp, mod, False, aviso
+        except Exception as exc:
+            ultimo_erro = exc
+
+    raise RuntimeError(f"Falha ao consultar Gemini ({ultimo_erro})")
+
+
 def _extrair_json_bloco(texto):
     """Extrai o último bloco ```json ... ``` de uma resposta textual da IA."""
     if not texto:
@@ -409,11 +492,7 @@ def analisar_revisao_imparcial(
     Realiza auditoria imparcial (sem viés para a empresa ou cliente) de pedido de contestação de valor
     com varredura ativa na internet (Google Search Grounding) via Gemini.
     """
-    from google import genai
     from google.genai import types
-
-    client = genai.Client(api_key=api_key)
-    modelo = "gemini-3.5-flash-lite"
 
     texto_laudo = _extrair_texto_pdf_bytes(laudo_bytes, max_chars=20000)
     texto_carta = _extrair_texto_pdf_bytes(carta_cliente_bytes, max_chars=10000) if carta_cliente_bytes else ""
@@ -513,22 +592,13 @@ AO FINAL DA RESPOSTA, inclua OBRIGATORIAMENTE um bloco JSON válido delimitado p
     for m_bytes, m_mime in (midias_calculo or [])[:8]:
         conteudos.append(types.Part.from_bytes(data=m_bytes, mime_type=m_mime))
 
-    usou_web = True
-    aviso_web = ""
-    try:
-        cfg = types.GenerateContentConfig(
-            tools=[types.Tool(google_search=types.GoogleSearch())],
-            temperature=0.2,
-        )
-        resp = client.models.generate_content(model=modelo, contents=conteudos, config=cfg)
-    except Exception as exc_search:
-        usou_web = False
-        aviso_web = f"Busca Google Search indisponível nesta chave ({exc_search}); análise executada com os documentos enviados."
-        resp = client.models.generate_content(
-            model=modelo,
-            contents=conteudos,
-            config=types.GenerateContentConfig(temperature=0.2),
-        )
+    resp, _mod_rev, usou_web, aviso_web = _chamar_gemini_inteligente(
+        api_key=api_key,
+        contents=conteudos,
+        tipo_tarefa="profundo",
+        usar_web=True,
+        temperature=0.2,
+    )
 
     texto_resp = getattr(resp, "text", "") or ""
 
@@ -800,11 +870,7 @@ def buscar_novos_dados_web(
     Faz varredura ativa na internet (Gemini + Google Search Grounding) buscando anúncios reais
     de imóveis comparáveis na cidade/bairro/tipologia e devolve DataFrame já na Planilha-Mãe Padrão.
     """
-    from google import genai
     from google.genai import types
-
-    client = genai.Client(api_key=api_key)
-    modelo = "gemini-3.5-flash-lite"
 
     local_str = ", ".join([x for x in [bairro, regiao, cidade] if str(x or "").strip()])
     prompt_busca = f"""
@@ -859,18 +925,16 @@ Retorne SOMENTE um bloco JSON válido delimitado por ```json e ``` no formato:
 ```
 """
 
-    usou_web = True
-    aviso_web = ""
     try:
-        cfg = types.GenerateContentConfig(
-            tools=[types.Tool(google_search=types.GoogleSearch())],
+        resp, _mod_b, usou_web, aviso_web = _chamar_gemini_inteligente(
+            api_key=api_key,
+            contents=prompt_busca,
+            tipo_tarefa="profundo",
+            usar_web=True,
             temperature=0.15,
         )
-        resp = client.models.generate_content(model=modelo, contents=prompt_busca, config=cfg)
     except Exception as exc_s:
-        usou_web = False
-        aviso_web = f"Busca Google Search indisponível nesta chave ({exc_s})."
-        return pd.DataFrame(columns=COLUNAS_PLANILHA_MAE_PADRAO), [], usou_web, aviso_web
+        return pd.DataFrame(columns=COLUNAS_PLANILHA_MAE_PADRAO), [], False, f"Busca Google Search indisponível nesta chave ({exc_s})."
 
     texto_resp = getattr(resp, "text", "") or ""
     dados_json = _extrair_json_bloco(texto_resp)
@@ -1022,11 +1086,7 @@ def modo_detetive_anuncio(api_key, texto_anuncio, fotos_bytes=None, cidade="", b
     fotos, descrição, pontos de referência e busca na internet (anúncios duplicados, Google Maps / Street View)
     para inferir rua/número, coordenadas, área de terreno pelo padrão do bairro e demais variáveis.
     """
-    from google import genai
     from google.genai import types
-
-    client = genai.Client(api_key=api_key)
-    modelo = "gemini-3.5-flash-lite"
 
     prompt_det = f"""
 Você é um Engenheiro de Avaliações investigativo (ABNT NBR 14.653-2, SisReN / SisDEA).
@@ -1085,18 +1145,13 @@ Retorne SOMENTE um bloco JSON válido delimitado por ```json e ```:
     for fb, fmime in (fotos_bytes or []):
         conteudos.append(types.Part.from_bytes(data=fb, mime_type=fmime or "image/jpeg"))
 
-    try:
-        cfg = types.GenerateContentConfig(
-            tools=[types.Tool(google_search=types.GoogleSearch())],
-            temperature=0.15,
-        )
-        resp = client.models.generate_content(model=modelo, contents=conteudos, config=cfg)
-    except Exception:
-        resp = client.models.generate_content(
-            model=modelo,
-            contents=conteudos,
-            config=types.GenerateContentConfig(temperature=0.15),
-        )
+    resp, _mod_da, _uw_da, _av_da = _chamar_gemini_inteligente(
+        api_key=api_key,
+        contents=conteudos,
+        tipo_tarefa="profundo",
+        usar_web=True,
+        temperature=0.15,
+    )
 
     dados = _extrair_json_bloco(getattr(resp, "text", "") or "")
     if not dados:
@@ -1150,8 +1205,6 @@ def enriquecer_planilha_mae_web(
         }
         return df, stats
 
-    client = genai.Client(api_key=api_key)
-    modelo = "gemini-3.5-flash-lite"
 
     if not colunas_alvo:
         colunas_alvo = [
@@ -1274,19 +1327,15 @@ Retorne SOMENTE um bloco JSON válido delimitado por ```json e ```:
 IMÓVEIS PARA INVESTIGAR NO MODO DETETIVE:
 {json.dumps(itens_prompt, ensure_ascii=False, indent=2)}
 """
-        try:
-            cfg = types.GenerateContentConfig(
-                tools=[types.Tool(google_search=types.GoogleSearch())],
-                temperature=0.1,
-            )
-            resp = client.models.generate_content(model=modelo, contents=prompt_enriq, config=cfg)
-        except Exception:
+        resp, _mod_enr, uw_lote, _av_lote = _chamar_gemini_inteligente(
+            api_key=api_key,
+            contents=prompt_enriq,
+            tipo_tarefa="rapido",
+            usar_web=True,
+            temperature=0.1,
+        )
+        if not uw_lote:
             usou_web_ok = False
-            resp = client.models.generate_content(
-                model=modelo,
-                contents=prompt_enriq,
-                config=types.GenerateContentConfig(temperature=0.1),
-            )
 
         dados_lote = _extrair_json_bloco(getattr(resp, "text", "") or "")
         for item_res in (dados_lote.get("resultados") or []):
@@ -1391,12 +1440,133 @@ def ler_planilha_mae(file_or_bytes, sheet_name=None):
     return df, xls.sheet_names, aba
 
 
-def sugerir_valor_avaliando_por_coluna(col_name, df_trab, dados_ia):
-    """Tenta preencher o campo do avaliando com dados extraídos do rascunho; cai na mediana se não achar."""
+def _parse_float_seguro(val):
+    """Converte '113,72 m²', '1.120,50', 113.72 etc. em float válido ou None."""
+    if val is None:
+        return None
+    if isinstance(val, (int, float)):
+        return None if pd.isna(val) else float(val)
+    s = str(val).strip()
+    if not s or s.lower() in ("nan", "none", "null", "n/d"):
+        return None
+    m = re.search(r"-?\d[\d.,]*", s)
+    if not m:
+        return None
+    num_s = m.group(0)
+    try:
+        if "," in num_s and "." in num_s:
+            if num_s.rfind(",") > num_s.rfind("."):
+                return float(num_s.replace(".", "").replace(",", "."))
+            return float(num_s.replace(",", ""))
+        if "," in num_s:
+            return float(num_s.replace(",", "."))
+        parts = num_s.split(".")
+        if len(parts) >= 2 and all(len(p) == 3 for p in parts[1:]):
+            return float("".join(parts))
+        return float(num_s)
+    except Exception:
+        return None
+
+
+def _enriquecer_extracao_pdf_rascunho(dados_ia, pdf_bytes=None):
+    """
+    Reforça a leitura do rascunho PDF com regex determinístico para áreas (ex.: 113,72 m²)
+    e aplica trava técnica CAIXA/Ross-Heidecke: imóvel com idade >= 3 anos não recebe Conservação 6 (Novo)
+    a menos que conste explicitamente reforma total recente.
+    """
+    d = dict(dados_ia) if isinstance(dados_ia, dict) else {}
+    avisos = []
+    txt_pdf = _extrair_texto_pdf_bytes(pdf_bytes, max_chars=25000) if pdf_bytes else ""
+
+    # 1. Reforço de área construída / privativa / total via regex no texto do PDF se faltou ou veio 100 genérico
+    ar_atual = None
+    for k_ar in ("area_privativa", "area_total", "area_construida", "area_edificada", "area"):
+        v_p = _parse_float_seguro(d.get(k_ar))
+        if v_p is not None and v_p > 5:
+            ar_atual = v_p
+            break
+
+    if txt_pdf and (ar_atual is None or abs(ar_atual - 100.0) < 1e-6):
+        padroes_area = [
+            r"(?:área|area)\s*(?:constru[ií]da|edificada|privativa|total\s*constru[ií]da|averbada|principal)[^\d\n]{0,35}(\d{1,4}[.,]\d{1,2})",
+            r"(?:área|area)\s*(?:total)[^\d\n]{0,25}(\d{1,4}[.,]\d{1,2})\s*m",
+        ]
+        for pat in padroes_area:
+            m = re.search(pat, txt_pdf, flags=re.IGNORECASE)
+            if m:
+                v_rx = _parse_float_seguro(m.group(1))
+                if v_rx and 15.0 <= v_rx <= 5000.0:
+                    d["area_total"] = v_rx
+                    d["area_construida"] = v_rx
+                    ar_atual = v_rx
+                    break
+
+    # 2. Reforço de área de terreno via regex
+    if txt_pdf and _parse_float_seguro(d.get("area_terreno")) is None:
+        m_t = re.search(r"(?:área|area)\s*(?:do\s*)?(?:terreno|lote)[^\d\n]{0,30}(\d{1,5}(?:[.,]\d{1,2})?)", txt_pdf, flags=re.IGNORECASE)
+        if m_t:
+            v_tr = _parse_float_seguro(m_t.group(1))
+            if v_tr and 20.0 <= v_tr <= 50000.0:
+                d["area_terreno"] = v_tr
+
+    # 3. Reforço de idade aparente (ex.: "10 anos", "idade aparente: 10")
+    idade = _parse_float_seguro(d.get("idade_aparente") or d.get("idade"))
+    if idade is None and txt_pdf:
+        m_id = re.search(r"idade\s*(?:aparente|real|estimada)?[^\d\n]{0,20}(\d{1,2})\s*(?:anos?)?", txt_pdf, flags=re.IGNORECASE)
+        if m_id:
+            idade = _parse_float_seguro(m_id.group(1))
+            if idade is not None:
+                d["idade_aparente"] = idade
+
+    # 4. Trava técnica de Estado de Conservação (CAIXA / Ross-Heidecke)
+    cons = _parse_float_seguro(d.get("estado_conservacao") or d.get("conservacao"))
+    txt_check = (txt_pdf + " " + json.dumps(d, ensure_ascii=False)).lower()
+    reforma_total = any(k in txt_check for k in ("recem reformad", "recém reformad", "reforma total", "totalmente reformad", "imovel novo", "imóvel novo"))
+    if idade is not None and idade >= 3:
+        if cons is None or cons >= 6:
+            if not reforma_total:
+                d["estado_conservacao"] = 5
+                avisos.append(
+                    f"Trava técnica aplicada: imóvel com **idade aparente de {int(round(idade))} anos** não foi classificado como 6 (Novo); "
+                    "ajustado automaticamente para **5 (Bom)** (você pode revisar na Etapa 4)."
+                )
+
+    return d, avisos
+
+
+def sugerir_valor_avaliando_por_coluna(col_name, df_trab, dados_ia, meta=None):
+    """
+    Preenche o campo do avaliando na Etapa 4 priorizando:
+    1) Área Principal confirmada pelo avaliador na Etapa 2 (para colunas de Área Total/Privativa/Construída)
+    2) Relação Terreno/Construção calculada se houver Área Terreno e Área Principal
+    3) Campos extraídos do rascunho pela IA (com trava de idade vs. conservação 6=Novo)
+    4) Mediana da amostra (limitando Conservação em 5 se idade >= 3 anos).
+    """
     c_up = col_name.upper()
-    if isinstance(dados_ia, dict):
+    meta = meta or {}
+    d_ia = dados_ia if isinstance(dados_ia, dict) else {}
+
+    # 1) Área Principal confirmada na Etapa 2 tem prioridade absoluta para colunas de área construída/total/privativa
+    if (
+        any(k in c_up for k in ("ÁREA PRIV", "AREA PRIV", "ÁREA TOTAL", "AREA TOTAL", "ÁREA CONSTR", "AREA CONSTR"))
+        and "TERR" not in c_up
+        and "RELA" not in c_up
+    ):
+        ar_meta = _parse_float_seguro(meta.get("area_principal"))
+        if ar_meta is not None and ar_meta > 0:
+            return round(ar_meta, 2)
+
+    # 2) Relação Terreno/Construção calculada automaticamente se temos terreno + área principal
+    if "RELA" in c_up and ("TERR" in c_up or "CONSTR" in c_up):
+        ar_terr = _parse_float_seguro(d_ia.get("area_terreno"))
+        ar_meta = _parse_float_seguro(meta.get("area_principal"))
+        if ar_terr and ar_meta and ar_meta > 0:
+            return round(ar_terr / ar_meta, 3)
+
+    idade_ia = _parse_float_seguro(d_ia.get("idade_aparente") or d_ia.get("idade"))
+
+    if d_ia:
         mapa_ia = [
-            (("ÁREA PRIV", "AREA PRIV", "ÁREA TOTAL", "AREA TOTAL", "ÁREA CONSTR", "AREA CONSTR"), ["area_privativa", "area_total", "area_construida", "area"]),
             (("ÁREA TERR", "AREA TERR"), ["area_terreno"]),
             (("PADR",), ["padrao_acabamento", "padrao"]),
             (("CONSERV",), ["estado_conservacao", "conservacao"]),
@@ -1413,14 +1583,97 @@ def sugerir_valor_avaliando_por_coluna(col_name, df_trab, dados_ia):
         for chaves_col, chaves_ia in mapa_ia:
             if any(k in c_up for k in chaves_col):
                 for ki in chaves_ia:
-                    val = dados_ia.get(ki)
-                    if val is not None:
-                        try:
-                            return float(str(val).replace(",", "."))
-                        except Exception:
-                            pass
+                    v_ok = _parse_float_seguro(d_ia.get(ki))
+                    if v_ok is not None:
+                        if "CONSERV" in c_up and idade_ia is not None and idade_ia >= 3 and v_ok >= 6:
+                            return 5.0
+                        return round(v_ok, 2)
+
     med = pd.to_numeric(_normalizar_num_ptbr(df_trab[col_name]), errors="coerce").median()
-    return round(float(med), 2) if pd.notna(med) else 0.0
+    val_med = round(float(med), 2) if pd.notna(med) else 0.0
+    # Se caiu na mediana da amostra para Conservação mas sabemos que imóvel tem >= 3 anos, não sugerir 6 (Novo)
+    if "CONSERV" in c_up and idade_ia is not None and idade_ia >= 3 and val_med >= 6:
+        return 5.0
+    return val_med
+
+
+def analisar_aderencia_mercado_web(
+    api_key,
+    meta,
+    valor_calculo,
+    vu_calculo,
+    valor_compra_venda,
+    valor_financiado=0.0,
+    arbitrio_inf=0.0,
+    arbitrio_sup=0.0,
+    av_valores=None,
+):
+    """
+    Pesquisa anúncios semelhantes na região via Gemini + Google Search para gerar
+    uma justificativa técnica fundamentada comparando o Valor de Compra & Venda com o Valor do Cálculo.
+    """
+    from google.genai import types
+
+    area = float(meta.get("area_principal") or 100.0)
+    vu_cv = (valor_compra_venda / area) if area > 0 else 0.0
+    dif_rs = valor_compra_venda - valor_calculo
+    dif_pct = ((valor_compra_venda - valor_calculo) / valor_calculo) * 100.0 if valor_calculo > 0 else 0.0
+    local = " — ".join([x for x in [meta.get("bairro"), meta.get("cidade")] if str(x or "").strip()])
+
+    prompt_ad = f"""
+Você é um Engenheiro de Avaliações Sênior (ABNT NBR 14.653-2 e normativos CAIXA).
+Precisamos de uma **Justificativa Técnica Fundamentada com Pesquisa de Mercado na Web** para explicar a aderência (ou divergência) entre o **Valor de Compra & Venda** e o **Valor Calculado pelo Modelo Estatístico**.
+
+DADOS DO IMÓVEL AVALIANDO:
+- Endereço: {meta.get('endereco') or 'Não informado'}
+- Bairro / Cidade: {local or 'Não informado'}
+- Tipologia: {meta.get('tipologia') or 'Casa'}
+- Área Principal: {area:.2f} m²
+- Variáveis do Avaliando: {json.dumps(av_valores or {}, ensure_ascii=False)}
+
+COMPARATIVO DE VALORES:
+- Valor Total Compra & Venda: {fmt_moeda_ptbr(valor_compra_venda)} ({fmt_moeda_ptbr(vu_cv)}/m²)
+- Valor Total do Cálculo (Mediana): {fmt_moeda_ptbr(valor_calculo)} ({fmt_moeda_ptbr(vu_calculo)}/m²)
+- Campo de Arbítrio (±15%): {fmt_moeda_ptbr(arbitrio_inf)} a {fmt_moeda_ptbr(arbitrio_sup)}
+- Diferença (C&V vs. Cálculo): {fmt_moeda_ptbr(dif_rs)} ({dif_pct:+.1f}%)
+- Valor Proposto a Financiar: {fmt_moeda_ptbr(valor_financiado) if valor_financiado > 0 else 'Não informado'}
+
+TAREFA OBRIGATÓRIA:
+1. Use a busca na internet (Google Search) para localizar anúncios atuais de imóveis semelhantes (mesma tipologia, bairro/região e faixa de área) em imobiliárias locais e portais (ZAP, VivaReal, OLX, Imovelweb, Chaves na Mão).
+2. Apresente uma **tabela Markdown** com os imóveis comparáveis encontrados (Bairro/Rua, Área m², Valor Total, R$/m², Fonte/Imobiliária).
+3. Elabore uma **Justificativa Técnica Fundamentada (pronta para constar no laudo ou parecer)** analisando:
+   - O valor de Compra & Venda ({fmt_moeda_ptbr(valor_compra_venda)}) está compatível, acima ou abaixo dos anúncios semelhantes da região?
+   - O valor do cálculo ({fmt_moeda_ptbr(valor_calculo)}) reflete adequadamente o mercado ou há fatores (ex.: área construída, terreno, padrão, conservação, benfeitorias não captadas ou fator oferta ~5%–10%) que explicam a diferença de {dif_pct:+.1f}%?
+   - Recomendação objetiva para o avaliador (manter o valor do modelo, usar o campo de arbítrio, ou revisar variáveis/amostras).
+"""
+
+    resp, _mod_ad, usou_web, aviso = _chamar_gemini_inteligente(
+        api_key=api_key,
+        contents=prompt_ad,
+        tipo_tarefa="profundo",
+        usar_web=True,
+        temperature=0.2,
+    )
+
+    texto = getattr(resp, "text", "") or ""
+    fontes = []
+    try:
+        cand = resp.candidates[0]
+        gm = getattr(cand, "grounding_metadata", None)
+        chunks = getattr(gm, "grounding_chunks", None) or []
+        vistos = set()
+        for ch in chunks:
+            web = getattr(ch, "web", None)
+            if web:
+                uri = getattr(web, "uri", "")
+                title = getattr(web, "title", "") or uri
+                if uri and uri not in vistos:
+                    vistos.add(uri)
+                    fontes.append({"titulo": title, "url": uri})
+    except Exception:
+        pass
+
+    return {"texto_md": texto, "fontes": fontes, "usou_web": usou_web, "aviso": aviso}
 
 
 # ==============================================================================
@@ -1757,6 +2010,272 @@ def _tipo_variavel_sisren_dea(nome_var):
     return "Quantitativa"
 
 
+def _extrair_indices_usados_modelo(df_trab, res, col_y):
+    """Retorna os índices exatos de df_trab usados na regressão vencedora."""
+    venc = res["vencedor"]
+    vars_ativas = res["vars_ativas"]
+    y_raw = venc.get("y_raw")
+    n_reg = len(y_raw) if y_raw is not None else 0
+
+    if hasattr(y_raw, "index") and len(y_raw.index) == n_reg:
+        if set(y_raw.index.tolist()).issubset(set(df_trab.index.tolist())):
+            return list(y_raw.index)
+    try:
+        rl = list(venc["model"].model.data.row_labels)
+        if len(rl) == n_reg and set(rl).issubset(set(df_trab.index.tolist())):
+            return rl
+    except Exception:
+        pass
+    cols_req = [v for v in vars_ativas if v in df_trab.columns] + ([col_y] if col_y in df_trab.columns else [])
+    df_tmp = df_trab.copy()
+    for c in cols_req:
+        df_tmp[c] = _normalizar_num_ptbr(df_tmp[c])
+    return list(df_tmp.dropna(subset=cols_req).index)[:n_reg]
+
+
+def _pontuar_modelo_nbr(res, n_outliers_rem=0):
+    """Calcula pontuação técnica (0 a 115) aderente à ABNT NBR 14.653-2 para ranquear modelos."""
+    venc = res["vencedor"]
+    diag = res["diagnosticos"]
+    av_p = res.get("avaliando_pred") or {}
+
+    sig_max = float(venc.get("max_sig_pct", 100.0))
+    fiv_max = float(diag.get("max_vif", 99.0))
+    r2_adj = float(venc.get("r2_adj", 0.0))
+    ic_amp = float(av_p.get("amplitude_ic80_pct", 99.0)) if av_p else 99.0
+    shapiro_p = diag.get("shapiro_p")
+    bp_p = diag.get("bp_p")
+    n_extrap = len(av_p.get("extrapolacoes") or [])
+
+    score = 0.0
+    # 1. Fundamentação — Significância máxima dos regressores (Tabela 1, item 6)
+    if sig_max <= 10.0:
+        score += 40.0
+    elif sig_max <= 20.0:
+        score += 26.0
+    elif sig_max <= 30.0:
+        score += 12.0
+    else:
+        score -= 25.0
+
+    # 2. Precisão — Amplitude IC 80% (Tabela 2)
+    if ic_amp <= 30.0:
+        score += 25.0
+    elif ic_amp <= 40.0:
+        score += 15.0
+    elif ic_amp <= 50.0:
+        score += 5.0
+    else:
+        score -= 10.0
+
+    # 3. Multicolinearidade (FIV < 5)
+    if fiv_max < 5.0:
+        score += 15.0
+    elif fiv_max < 10.0:
+        score += 4.0
+    else:
+        score -= 18.0
+
+    # 4. Poder explicativo (R² ajustado)
+    score += max(0.0, min(1.0, r2_adj)) * 25.0
+
+    # 5. Pressupostos (Normalidade e Homocedasticidade)
+    if shapiro_p is not None and shapiro_p > 0.05:
+        score += 5.0
+    if bp_p is not None and bp_p > 0.05:
+        score += 5.0
+
+    # 6. Parcimônia: leve bônus para manter mais variáveis válidas (até 5) e leve penalidade por remover dados/extrapolar
+    score += min(len(res["vars_ativas"]), 5) * 1.2
+    score -= n_outliers_rem * 1.8
+    score -= n_extrap * 4.0
+
+    return round(score, 2)
+
+
+def otimizar_modelos_nbr(
+    df_trab,
+    vars_candidatas,
+    col_y,
+    dados_ia,
+    meta,
+    modo_sw="SisReN",
+    vars_obrigatorias=None,
+    min_vars=2,
+    max_vars=5,
+    permitir_desabilitar_outliers=True,
+    max_outliers=3,
+    callback_progresso=None,
+):
+    """
+    Roda múltiplas simulações combinando habilitação/desabilitação de variáveis da Planilha-Mãe
+    e remoção controlada de outliers (|Resíduo Studentizado| > 1,95σ, respeitando micronumerosidade 3*(k+1)
+    e limite de 10% da amostra), retornando o ranking dos melhores modelos segundo a ABNT NBR 14.653-2.
+    """
+    vars_obrig = [v for v in (vars_obrigatorias or []) if v in vars_candidatas]
+    y_num = _normalizar_num_ptbr(df_trab[col_y])
+
+    # Pré-seleção inteligente se houver muitas variáveis candidatas na Planilha-Mãe (mantém as 9 melhores + obrigatórias)
+    if len(vars_candidatas) > 9:
+        scores_v = []
+        for v in vars_candidatas:
+            s_v = _normalizar_num_ptbr(df_trab[v])
+            mask_ok = s_v.notna() & y_num.notna()
+            comp_ratio = float(mask_ok.mean())
+            try:
+                corr_abs = abs(float(s_v[mask_ok].corr(y_num[mask_ok], method="spearman")))
+                if np.isnan(corr_abs):
+                    corr_abs = 0.0
+            except Exception:
+                corr_abs = 0.0
+            scores_v.append((v, comp_ratio * 0.55 + corr_abs * 0.45))
+        scores_v.sort(key=lambda x: x[1], reverse=True)
+        pool_vars = list(vars_obrig)
+        for v, _ in scores_v:
+            if v not in pool_vars and len(pool_vars) < 9:
+                pool_vars.append(v)
+    else:
+        pool_vars = list(vars_candidatas)
+
+    opcionais = [v for v in pool_vars if v not in vars_obrig]
+    k_min = max(1, min_vars, len(vars_obrig))
+    k_max = min(max_vars, len(pool_vars))
+
+    # Gera combinações válidas em micronumerosidade
+    combos_validas = []
+    for k in range(k_min, k_max + 1):
+        r_opt = k - len(vars_obrig)
+        if r_opt < 0 or r_opt > len(opcionais):
+            continue
+        for comb_opt in itertools.combinations(opcionais, r_opt):
+            comb = list(vars_obrig) + list(comb_opt)
+            n_comp = int(df_trab[comb + [col_y]].dropna().shape[0])
+            if n_comp >= 3 * (len(comb) + 1):
+                combos_validas.append((comb, n_comp))
+
+    # Ordena priorizando maior amostra completa e limita a 40 combinações na 1ª fase para resposta rápida
+    combos_validas.sort(key=lambda x: (x[1], len(x[0])), reverse=True)
+    combos_testar = [c for c, _ in combos_validas[:40]]
+
+    if not combos_testar:
+        return [], 0
+
+    # Pré-calcula valores sugeridos do avaliando para todas as variáveis do pool
+    av_cache = {"AREA_PRINCIPAL": float(meta.get("area_principal") or 100.0)}
+    for v in pool_vars:
+        av_cache[v] = sugerir_valor_avaliando_por_coluna(v, df_trab, dados_ia, meta=meta)
+
+    resultados = []
+    total_etapas = len(combos_testar) + (6 if permitir_desabilitar_outliers else 0)
+    feito = 0
+
+    # FASE 1: Combinações de variáveis (todos os dados habilitados)
+    for comb in combos_testar:
+        av_sub = {"AREA_PRINCIPAL": av_cache["AREA_PRINCIPAL"]}
+        for v in comb:
+            av_sub[v] = av_cache[v]
+        try:
+            res_c = rodar_simulacao_cientifica(
+                df_base=df_trab,
+                vars_x=comb,
+                col_y=col_y,
+                avaliando=av_sub,
+                modo=modo_sw,
+            )
+            if res_c and res_c.get("sucesso"):
+                sc = _pontuar_modelo_nbr(res_c, n_outliers_rem=0)
+                resultados.append({
+                    "score": sc,
+                    "vars": list(comb),
+                    "av_valores": dict(av_sub),
+                    "res": res_c,
+                    "df_trab_usado": df_trab.copy(),
+                    "outliers_desabilitados": [],
+                })
+        except Exception:
+            pass
+        feito += 1
+        if callback_progresso:
+            callback_progresso(min(0.95, feito / max(1, total_etapas)))
+
+    # FASE 2: Desabilitação controlada de outliers nos 6 melhores modelos da Fase 1
+    if permitir_desabilitar_outliers and max_outliers > 0 and resultados:
+        resultados.sort(key=lambda x: x["score"], reverse=True)
+        top_fase1 = resultados[:6]
+        novos_com_outliers = []
+
+        for item in top_fase1:
+            df_cur = item["df_trab_usado"].copy()
+            res_cur = item["res"]
+            comb = item["vars"]
+            av_sub = item["av_valores"]
+            n_inicial = res_cur["micro"]["n_valido"]
+            lim_rem = min(int(max_outliers), max(1, int(n_inicial * 0.10)))
+            removidos = []
+
+            for _ in range(lim_rem):
+                rs_arr = np.asarray(res_cur["diagnosticos"].get("resid_stud", []), dtype=float)
+                if len(rs_arr) == 0:
+                    break
+                idx_usados = _extrair_indices_usados_modelo(df_cur, res_cur, col_y)
+                if len(idx_usados) != len(rs_arr):
+                    break
+                pos_pior = int(np.argmax(np.abs(rs_arr)))
+                val_pior = float(rs_arr[pos_pior])
+                if abs(val_pior) < 1.95:
+                    break  # Não há mais outliers relevantes
+                idx_drop = idx_usados[pos_pior]
+                df_next = df_cur.drop(index=[idx_drop])
+                n_comp_next = int(df_next[comb + [col_y]].dropna().shape[0])
+                if n_comp_next < 3 * (len(comb) + 1):
+                    break  # Respeita rigorosamente a micronumerosidade
+                try:
+                    res_next = rodar_simulacao_cientifica(
+                        df_base=df_next,
+                        vars_x=comb,
+                        col_y=col_y,
+                        avaliando=av_sub,
+                        modo=modo_sw,
+                    )
+                    if res_next and res_next.get("sucesso"):
+                        removidos.append((idx_drop, round(val_pior, 2)))
+                        df_cur = df_next
+                        res_cur = res_next
+                        sc_next = _pontuar_modelo_nbr(res_cur, n_outliers_rem=len(removidos))
+                        novos_com_outliers.append({
+                            "score": sc_next,
+                            "vars": list(comb),
+                            "av_valores": dict(av_sub),
+                            "res": res_cur,
+                            "df_trab_usado": df_cur.copy(),
+                            "outliers_desabilitados": list(removidos),
+                        })
+                    else:
+                        break
+                except Exception:
+                    break
+
+            feito += 1
+            if callback_progresso:
+                callback_progresso(min(1.0, feito / max(1, total_etapas)))
+
+        resultados.extend(novos_com_outliers)
+
+    # Deduplica mantendo a melhor versão por (vars, outliers) e retorna Top 5
+    resultados.sort(key=lambda x: x["score"], reverse=True)
+    top_unicos = []
+    vistos_keys = set()
+    for r in resultados:
+        chave_r = (tuple(sorted(r["vars"])), tuple(sorted([i for i, _ in r["outliers_desabilitados"]])))
+        if chave_r not in vistos_keys:
+            vistos_keys.add(chave_r)
+            top_unicos.append(r)
+        if len(top_unicos) >= 5:
+            break
+
+    return top_unicos, len(combos_testar)
+
+
 def montar_auditoria_replicacao(df_base_completa, df_trab, res, col_y):
     """
     Gera a tabela completa de auditoria (HABILITADO vs. DESABILITADO + motivo + estimado + resíduo)
@@ -1832,7 +2351,10 @@ def montar_auditoria_replicacao(df_base_completa, df_trab, res, col_y):
             rec["Resíduo Studentizado"] = rs_val if rs_val is not None else np.nan
         else:
             rec["Status_SisReN_SisDEA"] = "DESABILITADO"
-            if idx_row not in idx_trab_set:
+            outliers_map = st.session_state.get("outliers_desabilitados_map") or {}
+            if idx_row in outliers_map:
+                rec["Motivo_Status"] = f"Desabilitado — Outlier removido na otimização (Resíduo {outliers_map[idx_row]:+.2f}σ)"
+            elif idx_row not in idx_trab_set:
                 rec["Motivo_Status"] = "Desabilitado — Fora do filtro de bairro"
             else:
                 falt_cols = []
@@ -2211,6 +2733,13 @@ def inicializar_estado():
         "usar_planilha_mae": True,
         "df_novos_sessao": None,
         "modo_detetive_auto": True,
+        "avisos_rascunho_ia": [],
+        "aderencia_web_res": None,
+        "aderencia_web_chave": "",
+        "perfil_modelo_gemini": "🤖 Automático Híbrido (Pro p/ Análises & Revisões + Flash p/ Lotes)",
+        "sugestoes_modelos_nbr": [],
+        "total_combos_testadas": 0,
+        "outliers_desabilitados_map": {},
     }
     for k, v in defaults.items():
         if k not in st.session_state:
@@ -2243,6 +2772,12 @@ def resetar_novo_calculo():
     st.session_state["mae_drive_info"] = None
     st.session_state["usar_planilha_mae"] = True
     st.session_state["df_novos_sessao"] = None
+    st.session_state["avisos_rascunho_ia"] = []
+    st.session_state["aderencia_web_res"] = None
+    st.session_state["aderencia_web_chave"] = ""
+    st.session_state["sugestoes_modelos_nbr"] = []
+    st.session_state["total_combos_testadas"] = 0
+    st.session_state["outliers_desabilitados_map"] = {}
 
 
 inicializar_estado()
@@ -2329,6 +2864,15 @@ with st.sidebar:
                 "🤝 **Conta parceira conectada:** cada empresa utiliza a própria chave da API do Gemini. "
                 "Crie ou gerencie a sua em [aistudio.google.com/apikey](https://aistudio.google.com/apikey)."
             )
+
+    opcoes_perfis = list(PERFIS_MODELO_GEMINI.keys())
+    idx_perf = opcoes_perfis.index(st.session_state["perfil_modelo_gemini"]) if st.session_state["perfil_modelo_gemini"] in opcoes_perfis else 0
+    st.session_state["perfil_modelo_gemini"] = st.selectbox(
+        "🧠 Inteligência Gemini",
+        options=opcoes_perfis,
+        index=idx_perf,
+        help="No modo Automático Híbrido, usa Gemini 2.5 Pro para revisões, buscas e aderência e Gemini 2.5 Flash para enriquecimento em lote.",
+    )
 
     if isinstance(st.session_state["etapa"], int) and st.session_state["etapa"] > 0:
         st.caption(f"Software ativo: **{st.session_state['modo_software']}**")
@@ -2489,13 +3033,16 @@ elif st.session_state["etapa"] == 2:
                 st.warning("Envie o PDF do laudo rascunho ou ao menos uma foto.")
             else:
                 with st.spinner("Lendo laudo rascunho e extraindo características do imóvel..."):
+                    pdf_raw_av = pdf_av.read() if pdf_av else None
                     ft_list = [(f.read(), f.type) for f in (fotos_av or [])]
-                    dados_ia = extrair_imovel_de_pdf_e_fotos(
+                    dados_ia_bruto = extrair_imovel_de_pdf_e_fotos(
                         api_key=api_key,
-                        pdf_bytes=pdf_av.read() if pdf_av else None,
+                        pdf_bytes=pdf_raw_av,
                         fotos_bytes=ft_list,
                     )
+                    dados_ia, avisos_rasc = _enriquecer_extracao_pdf_rascunho(dados_ia_bruto, pdf_bytes=pdf_raw_av)
                     st.session_state["dados_rascunho_ia"] = dados_ia or {}
+                    st.session_state["avisos_rascunho_ia"] = avisos_rasc
                     meta = st.session_state["avaliando_meta"]
                     if isinstance(dados_ia, dict):
                         if dados_ia.get("endereco"):
@@ -2506,13 +3053,11 @@ elif st.session_state["etapa"] == 2:
                             meta["regiao"] = str(dados_ia["regiao"])
                         if dados_ia.get("bairro"):
                             meta["bairro"] = str(dados_ia["bairro"])
-                        for k_ar in ("area_privativa", "area_total", "area_construida", "area"):
-                            if dados_ia.get(k_ar):
-                                try:
-                                    meta["area_principal"] = float(str(dados_ia[k_ar]).replace(",", "."))
-                                    break
-                                except Exception:
-                                    pass
+                        for k_ar in ("area_privativa", "area_total", "area_construida", "area_edificada", "area"):
+                            v_ar_ok = _parse_float_seguro(dados_ia.get(k_ar))
+                            if v_ar_ok is not None and v_ar_ok > 5:
+                                meta["area_principal"] = round(v_ar_ok, 2)
+                                break
                         tip_ia = str(dados_ia.get("tipologia", "")).lower()
                         if "apto" in tip_ia or "apart" in tip_ia:
                             meta["tipologia"] = "Apto"
@@ -2524,6 +3069,8 @@ elif st.session_state["etapa"] == 2:
                             meta["tipologia"] = "Comercial"
                 st.success("Rascunho lido com sucesso! Confira os dados abaixo.")
 
+        for av_r in (st.session_state.get("avisos_rascunho_ia") or []):
+            st.warning(f"🛡️ {av_r}")
         if st.session_state["dados_rascunho_ia"]:
             with st.expander("🔍 Ver todos os campos extraídos do rascunho pela IA", expanded=False):
                 st.json(st.session_state["dados_rascunho_ia"])
@@ -3467,6 +4014,99 @@ elif st.session_state["etapa"] == 4:
                 vars_candidatas.append(c)
         df_trab[col_vu] = _normalizar_num_ptbr(df_trab[col_vu])
 
+        # ==============================================================
+        # AUTO-MODELAGEM: RODAR VÁRIAS SIMULAÇÕES E SUGERIR MELHORES MODELOS
+        # ==============================================================
+        with st.expander("🤖 Auto-Modelagem Inteligente (Testar Combinações de Variáveis & Dados)", expanded=True):
+            st.caption(
+                "O robô testa automaticamente dezenas de combinações de variáveis da Planilha-Mãe (habilitando/desabilitando variáveis e outliers com |resíduo| > 1,95σ) "
+                "e ranqueia os melhores modelos segundo a ABNT NBR 14.653-2 (Grau de Fundamentação, Precisão, FIV e R² ajustado)."
+            )
+            oa1, oa2, oa3, oa4 = st.columns([2, 1, 1, 1.3])
+            vars_obrig_sel = oa1.multiselect(
+                "Variáveis obrigatórias (opcional):",
+                options=vars_candidatas,
+                default=[],
+                key="wiz_auto_obrig",
+                help="Se quiser forçar que alguma variável (ex.: Área Total) entre em todas as simulações.",
+            )
+            min_v_auto = oa2.number_input("Mín. vars", min_value=1, max_value=max(1, len(vars_candidatas)), value=min(2, len(vars_candidatas)), step=1, key="wiz_auto_minv")
+            max_v_auto = oa3.number_input("Máx. vars", min_value=int(min_v_auto), max_value=min(7, max(1, len(vars_candidatas))), value=min(5, max(int(min_v_auto), len(vars_candidatas))), step=1, key="wiz_auto_maxv")
+            desab_out_auto = oa4.checkbox("Desabilitar outliers (>1,95σ)", value=True, key="wiz_auto_out")
+
+            if st.button("✨ Rodar Múltiplas Simulações e Sugerir Melhores Variáveis", type="primary", use_container_width=True):
+                prog_opt = st.progress(0.0)
+                with st.status("🤖 Rodando simulações científicas (habilitando/desabilitando variáveis e dados)...", expanded=True) as st_opt:
+                    st.write(f"📊 Avaliando combinações de {int(min_v_auto)} a {int(max_v_auto)} variáveis dentre **{len(vars_candidatas)} candidatas**...")
+                    top_mods, n_tested = otimizar_modelos_nbr(
+                        df_trab=df_trab,
+                        vars_candidatas=vars_candidatas,
+                        col_y=col_vu,
+                        dados_ia=st.session_state["dados_rascunho_ia"],
+                        meta=meta,
+                        modo_sw=st.session_state["modo_software"],
+                        vars_obrigatorias=vars_obrig_sel,
+                        min_vars=int(min_v_auto),
+                        max_vars=int(max_v_auto),
+                        permitir_desabilitar_outliers=desab_out_auto,
+                        max_outliers=3,
+                        callback_progresso=lambda p: prog_opt.progress(min(1.0, p)),
+                    )
+                    st.session_state["sugestoes_modelos_nbr"] = top_mods
+                    st.session_state["total_combos_testadas"] = n_tested
+                    if top_mods:
+                        st_opt.update(
+                            label=f"✅ {n_tested} combinações simuladas — Top {len(top_mods)} modelos sugeridos prontos!",
+                            state="complete",
+                            expanded=False,
+                        )
+                    else:
+                        st_opt.update(label="⚠️ Nenhum modelo válido encontrado com essas restrições.", state="error", expanded=True)
+
+            sugestoes = st.session_state.get("sugestoes_modelos_nbr") or []
+            if sugestoes:
+                st.markdown(f"**🏆 Top {len(sugestoes)} Modelos Sugeridos (de {st.session_state.get('total_combos_testadas', 0)} combinações testadas):**")
+                linhas_rank = []
+                for idx_r, item_r in enumerate(sugestoes, start=1):
+                    v_r = item_r["res"]["vencedor"]
+                    d_r = item_r["res"]["diagnosticos"]
+                    ap_r = item_r["res"].get("avaliando_pred") or {}
+                    n_out_r = len(item_r["outliers_desabilitados"])
+                    linhas_rank.append({
+                        "Rank": f"#{idx_r}",
+                        "Score NBR": item_r["score"],
+                        "Variáveis Sugeridas": ", ".join(item_r["vars"]),
+                        "Dados (n)": item_r["res"]["micro"]["n_valido"],
+                        "Outliers Desab.": n_out_r,
+                        "Sig. Máx.": f"{v_r['max_sig_pct']:.2f}% ({d_r['g_reg']})",
+                        "IC 80%": f"{ap_r.get('amplitude_ic80_pct', 0):.2f}% ({ap_r.get('grau_precisao', '—')})" if ap_r else "—",
+                        "FIV Máx.": round(float(d_r["max_vif"]), 2),
+                        "R² aj.": round(float(v_r["r2_adj"]), 4),
+                        "Valor Total Est.": fmt_moeda_ptbr(ap_r.get("valor_total_mediana", 0.0)) if ap_r else "—",
+                    })
+                st.dataframe(pd.DataFrame(linhas_rank), use_container_width=True, hide_index=True)
+
+                st.caption("Clique em um modelo abaixo para aplicar suas variáveis e dados desabilitados e ir direto para o Resultado:")
+                cols_ap = st.columns(len(sugestoes))
+                for idx_r, item_r in enumerate(sugestoes):
+                    lbl_ap = f"✅ Usar #{idx_r + 1} (Score {item_r['score']:.0f})"
+                    if cols_ap[idx_r].button(lbl_ap, type="primary" if idx_r == 0 else "secondary", use_container_width=True, key=f"wiz_apply_opt_{idx_r}"):
+                        st.session_state["vars_selecionadas"] = list(item_r["vars"])
+                        st.session_state["av_valores_vars"] = dict(item_r["av_valores"])
+                        st.session_state["ultimo_resultado"] = item_r["res"]
+                        st.session_state["ultimo_col_y"] = col_vu
+                        st.session_state["ultimo_df_trab"] = item_r["df_trab_usado"].copy()
+                        st.session_state["outliers_desabilitados_map"] = {i_o: r_o for i_o, r_o in item_r["outliers_desabilitados"]}
+                        st.session_state["calculo_salvo_drive"] = False
+                        st.session_state["info_salvamento_drive"] = ""
+                        st.session_state["aderencia_web_res"] = None
+                        st.session_state["aderencia_web_chave"] = ""
+                        st.session_state["etapa"] = 5
+                        st.rerun()
+
+        st.divider()
+        st.subheader("🎛️ Ou selecione manualmente as variáveis do modelo")
+
         default_vars = [v for v in st.session_state["vars_selecionadas"] if v in vars_candidatas]
         if not default_vars:
             default_vars = vars_candidatas[: min(3, len(vars_candidatas))]
@@ -3492,9 +4132,20 @@ elif st.session_state["etapa"] == 4:
         st.caption("Se você subiu o Laudo Rascunho na Etapa 2, os valores encontrados já vêm pré-preenchidos. Confira ou ajuste:")
         av_valores = {"AREA_PRINCIPAL": float(meta["area_principal"])}
         if vars_sel:
+            idade_rasc = _parse_float_seguro(
+                (st.session_state.get("dados_rascunho_ia") or {}).get("idade_aparente")
+                or (st.session_state.get("dados_rascunho_ia") or {}).get("idade")
+            )
+            if idade_rasc is not None and idade_rasc >= 3:
+                st.caption(
+                    f"🛡️ **Conferência automática:** Área Principal sincronizada da Etapa 2 (**{meta['area_principal']:.2f} m²**) · "
+                    f"Idade aparente detectada (**{int(round(idade_rasc))} anos**) — Estado de Conservação travado em no máximo **5 (Bom)** (não usar 6 = Novo)."
+                )
+            else:
+                st.caption(f"📐 Área Principal sincronizada da Etapa 2: **{meta['area_principal']:.2f} m²** (confira se todas as variáveis abaixo batem com o laudo rascunho).")
             cols_av = st.columns(min(4, len(vars_sel)))
             for idx_v, v in enumerate(vars_sel):
-                val_sug = sugerir_valor_avaliando_por_coluna(v, df_trab, st.session_state["dados_rascunho_ia"])
+                val_sug = sugerir_valor_avaliando_por_coluna(v, df_trab, st.session_state["dados_rascunho_ia"], meta=meta)
                 av_valores[v] = cols_av[idx_v % len(cols_av)].number_input(
                     f"{v}",
                     value=float(val_sug),
@@ -3524,6 +4175,9 @@ elif st.session_state["etapa"] == 4:
                 st.session_state["av_valores_vars"] = dict(av_valores)
                 st.session_state["calculo_salvo_drive"] = False
                 st.session_state["info_salvamento_drive"] = ""
+                st.session_state["outliers_desabilitados_map"] = {}
+                st.session_state["aderencia_web_res"] = None
+                st.session_state["aderencia_web_chave"] = ""
                 st.session_state["etapa"] = 5
                 st.rerun()
 
@@ -3562,31 +4216,165 @@ elif st.session_state["etapa"] == 5:
         if res.get("nota_interacao"):
             st.info(res["nota_interacao"])
 
-        # KPIs
+        # Identifica qual variável tem a maior significância (p-valor)
+        pvals_dict = venc.get("pvals_pct") or {}
+        var_pior_sig = max(pvals_dict, key=lambda k: pvals_dict[k]) if pvals_dict else ""
+        val_pior_sig = float(pvals_dict.get(var_pior_sig, venc["max_sig_pct"])) if var_pior_sig else float(venc["max_sig_pct"])
+
+        # KPIs com distinção explícita entre GRAU DE FUNDAMENTAÇÃO e GRAU DE PRECISÃO (NBR 14.653-2)
         k1, k2, k3, k4, k5 = st.columns(5)
         k1.metric("R² (Modelo)", f"{venc['r2']:.4f}", f"Orig: {venc['r2_orig']:.4f}")
         k2.metric("AICc (Akaike)", f"{venc['aicc']:.2f}", f"R² aj: {venc['r2_adj']:.4f}")
-        k3.metric("Sig. Máxima", f"{venc['max_sig_pct']:.2f}%", diag["g_reg"])
+        k3.metric(
+            "Sig. Máx. Regressores",
+            f"{val_pior_sig:.2f}%".replace(".", ","),
+            f"Fundamentação: {diag['g_reg']}",
+            help="NBR 14.653-2 (Tabela 1 — Grau de Fundamentação, item 6): significância máxima dos regressores ≤10% = Grau III | ≤20% = Grau II | ≤30% = Grau I.",
+        )
         k4.metric("FIV Máximo", f"{diag['max_vif']:.2f}", "OK < 5" if diag["max_vif"] < 5 else "Atenção")
-        k5.metric("Amostra (n)", f"{res['micro']['n_valido']}", diag["g_dados"])
+        k5.metric(
+            "Amostra (n)",
+            f"{res['micro']['n_valido']}",
+            f"Fundamentação: {diag['g_dados']}",
+            help="NBR 14.653-2 (Tabela 1 — Grau de Fundamentação, item 3): quantidade mínima de dados de mercado.",
+        )
+
+        # Diagnóstico imediato quando alguma variável tem significância alta (>10%) + botão 1-clique para testar sem ela
+        if var_pior_sig and val_pior_sig > 10.0 and len(res["vars_ativas"]) > 1:
+            lim_txt = "Grau I de Fundamentação (limite 30%)" if val_pior_sig > 20.0 else "Grau II de Fundamentação (limite 20%)"
+            c_sig1, c_sig2 = st.columns([2.6, 1.4])
+            c_sig1.warning(
+                f"⚠️ **Significância alta em `{var_pior_sig}` ({val_pior_sig:.2f}%):** "
+                f"essa variável está puxando o item 6 da Tabela 1 para **{lim_txt}** "
+                "(≤10% = Grau III | ≤20% = Grau II | ≤30% = Grau I)."
+            )
+            if c_sig2.button(
+                f"⚡ Re-rodar sem `{var_pior_sig}`",
+                use_container_width=True,
+                help="Testa imediatamente o modelo removendo a variável de significância alta para buscar Grau II ou III de Fundamentação.",
+            ):
+                novas_vars = [v for v in res["vars_ativas"] if v != var_pior_sig]
+                novos_av = {k: v for k, v in st.session_state["av_valores_vars"].items() if k != var_pior_sig}
+                with st.spinner(f"Recalculando modelo sem {var_pior_sig}..."):
+                    res_novo = rodar_simulacao_cientifica(
+                        df_base=st.session_state["ultimo_df_trab"],
+                        vars_x=novas_vars,
+                        col_y=st.session_state["ultimo_col_y"],
+                        avaliando=novos_av,
+                        modo=modo_sw,
+                    )
+                st.session_state["vars_selecionadas"] = novas_vars
+                st.session_state["av_valores_vars"] = novos_av
+                st.session_state["ultimo_resultado"] = res_novo
+                st.session_state["calculo_salvo_drive"] = False
+                st.session_state["info_salvamento_drive"] = ""
+                st.session_state["aderencia_web_res"] = None
+                st.rerun()
 
         if av_p:
             st.subheader("🎯 Valor Estimado para o Avaliando")
-            a1, a2, a3, a4 = st.columns(4)
-            a1.metric("Valor Unitário (Mediana)", f"R$ {av_p['vu_mediana']:,.2f}/m²")
-            a2.metric("Valor Total (Mediana)", f"R$ {av_p['valor_total_mediana']:,.2f}" if av_p["valor_total_mediana"] else "—")
-            a3.metric("Amplitude IC 80%", f"{av_p['amplitude_ic80_pct']:.2f}%", av_p["grau_precisao"])
-            a4.metric("Campo de Arbítrio (±15%)", f"R$ {av_p['arbitrio_inf']:,.0f} – {av_p['arbitrio_sup']:,.0f}")
+            v_tot_med = float(av_p.get("valor_total_mediana") or 0.0)
+            vu_med = float(av_p.get("vu_mediana") or 0.0)
+            arb_tot_inf = v_tot_med * 0.85 if v_tot_med > 0 else float(av_p.get("arbitrio_inf") or 0.0)
+            arb_tot_sup = v_tot_med * 1.15 if v_tot_med > 0 else float(av_p.get("arbitrio_sup") or 0.0)
 
+            a1, a2, a3 = st.columns(3)
+            a1.metric("Valor Unitário (Mediana)", f"{fmt_moeda_ptbr(vu_med)}/m²")
+            a2.metric(
+                f"Valor Total ({float(meta.get('area_principal') or 0):.2f} m²)".replace(".", ","),
+                fmt_moeda_ptbr(v_tot_med) if v_tot_med > 0 else "—",
+            )
+            a3.metric(
+                "Amplitude IC 80%",
+                f"{av_p['amplitude_ic80_pct']:.2f}%".replace(".", ","),
+                f"Precisão: {av_p['grau_precisao']}",
+                help="NBR 14.653-2 (Tabela 2 — Grau de Precisão): amplitude do intervalo de confiança de 80% ≤30% = Grau III | 30%–40% = Grau II | 40%–50% = Grau I.",
+            )
+            st.caption(
+                f"📏 **Campo de Arbítrio (±15% sobre o Valor Total):** **{fmt_moeda_ptbr(arb_tot_inf)}** a **{fmt_moeda_ptbr(arb_tot_sup)}**  |  "
+                f"**Resumo NBR 14.653-2:** Fundamentação (Regressores: **{diag['g_reg']}** · Amostra: **{diag['g_dados']}**) · Precisão (IC 80%: **{av_p['grau_precisao']}**)."
+            )
+
+            # Quadro Completo de Aderência Compra & Venda vs. Cálculo + Justificativa com Pesquisa Web
             v_cv = float(meta.get("valor_compra_venda", 0.0))
-            if v_cv > 0 and av_p["valor_total_mediana"]:
-                desvio_pct = ((v_cv - av_p["valor_total_mediana"]) / av_p["valor_total_mediana"]) * 100.0
+            v_fin = float(meta.get("valor_financiado", 0.0))
+            if v_cv > 0 and v_tot_med > 0:
+                desvio_rs = v_cv - v_tot_med
+                desvio_pct = (desvio_rs / v_tot_med) * 100.0
+                area_av = float(meta.get("area_principal") or 1.0)
+                vu_cv = v_cv / area_av if area_av > 0 else 0.0
+
+                st.divider()
+                st.subheader("⚖️ Aderência: Valor de Compra & Venda vs. Valor do Cálculo")
+                ad1, ad2, ad3, ad4 = st.columns(4)
+                ad1.metric("Valor Total Compra & Venda", fmt_moeda_ptbr(v_cv), f"{fmt_moeda_ptbr(vu_cv)}/m²")
+                ad2.metric("Valor Total do Cálculo", fmt_moeda_ptbr(v_tot_med), f"{fmt_moeda_ptbr(vu_med)}/m²")
+                ad3.metric("Diferença (C&V − Cálculo)", fmt_moeda_ptbr(desvio_rs), f"{desvio_pct:+.1f}%".replace(".", ","))
+                ad4.metric(
+                    "Valor a Financiar",
+                    fmt_moeda_ptbr(v_fin) if v_fin > 0 else "Não informado",
+                    f"{(v_fin / v_tot_med * 100):.1f}% do cálculo" if (v_fin > 0 and v_tot_med > 0) else "—",
+                )
+
                 if abs(desvio_pct) <= 15:
-                    st.success(f"✅ **Aderência Compra & Venda:** Dentro da faixa ({desvio_pct:+.1f}% vs. modelo).")
+                    st.success(
+                        f"✅ **Aderente ao Campo de Arbítrio (±15%):** Compra & Venda ({fmt_moeda_ptbr(v_cv)}) está a **{desvio_pct:+.1f}%** "
+                        f"do Valor do Cálculo ({fmt_moeda_ptbr(v_tot_med)})."
+                    )
                 elif abs(desvio_pct) <= 25:
-                    st.warning(f"⚠️ **Aderência Compra & Venda:** Levemente fora ({desvio_pct:+.1f}% vs. modelo).")
+                    st.warning(
+                        f"⚠️ **Levemente fora do Campo de Arbítrio (±15%):** Compra & Venda ({fmt_moeda_ptbr(v_cv)}) está **{desvio_pct:+.1f}%** "
+                        f"({fmt_moeda_ptbr(desvio_rs)}) em relação ao Valor do Cálculo ({fmt_moeda_ptbr(v_tot_med)}). Recomenda-se justificar com pesquisa de mercado abaixo."
+                    )
                 else:
-                    st.error(f"🚨 **Aderência Compra & Venda:** Fora da faixa ({desvio_pct:+.1f}% vs. modelo).")
+                    st.error(
+                        f"🚨 **Fora da faixa de aderência:** Compra & Venda ({fmt_moeda_ptbr(v_cv)}) apresenta diferença de **{desvio_pct:+.1f}%** "
+                        f"({fmt_moeda_ptbr(desvio_rs)}) em relação ao Valor do Cálculo ({fmt_moeda_ptbr(v_tot_med)}). "
+                        "Confira a análise com anúncios semelhantes na região abaixo."
+                    )
+
+                # Pesquisa automática na web (quando fora da faixa >15% e chave ativa) ou sob demanda pelo botão
+                chave_ad = f"{round(v_cv, 2)}|{round(v_tot_med, 2)}|{meta.get('cidade')}|{meta.get('bairro')}|{meta.get('area_principal')}"
+                rodar_ad_auto = (abs(desvio_pct) > 15.0) and bool(api_key) and (st.session_state.get("aderencia_web_chave") != chave_ad)
+                rodar_ad_btn = st.button(
+                    "🌐 Pesquisar Anúncios Semelhantes na Região e Gerar Justificativa Fundamentada",
+                    type="primary" if st.session_state.get("aderencia_web_res") is None else "secondary",
+                    use_container_width=True,
+                )
+                if rodar_ad_auto or rodar_ad_btn:
+                    if not api_key:
+                        st.warning("Conecte o Drive da empresa (ou informe sua Chave API Gemini na barra lateral) para rodar a pesquisa web de aderência.")
+                    else:
+                        with st.status("🌐 Pesquisando anúncios semelhantes na região para fundamentar a aderência de valor...", expanded=True) as st_ad:
+                            st.write(
+                                f"🔎 Comparando **{meta.get('tipologia')} de {area_av:.2f} m²** em **{meta.get('bairro')} — {meta.get('cidade')}** "
+                                f"(C&V {fmt_moeda_ptbr(v_cv)} vs. Cálculo {fmt_moeda_ptbr(v_tot_med)}) com anúncios ativos..."
+                            )
+                            res_ad = analisar_aderencia_mercado_web(
+                                api_key=api_key,
+                                meta=meta,
+                                valor_calculo=v_tot_med,
+                                vu_calculo=vu_med,
+                                valor_compra_venda=v_cv,
+                                valor_financiado=v_fin,
+                                arbitrio_inf=arb_tot_inf,
+                                arbitrio_sup=arb_tot_sup,
+                                av_valores=st.session_state.get("av_valores_vars"),
+                            )
+                            st.session_state["aderencia_web_res"] = res_ad
+                            st.session_state["aderencia_web_chave"] = chave_ad
+                            st_ad.update(label="✅ Justificativa de aderência fundamentada com pesquisa web pronta!", state="complete", expanded=False)
+
+                if st.session_state.get("aderencia_web_res"):
+                    res_ad = st.session_state["aderencia_web_res"]
+                    with st.expander("📑 Justificativa Técnica de Aderência com Pesquisa de Mercado na Web", expanded=True):
+                        if res_ad.get("aviso"):
+                            st.warning(res_ad["aviso"])
+                        st.markdown(res_ad.get("texto_md", ""))
+                        if res_ad.get("fontes"):
+                            st.markdown("**🔗 Fontes consultadas na pesquisa web:**")
+                            for fw in res_ad["fontes"]:
+                                st.markdown(f"- [{fw['titulo']}]({fw['url']})")
 
             if av_p["extrapolacoes"]:
                 st.warning("⚠️ **Alerta de Extrapolação:** " + " | ".join(av_p["extrapolacoes"]))
