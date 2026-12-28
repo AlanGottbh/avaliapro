@@ -6,6 +6,9 @@ import io
 import os
 import json
 import re
+import base64
+import hashlib
+import hmac
 import unicodedata
 import urllib.parse
 import urllib.request
@@ -13,6 +16,7 @@ import pandas as pd
 import numpy as np
 import matplotlib.pyplot as plt
 import streamlit as st
+import streamlit.components.v1 as components
 
 from leitor_kml_pgv import (
     carregar_kml_ibge,
@@ -1153,6 +1157,121 @@ def _obter_config_oauth():
     return cid, csec, ruri
 
 
+COOKIE_DRIVE_NOME = "avaliapro_drive_tok"
+
+
+def _cookie_criptografar(dados_dict, segredo):
+    """Criptografa e assina (HMAC-SHA256) o token para salvar apenas no navegador do próprio usuário."""
+    if not segredo:
+        return ""
+    raw = json.dumps(dados_dict, separators=(",", ":")).encode("utf-8")
+    nonce = os.urandom(16)
+    key = hashlib.sha256(("enc:" + segredo).encode("utf-8")).digest()
+    mac_key = hashlib.sha256(("mac:" + segredo).encode("utf-8")).digest()
+    stream = bytearray()
+    ctr = 0
+    while len(stream) < len(raw):
+        stream.extend(hashlib.sha256(key + nonce + ctr.to_bytes(4, "big")).digest())
+        ctr += 1
+    ct = bytes(a ^ b for a, b in zip(raw, stream[: len(raw)]))
+    tag = hmac.new(mac_key, nonce + ct, hashlib.sha256).digest()[:16]
+    return base64.urlsafe_b64encode(nonce + tag + ct).decode("ascii")
+
+
+def _cookie_descriptografar(token_b64, segredo):
+    """Valida a assinatura e descriptografa o cookie do navegador."""
+    if not token_b64 or not segredo:
+        return None
+    try:
+        blob = base64.urlsafe_b64decode(token_b64.encode("ascii"))
+        if len(blob) < 33:
+            return None
+        nonce, tag, ct = blob[:16], blob[16:32], blob[32:]
+        key = hashlib.sha256(("enc:" + segredo).encode("utf-8")).digest()
+        mac_key = hashlib.sha256(("mac:" + segredo).encode("utf-8")).digest()
+        expected = hmac.new(mac_key, nonce + ct, hashlib.sha256).digest()[:16]
+        if not hmac.compare_digest(tag, expected):
+            return None
+        stream = bytearray()
+        ctr = 0
+        while len(stream) < len(ct):
+            stream.extend(hashlib.sha256(key + nonce + ctr.to_bytes(4, "big")).digest())
+            ctr += 1
+        raw = bytes(a ^ b for a, b in zip(ct, stream[: len(ct)]))
+        return json.loads(raw.decode("utf-8"))
+    except Exception:
+        return None
+
+
+def _injetar_js_cookie_drive():
+    """Executa no navegador a gravação ou remoção do cookie criptografado do Drive (somente neste navegador)."""
+    acao = st.session_state.pop("_drive_cookie_action", None)
+    if not acao:
+        return
+    if acao == "set":
+        val = st.session_state.pop("_drive_cookie_val", "")
+        if val:
+            js = f"""
+            <script>
+            try {{
+                var c = "{COOKIE_DRIVE_NOME}=" + encodeURIComponent("{val}") + "; path=/; max-age=2592000; SameSite=Lax; Secure";
+                window.parent.document.cookie = c;
+            }} catch(e) {{
+                document.cookie = "{COOKIE_DRIVE_NOME}=" + encodeURIComponent("{val}") + "; path=/; max-age=2592000; SameSite=Lax";
+            }}
+            </script>
+            """
+            components.html(js, height=0, width=0)
+    elif acao == "clear":
+        js = f"""
+        <script>
+        try {{
+            window.parent.document.cookie = "{COOKIE_DRIVE_NOME}=; path=/; max-age=0; SameSite=Lax; Secure";
+            window.parent.document.cookie = "{COOKIE_DRIVE_NOME}=; path=/; max-age=0; SameSite=Lax";
+        }} catch(e) {{
+            document.cookie = "{COOKIE_DRIVE_NOME}=; path=/; max-age=0; SameSite=Lax";
+        }}
+        </script>
+        """
+        components.html(js, height=0, width=0)
+
+
+def restaurar_sessao_drive_cookie():
+    """Restaura automaticamente o login do Google Drive a partir do cookie do navegador do usuário."""
+    if not DRIVE_LIBS_OK:
+        return
+    if st.session_state.get("drive_creds") is not None:
+        return
+    if st.session_state.get("_drive_desconectado_manual"):
+        return
+    cid, csec, _ = _obter_config_oauth()
+    if not cid or not csec:
+        return
+    try:
+        cookies = getattr(st, "context", None)
+        cookies = getattr(cookies, "cookies", None) if cookies is not None else None
+        if not cookies or COOKIE_DRIVE_NOME not in cookies:
+            return
+        raw_val = urllib.parse.unquote(str(cookies.get(COOKIE_DRIVE_NOME) or ""))
+        dados = _cookie_descriptografar(raw_val, csec)
+        if not dados or not dados.get("refresh_token"):
+            return
+        creds = OAuthCredentials(
+            token=None,
+            refresh_token=dados["refresh_token"],
+            token_uri="https://oauth2.googleapis.com/token",
+            client_id=cid,
+            client_secret=csec,
+            scopes=OAUTH_SCOPES,
+        )
+        creds.refresh(GoogleAuthRequest())
+        st.session_state["drive_creds"] = creds
+        st.session_state["drive_email"] = dados.get("email", "Conta Google conectada")
+    except Exception:
+        # Refresh token expirou (ex.: 7 dias no modo Em teste) -> limpa o cookie para evitar novas tentativas
+        st.session_state["_drive_cookie_action"] = "clear"
+
+
 def gerar_url_login_google():
     cid, _, ruri = _obter_config_oauth()
     if not cid:
@@ -1169,7 +1288,7 @@ def gerar_url_login_google():
 
 
 def processar_retorno_oauth():
-    """Captura o ?code= retornado pelo Google após escolher a conta e salva a sessão do Drive."""
+    """Captura o ?code= retornado pelo Google após escolher a conta, salva a sessão e grava cookie no navegador."""
     if not DRIVE_LIBS_OK:
         return
     qp = st.query_params
@@ -1205,6 +1324,7 @@ def processar_retorno_oauth():
             scopes=OAUTH_SCOPES,
         )
         st.session_state["drive_creds"] = creds
+        st.session_state["_drive_desconectado_manual"] = False
 
         # Busca o e-mail da conta conectada para exibir na tela
         try:
@@ -1217,6 +1337,15 @@ def processar_retorno_oauth():
                 st.session_state["drive_email"] = u_info.get("email", "Conta Google conectada")
         except Exception:
             st.session_state["drive_email"] = "Conta Google conectada"
+
+        # Salva o refresh_token criptografado em cookie deste navegador (mantém logado ao sair e voltar)
+        if tok.get("refresh_token"):
+            c_val = _cookie_criptografar(
+                {"refresh_token": tok["refresh_token"], "email": st.session_state["drive_email"]},
+                csec,
+            )
+            st.session_state["_drive_cookie_val"] = c_val
+            st.session_state["_drive_cookie_action"] = "set"
 
         st.query_params.clear()
         st.session_state["oauth_msg_ok"] = f"Google Drive conectado na conta: **{st.session_state['drive_email']}**"
@@ -1791,6 +1920,8 @@ def resetar_novo_calculo():
 
 inicializar_estado()
 processar_retorno_oauth()
+restaurar_sessao_drive_cookie()
+_injetar_js_cookie_drive()
 
 
 # ==============================================================================
@@ -1818,9 +1949,15 @@ with st.sidebar:
 
     if st.session_state.get("drive_creds") is not None:
         st.caption(f"✅ Conectado: **{st.session_state.get('drive_email', 'Conta Google')}**")
-        if st.button("🔄 Trocar Conta / Desconectar", use_container_width=True):
+        auth_url_troca = gerar_url_login_google()
+        c_tr1, c_tr2 = st.columns(2)
+        if auth_url_troca and DRIVE_LIBS_OK:
+            c_tr1.link_button("🔄 Trocar Conta", auth_url_troca, use_container_width=True)
+        if c_tr2.button("🚪 Sair", use_container_width=True):
             st.session_state["drive_creds"] = None
             st.session_state["drive_email"] = ""
+            st.session_state["_drive_desconectado_manual"] = True
+            st.session_state["_drive_cookie_action"] = "clear"
             st.rerun()
     else:
         auth_url_sb = gerar_url_login_google()
