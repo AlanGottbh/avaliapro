@@ -248,28 +248,28 @@ SINONIMOS_PLANILHA_MAE = {
     "Data_Coleta": ["data_coleta", "data", "data_pesquisa", "mes_ano"],
     "Latitude": ["latitude", "lat"],
     "Longitude": ["longitude", "lon", "lng", "long"],
-    "Setor Urbano": ["setor urbano", "setor_urbano", "setor", "localizacao_setor"],
-    "Renda Censitária (IBGE)": ["renda censitária (ibge)", "renda censitaria", "renda ibge", "renda_media", "renda"],
+    "Setor Urbano": ["setor urbano", "setor_urbano", "setor urb", "setor", "localizacao_setor"],
+    "Renda Censitária (IBGE)": ["renda censitária (ibge)", "renda censitaria", "renda cens", "renda ibge", "renda_media", "renda"],
     "PGV Prefeitura": ["pgv prefeitura", "pgv", "valor venal", "planta generica"],
     "Distância ao Polo (m)": ["distância ao polo (m)", "distancia ao polo", "dist_polo", "distancia polo"],
     "Localização / Vocação": ["localização / vocação", "localizacao", "localização", "vocacao", "vocação"],
     "Infraestrutura Urbana": ["infraestrutura urbana", "infraestrutura", "infra urbana"],
-    "Área Privativa (m²)": ["área privativa (m²)", "area privativa", "área privativa", "area_privativa", "area util", "área útil"],
+    "Área Privativa (m²)": ["área privativa (m²)", "area privativa", "área privativa", "area priv", "area_privativa", "area util", "área útil"],
     "Área Total (m²)": ["área total (m²)", "area total", "área total", "area_total", "area construida", "área construída", "area_construida", "area"],
-    "Área Terreno (m²)": ["área terreno (m²)", "area terreno", "área terreno", "area_terreno", "area lote", "área do terreno", "terreno"],
+    "Área Terreno (m²)": ["área terreno (m²)", "area terreno", "área terreno", "area de te", "area de terreno", "area_terreno", "area lote", "área do terreno", "terreno"],
     "Testada / Frente (m)": ["testada / frente (m)", "testada", "frente", "frente (m)"],
     "Topografia": ["topografia", "relevo", "perfil terreno"],
     "Situação na Quadra": ["situação na quadra", "situacao na quadra", "esquina", "situacao quadra"],
-    "Relação Terreno/Construção": ["relação terreno/construção", "relacao terreno/construcao", "relacao terreno/construca", "relacao_terreno", "terreno/construcao", "terreno/construca", "indice terreno"],
-    "Padrão de Acabamento": ["padrão de acabamento", "padrao de acabamento", "padrao acabamento", "padrão acabamento", "padrao_acabamento", "padrao", "padrão", "acabamento"],
-    "Estado de Conservação": ["estado de conservação", "estado de conservacao", "estado conservacao", "estado conservação", "estado_conservacao", "conservacao", "conservação", "foc"],
+    "Relação Terreno/Construção": ["relação terreno/construção", "relacao terreno/construcao", "relacao terreno/construca", "relacao te", "relacao_terreno", "terreno/construcao", "terreno/construca", "indice terreno"],
+    "Padrão de Acabamento": ["padrão de acabamento", "padrao de acabamento", "padrao acabamento", "padrão acabamento", "padrao ac", "padrao_acabamento", "padrao", "padrão", "acabamento"],
+    "Estado de Conservação": ["estado de conservação", "estado de conservacao", "estado conservacao", "estado conservação", "estado co", "estado_conservacao", "conservacao", "conservação", "foc"],
     "Idade Aparente": ["idade aparente", "idade_aparente", "idade"],
     "Nº de Pavimentos": ["nº de pavimentos", "numero de pavimentos", "pavimentos", "qtd pavimentos"],
     "Andar": ["andar", "pavimento"],
     "Elevador": ["elevador", "possui elevador", "tem elevador"],
     "Andar_Sem_Elevador": ["andar_sem_elevador", "andar sem elevador"],
     "Andar_Com_Elevador": ["andar_com_elevador", "andar com elevador"],
-    "Dormitórios": ["dormitórios", "dormitorios", "quartos", "qtd quartos", "dorms"],
+    "Dormitórios": ["dormitórios", "dormitorios", "dormitor", "quartos", "qtd quartos", "dorms"],
     "Suítes": ["suítes", "suites", "qtd suites"],
     "Banheiros": ["banheiros", "banhos", "wc", "bwc"],
     "Total Geral de Vagas": ["total geral de vagas", "vagas", "total_vagas", "garagem", "vagas garagem"],
@@ -282,7 +282,7 @@ SINONIMOS_PLANILHA_MAE = {
     "IPTU Anual (R$)": ["iptu anual (r$)", "iptu", "valor iptu"],
     "Oferta/Transação": ["oferta/transação", "oferta/transacao", "tipo dado", "natureza", "evento", "transacao", "oferta"],
     "Valor Total (R$)": ["valor total (r$)", "valor total", "valor_total", "preco", "preço", "valor"],
-    "Valor Unitário (R$/m²)": ["valor unitário (r$/m²)", "valor unitario", "valor_unitario", "vu", "r$/m2", "r$/m²"],
+    "Valor Unitário (R$/m²)": ["valor unitário (r$/m²)", "valor unitario", "valor unit", "valor_unitario", "vu", "r$/m2", "r$/m²"],
     "Origem_Dado": ["origem_dado", "origem", "origem dado"],
     "Rastreio_Detetive": ["rastreio_detetive", "rastreio", "observacao_origem", "confianca_dados"],
 }
@@ -1935,6 +1935,273 @@ def ler_planilha_mae(file_or_bytes, sheet_name=None):
     df = padronizar_para_planilha_mae(df)
     df.attrs["vars_desabilitadas_ast"] = sorted(set(vars_desab_ast))
     return df, xls.sheet_names, aba
+
+
+def _expandir_cabecalho_sisren_truncado(nome_col):
+    """Expande cabeçalhos truncados com '...' do relatório PDF do SisReN Windows para o nome completo canônico."""
+    s = str(nome_col or "").replace("\n", " ").strip()
+    s_clean = re.sub(r"\.{2,}$", "", s.lstrip("* ").strip()).strip()
+    n = _norm_colname(s_clean)
+
+    mapa_prefixos = [
+        ("valor unit", "Valor Unitário (R$/m²)"),
+        ("valor tot", "Valor Total (R$)"),
+        ("area de te", "Área Terreno (m²)"),
+        ("area terr", "Área Terreno (m²)"),
+        ("area priv", "Área Privativa (m²)"),
+        ("area tot", "Área Total (m²)"),
+        ("area const", "Área Total (m²)"),
+        ("relacao te", "Relação Terreno/Construção"),
+        ("padrao ac", "Padrão de Acabamento"),
+        ("estado co", "Estado de Conservação"),
+        ("conservac", "Estado de Conservação"),
+        ("dormitor", "Dormitórios"),
+        ("setor urb", "Setor Urbano"),
+        ("renda cen", "Renda Censitária (IBGE)"),
+        ("localizac", "Localização / Vocação"),
+        ("infraestr", "Infraestrutura Urbana"),
+        ("idade apa", "Idade Aparente"),
+        ("condomin", "Condomínio (R$/mês)"),
+        ("situacao ", "Situação na Quadra"),
+        ("topografi", "Topografia"),
+        ("complemen", "Complemento"),
+        ("informant", "Informante"),
+    ]
+    for pref, canon in mapa_prefixos:
+        if n.startswith(pref):
+            return canon
+    return s_clean or s
+
+
+def _extrair_paginas_sisren_pdfplumber(pdf_bytes):
+    """Tenta extrair as tabelas do PDF do SisReN usando pdfplumber (se instalado)."""
+    import pdfplumber
+    blocos_por_dado = {}
+    ordem_dados = []
+    cols_ordem = []
+    vars_ast = set()
+
+    with pdfplumber.open(io.BytesIO(pdf_bytes)) as pdf:
+        for page in pdf.pages:
+            tables = page.extract_tables() or []
+            tab_dados = None
+            for t in tables:
+                if t and len(t) >= 2 and any(_norm_colname(c) == "dado" for c in t[0]):
+                    tab_dados = t
+                    break
+            if not tab_dados:
+                continue
+            hdr = [str(c or "").replace("\n", " ").strip() for c in tab_dados[0]]
+            idx_dado = next((i for i, h in enumerate(hdr) if _norm_colname(h) == "dado"), None)
+            if idx_dado is None:
+                continue
+
+            cols_pagina = []
+            for h in hdr[idx_dado + 1 :]:
+                if not h:
+                    cols_pagina.append("")
+                    continue
+                eh_ast = h.lstrip().startswith("*")
+                h_exp = _expandir_cabecalho_sisren_truncado(h)
+                if eh_ast:
+                    vars_ast.add(h_exp)
+                if h_exp not in cols_ordem:
+                    cols_ordem.append(h_exp)
+                cols_pagina.append(h_exp)
+
+            for row in tab_dados[1:]:
+                if idx_dado >= len(row):
+                    continue
+                dado_txt = str(row[idx_dado] or "").strip()
+                star_txt = " ".join(str(row[i] or "") for i in range(idx_dado))
+                m_num = re.search(r"\d+", dado_txt)
+                if not m_num:
+                    continue
+                dado_id = int(m_num.group(0))
+                if dado_id not in blocos_por_dado:
+                    blocos_por_dado[dado_id] = {"Dado": dado_id, "Habilitado": True}
+                    ordem_dados.append(dado_id)
+                if "*" in star_txt or "*" in dado_txt:
+                    blocos_por_dado[dado_id]["Habilitado"] = False
+                for offset_c, h_exp in enumerate(cols_pagina):
+                    ci = idx_dado + 1 + offset_c
+                    if not h_exp or ci >= len(row):
+                        continue
+                    val = re.sub(r"\s+", " ", str(row[ci] or "").replace("\n", " ").strip())
+                    if val:
+                        blocos_por_dado[dado_id][h_exp] = val
+
+    return blocos_por_dado, ordem_dados, cols_ordem, sorted(vars_ast)
+
+
+def _extrair_paginas_sisren_pypdf(pdf_bytes):
+    """Extrai tabelas do PDF do SisReN usando apenas pypdf (extraction_mode='layout') — zero dependências extras."""
+    from pypdf import PdfReader
+    reader = PdfReader(io.BytesIO(pdf_bytes))
+    blocos_por_dado = {}
+    ordem_dados = []
+    cols_ordem = []
+    vars_ast = set()
+
+    for page in reader.pages:
+        try:
+            txt = page.extract_text(extraction_mode="layout") or ""
+        except TypeError:
+            txt = page.extract_text() or ""
+        lines = txt.splitlines()
+        hdr_idx = None
+        for i, ln in enumerate(lines):
+            if re.search(r"\bDado\b", ln) and len(re.split(r"\s{2,}", ln.strip())) >= 2:
+                hdr_idx = i
+                break
+        if hdr_idx is None:
+            continue
+
+        hdr_line = lines[hdr_idx]
+        tokens = [(m.start(), m.end(), m.group(0).strip()) for m in re.finditer(r"\S+(?: \S+)*", hdr_line)]
+        idx_dado_tok = next((i for i, (_, _, t) in enumerate(tokens) if _norm_colname(t) == "dado"), None)
+        if idx_dado_tok is None:
+            continue
+
+        col_specs = []
+        for ti in range(idx_dado_tok + 1, len(tokens)):
+            h_raw = tokens[ti][2]
+            eh_ast = h_raw.lstrip().startswith("*")
+            h_exp = _expandir_cabecalho_sisren_truncado(h_raw)
+            if eh_ast:
+                vars_ast.add(h_exp)
+            if h_exp not in cols_ordem:
+                cols_ordem.append(h_exp)
+            col_specs.append((tokens[ti][0], tokens[ti][1], h_exp))
+
+        dado_end = tokens[idx_dado_tok][1]
+
+        for ln in lines[hdr_idx + 1 :]:
+            if not ln.strip() or re.search(r"Página\s+\d+\s+de\s+\d+", ln, re.IGNORECASE):
+                continue
+            prefix = ln[: dado_end + 3]
+            m_d = re.match(r"^\s*(\*?)\s*(\d+)\b", prefix)
+            if not m_d:
+                continue
+            is_star = m_d.group(1) == "*"
+            dado_id = int(m_d.group(2))
+            if dado_id not in blocos_por_dado:
+                blocos_por_dado[dado_id] = {"Dado": dado_id, "Habilitado": True}
+                ordem_dados.append(dado_id)
+            if is_star:
+                blocos_por_dado[dado_id]["Habilitado"] = False
+
+            rest_start = m_d.end()
+            row_toks = [
+                (m.start() + rest_start, m.end() + rest_start, m.group(0).strip())
+                for m in re.finditer(r"\S+(?: \S+)*", ln[rest_start:])
+            ]
+            if len(row_toks) == len(col_specs):
+                for (_, _, h_exp), (_, _, val) in zip(col_specs, row_toks):
+                    blocos_por_dado[dado_id][h_exp] = val
+            else:
+                for rs, re_pos, val in row_toks:
+                    def _dist(spec):
+                        hs, he, _ = spec
+                        ov = min(re_pos, he) - max(rs, hs)
+                        if ov > 0:
+                            return -ov
+                        return min(abs(rs - hs), abs(re_pos - he))
+
+                    best_spec = min(col_specs, key=_dist)
+                    h_exp = best_spec[2]
+                    if h_exp in blocos_por_dado[dado_id] and blocos_por_dado[dado_id][h_exp]:
+                        blocos_por_dado[dado_id][h_exp] += " " + val
+                    else:
+                        blocos_por_dado[dado_id][h_exp] = val
+
+    return blocos_por_dado, ordem_dados, cols_ordem, sorted(vars_ast)
+
+
+def ler_pdf_tabela_sisren(pdf_bytes_or_file, cidade_default="", tipologia_default=""):
+    """
+    Lê relatórios de dados exportados em PDF pelo SisReN Windows (mesmo com colunas divididas
+    horizontalmente em várias páginas), reconstrói a tabela única pela coluna `Dado`,
+    preserva itens desabilitados com `*` na coluna `Habilitado` e identifica variáveis com `*`.
+    Retorna: (df_mae_padronizado, df_sisren_limpo, info_dict)
+    """
+    if isinstance(pdf_bytes_or_file, (bytes, bytearray)):
+        pdf_bytes = bytes(pdf_bytes_or_file)
+    else:
+        pdf_bytes = pdf_bytes_or_file.read()
+
+    blocos, ordem, cols_ordem, vars_ast = {}, [], [], []
+    metodo = "pypdf"
+    try:
+        blocos, ordem, cols_ordem, vars_ast = _extrair_paginas_sisren_pdfplumber(pdf_bytes)
+        metodo = "pdfplumber"
+    except Exception:
+        blocos, ordem, cols_ordem, vars_ast = {}, [], [], []
+
+    if not ordem:
+        blocos, ordem, cols_ordem, vars_ast = _extrair_paginas_sisren_pypdf(pdf_bytes)
+        metodo = "pypdf"
+
+    if not ordem:
+        return (
+            pd.DataFrame(columns=COLUNAS_PLANILHA_MAE_PADRAO),
+            pd.DataFrame(),
+            {"sucesso": False, "erro": "Não encontrei tabelas no formato SisReN (com coluna 'Dado') neste PDF."},
+        )
+
+    df_raw = pd.DataFrame([blocos[d] for d in ordem])
+    cols_limpo = ["Habilitado", "Dado"] + [c for c in cols_ordem if c in df_raw.columns]
+    df_sisren = df_raw[cols_limpo].copy()
+
+    # Converte colunas numéricas mantendo colunas de identificação como texto
+    cols_txt_sis = {"Habilitado", "Dado", "Endereço", "Complemento", "Bairro", "Informante", "Telefone", "Cidade", "UF", "Tipologia"}
+    for c in df_sisren.columns:
+        if c not in cols_txt_sis:
+            s_num = _normalizar_num_ptbr(df_sisren[c])
+            if s_num.notna().mean() >= 0.5:
+                df_sisren[c] = s_num
+
+    # Garante ordem padrão SisReN: Habilitado, Dado, Endereço, Complemento, Bairro, Informante, Telefone, Variáveis..., Valor Unitário
+    cols_id_ord = [c for c in ["Habilitado", "Dado", "Endereço", "Complemento", "Bairro", "Informante", "Telefone"] if c in df_sisren.columns]
+    col_vu_s = next((c for c in df_sisren.columns if "VALOR UNIT" in c.upper()), None)
+    cols_vars_ord = [c for c in df_sisren.columns if c not in cols_id_ord and c != col_vu_s]
+    ordem_final_sis = cols_id_ord + cols_vars_ord + ([col_vu_s] if col_vu_s else [])
+    df_sisren = df_sisren[ordem_final_sis].reset_index(drop=True)
+
+    # Gera também a versão completa da Planilha-Mãe (sem a coluna Dado para não poluir variáveis)
+    df_para_mae = df_sisren.drop(columns=["Dado"], errors="ignore").copy()
+    df_mae = padronizar_para_planilha_mae(
+        df_para_mae,
+        cidade_default=cidade_default,
+        tipologia_default=tipologia_default,
+        origem_default="PDF SisReN",
+    )
+    df_mae.attrs["vars_desabilitadas_ast"] = list(vars_ast)
+
+    n_total = len(df_sisren)
+    n_desab = int((~df_sisren["Habilitado"]).sum())
+    info = {
+        "sucesso": True,
+        "metodo": metodo,
+        "n_total": n_total,
+        "n_habilitados": n_total - n_desab,
+        "n_desabilitados": n_desab,
+        "dados_desabilitados": df_sisren.loc[~df_sisren["Habilitado"], "Dado"].tolist(),
+        "vars_desabilitadas_ast": list(vars_ast),
+        "colunas_extraidas": list(df_sisren.columns),
+    }
+    return df_mae, df_sisren, info
+
+
+def gerar_excel_de_pdf_sisren(df_sisren, df_mae=None):
+    """Exporta o PDF do SisReN reconstruído em Excel estilizado (Aba 1: Colar SisReN | Aba 2: Planilha-Mãe)."""
+    buf = io.BytesIO()
+    with pd.ExcelWriter(buf, engine="openpyxl") as writer:
+        df_sisren.to_excel(writer, sheet_name="1_Dados_SisReN_Organizados", index=False)
+        if df_mae is not None and len(df_mae) > 0:
+            df_mae.to_excel(writer, sheet_name="2_Planilha_Mae_Completa", index=False)
+        _estilizar_planilha_openpyxl(writer.book)
+    return buf.getvalue()
 
 
 def _parse_float_seguro(val):
@@ -5149,10 +5416,11 @@ elif st.session_state["etapa"] == 3:
     # ==================================================================
     # BLOCO 1: ADICIONAR DADOS (EXCEL, SISREN/SISDEA, LAUDOS PDF MISTURADOS)
     # ==================================================================
-    st.subheader("1️⃣ Adicionar seus dados (Excel, SisReN/SisDEA ou Laudos PDF)")
-    tab_xlsx, tab_sisren, tab_pdfs = st.tabs([
+    st.subheader("1️⃣ Adicionar seus dados (Excel, SisReN/SisDEA, PDF do SisReN ou Laudos PDF)")
+    tab_xlsx, tab_sisren, tab_pdf_sisren, tab_pdfs = st.tabs([
         "📤 Subir Excel (.xlsx)",
         "📋 Colar do SisReN / SisDEA (Ctrl+C)",
+        "📑 Importar PDF do SisReN",
         "📂 Importar Laudos Prontos (PDF — aceita misturados)",
     ])
 
@@ -5273,6 +5541,65 @@ elif st.session_state["etapa"] == 3:
                     st.rerun()
             except Exception as exc:
                 st.error(f"Não consegui ler o texto colado: {exc}")
+
+    with tab_pdf_sisren:
+        st.caption(
+            "Suba o PDF de tabela de dados gerado pelo **SisReN Windows** (mesmo dividido em várias páginas). "
+            "O robô junta todas as colunas automaticamente pelo nº do `Dado`, preserva os itens e variáveis com `*` "
+            "e já libera o download pronto em **Excel (.xlsx)**."
+        )
+        arq_pdf_sis = st.file_uploader("Envie o PDF exportado do SisReN (.pdf)", type=["pdf"], key="wiz_up_pdf_sisren")
+        if arq_pdf_sis is not None:
+            pdf_sis_bytes = arq_pdf_sis.read()
+            df_mae_ps, df_limpo_ps, info_ps = ler_pdf_tabela_sisren(
+                pdf_sis_bytes, cidade_default=cidade_atual, tipologia_default=tip_atual
+            )
+            if not info_ps.get("sucesso"):
+                st.error(info_ps.get("erro", "Não foi possível ler este PDF como tabela do SisReN."))
+            else:
+                st.success(
+                    f"✅ **PDF do SisReN lido e reconstruído:** **{info_ps['n_total']} dados** "
+                    f"(**{info_ps['n_habilitados']} habilitados** · **{info_ps['n_desabilitados']} desabilitados com `*`**"
+                    + (f": Dados {', '.join(str(x) for x in info_ps['dados_desabilitados'])}" if info_ps["dados_desabilitados"] else "")
+                    + ")"
+                    + (f"  \n📌 Variáveis marcadas com `*`: **{', '.join(info_ps['vars_desabilitadas_ast'])}**" if info_ps["vars_desabilitadas_ast"] else "")
+                )
+                st.dataframe(df_limpo_ps.head(12), use_container_width=True, hide_index=True)
+
+                xlsx_ps_bytes = gerar_excel_de_pdf_sisren(df_limpo_ps, df_mae_ps)
+                nome_xlsx_ps = f"{_sanitizar_nome_arquivo(os.path.splitext(arq_pdf_sis.name)[0], 'Dados_SisReN')}_Organizado.xlsx"
+
+                modo_ps = st.radio(
+                    "O que fazer com os dados deste PDF do SisReN?",
+                    [
+                        "➕ Somar à base ativa (Planilha-Mãe + PDF SisReN)",
+                        "🔄 Usar apenas este PDF do SisReN neste cálculo",
+                    ],
+                    horizontal=True,
+                    key="wiz_modo_pdf_sis",
+                )
+                salvar_drv_ps = True
+                if "apenas" in modo_ps:
+                    salvar_drv_ps = st.checkbox(
+                        "Também guardar estas amostras na Planilha-Mãe do Drive para o futuro",
+                        value=True,
+                        key="wiz_salva_drv_ps",
+                    )
+
+                c_ps1, c_ps2 = st.columns(2)
+                c_ps1.download_button(
+                    f"⬇️ Baixar em Excel Organizado ({nome_xlsx_ps})",
+                    data=xlsx_ps_bytes,
+                    file_name=nome_xlsx_ps,
+                    mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    use_container_width=True,
+                    key="wiz_dl_pdf_sisren",
+                )
+                if c_ps2.button("✅ Carregar PDF do SisReN na Base", type="primary", use_container_width=True, key="wiz_btn_pdf_sisren"):
+                    if info_ps.get("vars_desabilitadas_ast"):
+                        st.session_state["vars_desabilitadas_asterisco"] = sorted(set(info_ps["vars_desabilitadas_ast"]))
+                    _integrar_dados_importados(df_mae_ps, modo_ps, f"PDF SisReN ({arq_pdf_sis.name})", salvar_no_drive=salvar_drv_ps)
+                    st.rerun()
 
     with tab_pdfs:
         st.caption(
