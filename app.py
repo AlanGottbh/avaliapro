@@ -1,5 +1,5 @@
 """
-app.py — AvaliaPro v4.2 — SIOPI CAIXA & Molejo Pericial • Fluxo Guiado NBR 14.653 (SisReN / SisDEA)
+app.py — AvaliaPro v4.4 — Área Unificada & Auto-Leitura de Laudos • Fluxo Guiado NBR 14.653 (SisReN / SisDEA)
 Interface passo a passo intuitiva para Engenharia de Avaliações (CAIXA).
 """
 import io
@@ -46,7 +46,7 @@ except Exception:
 
 
 st.set_page_config(
-    page_title="AvaliaPro v4.2 • Engenharia de Avaliações NBR 14.653",
+    page_title="AvaliaPro v4.4 • Engenharia de Avaliações NBR 14.653",
     page_icon="🏛️",
     layout="wide",
 )
@@ -634,7 +634,6 @@ COLUNAS_PLANILHA_MAE_PADRAO = [
     "Área Privativa (m²)",
     "Área Comum (m²)",
     "Área Total c/ Comuns (m²)",
-    "Área Total (m²)",
     "Área Terreno (m²)",
     "Testada / Frente (m)",
     "Topografia",
@@ -741,10 +740,14 @@ SINONIMOS_PLANILHA_MAE = {
     "Distância ao Polo (m)": ["distância ao polo (m)", "distancia ao polo", "dist_polo", "distancia polo"],
     "Localização / Vocação": ["localização / vocação", "localizacao_vocacao", "localizacao", "localização", "vocacao", "vocação"],
     "Infraestrutura Urbana": ["infraestrutura urbana", "infraestrutura_urbana", "infraestrutura", "infra urbana"],
-    "Área Privativa (m²)": ["área privativa (m²)", "area privativa", "área privativa", "area priv", "area_privativa", "area util", "área útil", "privativa"],
+    "Área Privativa (m²)": [
+        "área privativa (m²)", "area privativa", "área privativa", "area priv", "area_privativa",
+        "area util", "área útil", "privativa",
+        "área total (m²)", "area total", "área total", "area_total",
+        "area construida", "área construída", "area_construida", "area edificada", "área edificada", "area",
+    ],
     "Área Comum (m²)": ["área comum (m²)", "area comum", "áreas comuns", "areas comuns", "area_comum", "comuns"],
     "Área Total c/ Comuns (m²)": ["área total c/ comuns (m²)", "area_total_comuns", "area total com comuns", "area total real"],
-    "Área Total (m²)": ["área total (m²)", "area total", "área total", "area_total", "area construida", "área construída", "area_construida", "area"],
     "Área Terreno (m²)": ["área terreno (m²)", "area terreno", "área terreno", "area de te", "area de terreno", "area_terreno", "area lote", "área do terreno", "terreno"],
     "Testada / Frente (m)": ["testada / frente (m)", "testada_frente", "testada", "frente", "frente (m)"],
     "Topografia": ["topografia", "relevo", "perfil terreno"],
@@ -1419,7 +1422,12 @@ def padronizar_para_planilha_mae(df_in, cidade_default="", tipologia_default="",
         "ocupacao_unidade", "uso_unidade", "acabamentos_texto", "fachada",
         "esquadrias", "idade_faixa_texto",
     }
-    for col_orig in df.columns:
+    # Garante que, se um arquivo antigo trouxer "Área Privativa" e "Área Total", a Privativa prevaleça antes de preencher lacunas com a Total
+    cols_ord_in = sorted(
+        list(df.columns),
+        key=lambda c: (0 if "priv" in _norm_colname(c) else 1),
+    )
+    for col_orig in cols_ord_in:
         cn = _norm_colname(col_orig)
         if cn in _ignorar_aux:
             continue
@@ -1459,7 +1467,6 @@ def padronizar_para_planilha_mae(df_in, cidade_default="", tipologia_default="",
     # Recálculos determinísticos (nunca sobrescrevem valor já existente)
     area_ref = (
         pd.to_numeric(df_out["Área Privativa (m²)"], errors="coerce")
-        .fillna(pd.to_numeric(df_out["Área Total (m²)"], errors="coerce"))
         .fillna(pd.to_numeric(df_out["Área Terreno (m²)"], errors="coerce"))
     )
     vt = pd.to_numeric(df_out["Valor Total (R$)"], errors="coerce")
@@ -1490,7 +1497,7 @@ def padronizar_para_planilha_mae(df_in, cidade_default="", tipologia_default="",
     df_out["Vagas Livres"] = v_liv_f.where(~(v_tot_f.notna() & v_pre_f.notna() & v_liv_f.isna() & (v_tot_f >= v_pre_f)), (v_tot_f - v_pre_f).clip(lower=0))
 
     ar_terr = pd.to_numeric(df_out["Área Terreno (m²)"], errors="coerce")
-    ar_const = pd.to_numeric(df_out["Área Total (m²)"], errors="coerce").fillna(pd.to_numeric(df_out["Área Privativa (m²)"], errors="coerce"))
+    ar_const = pd.to_numeric(df_out["Área Privativa (m²)"], errors="coerce")
     rel_tc = pd.to_numeric(df_out["Relação Terreno/Construção"], errors="coerce")
     df_out["Relação Terreno/Construção"] = rel_tc.fillna((ar_terr / ar_const.replace(0, np.nan)).round(4))
 
@@ -1576,7 +1583,6 @@ Retorne SOMENTE um bloco JSON válido delimitado por ```json e ``` no formato:
       "Link_Anuncio": "https://...",
       "Tipologia": "{tipologia}",
       "Área Privativa (m²)": 100.0,
-      "Área Total (m²)": 100.0,
       "Área Terreno (m²)": null,
       "Dormitórios": 3,
       "Suítes": 1,
@@ -2252,9 +2258,7 @@ def estimar_terreno_padrao_regional(df_in, cidade_padrao="", tipologia_padrao=""
     if len(df) == 0:
         return df, 0
 
-    ar_const = pd.to_numeric(df["Área Total (m²)"], errors="coerce").fillna(
-        pd.to_numeric(df["Área Privativa (m²)"], errors="coerce")
-    )
+    ar_const = pd.to_numeric(df["Área Privativa (m²)"], errors="coerce")
     ar_terr = pd.to_numeric(df["Área Terreno (m²)"], errors="coerce")
 
     n_est = 0
@@ -2408,7 +2412,6 @@ COLUNAS_AUXILIO_PRIORITARIAS = [
     "Endereço",
     "Bairro",
     "Área Privativa (m²)",
-    "Área Total (m²)",
     "Área Terreno (m²)",
     "Padrão de Acabamento",
     "Estado de Conservação",
@@ -2447,9 +2450,13 @@ def listar_lacunas_auxilio_avaliador(df_in, tipologia_padrao="Casa", colunas_alv
         for col in cols_check:
             if tip_r == "Apto" and col in ("Área Terreno (m²)", "Testada / Frente (m)", "Topografia", "Relação Terreno/Construção"):
                 continue
+            te_r_l = str(row.get("Tipo Empreendimento") or "").lower()
             if tip_r == "Casa" and col in ("Elevador", "Andar", "Condomínio (R$/mês)"):
                 continue
-            if tip_r == "Lote" and col in ("Área Privativa (m²)", "Área Total (m²)", "Padrão de Acabamento", "Estado de Conservação", "Dormitórios", "Suítes", "Banheiros", "Total Geral de Vagas", "Elevador", "Andar", "Varanda", "Infra Lazer", "Idade Aparente", "Nº de Pavimentos"):
+            if tip_r == "Casa" and ("condom" not in te_r_l) and col == "Infra Lazer":
+                continue
+
+            if tip_r == "Lote" and col in ("Área Privativa (m²)", "Padrão de Acabamento", "Estado de Conservação", "Dormitórios", "Suítes", "Banheiros", "Total Geral de Vagas", "Elevador", "Andar", "Varanda", "Infra Lazer", "Idade Aparente", "Nº de Pavimentos"):
                 continue
             val = row.get(col)
             s_v = str(val).strip()
@@ -2473,6 +2480,361 @@ def listar_lacunas_auxilio_avaliador(df_in, tipologia_padrao="Casa", colunas_alv
     criticas = {"Valor Unitário (R$/m²)", "Valor Total (R$)", "Área Privativa (m²)", "Área Terreno (m²)", "Padrão de Acabamento", "Estado de Conservação", "Setor Urbano", "Endereço"}
     pendentes.sort(key=lambda x: (-sum(1 for f in x["campos_faltam"] if f in criticas), -x["n_faltam"]))
     return pendentes
+
+
+def cruzar_laudos_pdf_na_planilha(df_base, lista_dicts_pdfs, cidade_padrao="", tipologia_padrao=""):
+    """
+    Cruza dados extraídos de PDFs de Laudos Próprios diretamente com as linhas existentes da Planilha-Mãe:
+      - Casa por Endereço canônico (mesmo quando uma linha não tem complemento), ou por Bairro + Área (±3 m²) + VU (±4%);
+      - Preenche TODAS as células vazias da linha casada com os dados reais do PDF (sem sobrescrever o que já está preenchido);
+      - Se o laudo não existir ainda na planilha, adiciona como nova linha completa.
+    Retorna: (df_atualizado, stats_dict)
+    """
+    df = padronizar_para_planilha_mae(df_base, cidade_default=cidade_padrao, tipologia_default=tipologia_padrao)
+    if not lista_dicts_pdfs:
+        return df, {"pdfs_lidos": 0, "linhas_completadas": 0, "celulas_preenchidas": 0, "novas_linhas": 0, "detalhes": []}
+
+    df_pdfs = padronizar_para_planilha_mae(
+        pd.DataFrame(lista_dicts_pdfs),
+        cidade_default=cidade_padrao,
+        tipologia_default=tipologia_padrao,
+        origem_default="Laudo Próprio (PDF)",
+    )
+
+    linhas_completadas = 0
+    celulas_preenchidas = 0
+    novas_linhas = 0
+    detalhes = []
+
+    def _eh_celula_vazia(val, col_nm):
+        if pd.isna(val):
+            return True
+        s = str(val).strip()
+        if s.lower() in ("", "nan", "none", "null"):
+            return True
+        if col_nm == "Endereço" and ("em apura" in s.lower() or len(s) < 4):
+            return True
+        return False
+
+    for p_i, row_pdf in df_pdfs.iterrows():
+        ek_p = _norm_endereco_canonico(row_pdf.get("Endereço", ""))
+        bai_p = _norm_bairro_setor(row_pdf.get("Bairro", ""))
+        ar_p = _parse_float_seguro(row_pdf.get("Área Privativa (m²)") or row_pdf.get("Área Total (m²)"))
+        vu_p = _parse_float_seguro(row_pdf.get("Valor Unitário (R$/m²)"))
+        vt_p = _parse_float_seguro(row_pdf.get("Valor Total (R$)"))
+        comp_p = _norm_comp_dedup(row_pdf.get("Complemento", ""))
+
+        melhor_idx = None
+        melhor_score = 0
+        for idx_b, row_b in df.iterrows():
+            ek_b = _norm_endereco_canonico(row_b.get("Endereço", ""))
+            bai_b = _norm_bairro_setor(row_b.get("Bairro", ""))
+            ar_b = _parse_float_seguro(row_b.get("Área Privativa (m²)") or row_b.get("Área Total (m²)"))
+            vu_b = _parse_float_seguro(row_b.get("Valor Unitário (R$/m²)"))
+            vt_b = _parse_float_seguro(row_b.get("Valor Total (R$)"))
+            comp_b = _norm_comp_dedup(row_b.get("Complemento", ""))
+
+            sc = 0
+            # Match forte por endereço canônico
+            if ek_p and ek_b and (ek_p == ek_b or (len(ek_p) >= 8 and (ek_p in ek_b or ek_b in ek_p))):
+                if comp_p and comp_b and comp_p != comp_b:
+                    continue  # Aptos diferentes no mesmo prédio!
+                sc += 60
+                if ar_p and ar_b and abs(ar_p - ar_b) <= 3.5:
+                    sc += 25
+                if vu_p and vu_b and abs(vu_p - vu_b) / max(vu_p, vu_b) <= 0.05:
+                    sc += 15
+            # Match alternativo por mesmo bairro + área praticamente igual + valor quase idêntico
+            elif bai_p and bai_b and bai_p == bai_b and ar_p and ar_b and abs(ar_p - ar_b) <= 1.5:
+                v_match = (
+                    (vt_p and vt_b and abs(vt_p - vt_b) / max(vt_p, vt_b) <= 0.03)
+                    or (vu_p and vu_b and abs(vu_p - vu_b) / max(vu_p, vu_b) <= 0.03)
+                )
+                if v_match:
+                    sc += 75
+
+            if sc > melhor_score:
+                melhor_score = sc
+                melhor_idx = idx_b
+
+        if melhor_idx is not None and melhor_score >= 60:
+            campos_ok = []
+            for col in df.columns:
+                if col in ("Habilitado", "Rastreio_Detetive"):
+                    continue
+                if col not in df_pdfs.columns:
+                    continue
+                val_pdf = row_pdf.get(col)
+                if _eh_celula_vazia(val_pdf, col):
+                    continue
+                if _eh_celula_vazia(df.at[melhor_idx, col], col):
+                    df.at[melhor_idx, col] = val_pdf
+                    celulas_preenchidas += 1
+                    campos_ok.append(col)
+            if campos_ok:
+                linhas_completadas += 1
+                df.at[melhor_idx, "Rastreio_Detetive"] = _append_rastreio(
+                    df.at[melhor_idx, "Rastreio_Detetive"],
+                    f"Completado via Laudo Próprio PDF (+{len(campos_ok)} campos: {', '.join(campos_ok[:5])})",
+                )
+            detalhes.append({
+                "Endereço (PDF)": str(row_pdf.get("Endereço") or "—"),
+                "Ação": f"🔗 Casou com linha #{int(melhor_idx) + 1} (+{len(campos_ok)} células)",
+            })
+        else:
+            df = pd.concat([df, pd.DataFrame([row_pdf])], ignore_index=True)
+            novas_linhas += 1
+            detalhes.append({
+                "Endereço (PDF)": str(row_pdf.get("Endereço") or "—"),
+                "Ação": "➕ Adicionado como nova linha completa",
+            })
+
+    df = padronizar_para_planilha_mae(df, cidade_default=cidade_padrao, tipologia_default=tipologia_padrao)
+    return df, {
+        "pdfs_lidos": len(df_pdfs),
+        "linhas_completadas": linhas_completadas,
+        "celulas_preenchidas": celulas_preenchidas,
+        "novas_linhas": novas_linhas,
+        "detalhes": detalhes,
+    }
+
+
+def drive_buscar_pdfs_laudos_para_lacunas(service, df_base, max_pdfs=10):
+    """
+    Pesquisa no Google Drive do avaliador arquivos PDF de laudos que correspondam
+    aos endereços/bairros das linhas com lacunas (especialmente linhas de Laudo Próprio).
+    Retorna lista de tuplas (file_id, file_name).
+    """
+    if service is None or df_base is None or len(df_base) == 0:
+        return []
+    termos = []
+    for _, row in df_base.iterrows():
+        end_s = str(row.get("Endereço") or "").strip()
+        if not end_s or end_s.lower() in ("nan", "none") or "em apura" in end_s.lower():
+            continue
+        # Extrai palavra principal da rua (evita termos curtos como 'Rua', 'Av', 'de')
+        toks = [t for t in re.split(r"[\s,.\-/]+", end_s) if len(t) >= 4 and t.lower() not in ("rua", "avenida", "alameda", "travessa", "praca", "praça", "estrada", "rodovia", "lote", "quadra", "apto", "casa", "bloco")]
+        if toks:
+            t_key = toks[0].replace("'", "")
+            if t_key not in termos:
+                termos.append(t_key)
+        if len(termos) >= 12:
+            break
+
+    encontrados = {}
+    for termo in termos:
+        if len(encontrados) >= max_pdfs:
+            break
+        try:
+            q = f"mimeType='application/pdf' and trashed=false and (name contains '{termo}' or fullText contains '{termo}')"
+            resp = service.files().list(
+                q=q, fields="files(id, name, modifiedTime)", orderBy="modifiedTime desc",
+                pageSize=5, supportsAllDrives=True, includeItemsFromAllDrives=True,
+            ).execute()
+            for f_it in (resp.get("files") or []):
+                fid = f_it["id"]
+                if fid not in encontrados:
+                    encontrados[fid] = f_it["name"]
+                    if len(encontrados) >= max_pdfs:
+                        break
+        except Exception:
+            continue
+    return list(encontrados.items())
+
+
+def estimar_lacunas_inteligente_base(
+    df_in,
+    cidade_padrao="",
+    tipologia_padrao="",
+    tabela_setor_df=None,
+    api_key="",
+    usar_ia_refino=False,
+):
+    """
+    MOTOR DE ESTIMATIVA AUTOMÁTICA DE LACUNAS (1 CLIQUE — ZERO RETRABALHO):
+    Preenche automaticamente células em branco nas colunas de modelagem sem nunca sobrescrever dados reais,
+    combinando 4 camadas técnicas rastreáveis na coluna `Rastreio_Detetive`:
+      1) Regras determinísticas CAIXA / SIOPI (Oferta/Transação=1 p/ Laudo Próprio e 0 p/ Anúncio;
+         Casa isolada → Elevador=0, Andar=0, Condomínio=0; Prédio MG>4 pav → Elevador=1, ≤4 → 0;
+         Equipamentos SIOPI não citados em laudo próprio → 0);
+      2) Setor Urbano oficial por bairro (tabela salva + IA se chave disponível);
+      3) Terreno padrão regional (`estimar_terreno_padrao_regional`) e Estado de Conservação (`estimar_estado_conservacao_base`);
+      4) Estimativa estatística por Vizinhos Mais Próximos (KNN local por mesma tipologia + bairro/cidade + área + R$/m²)
+         para Dormitórios, Suítes, Banheiros, Vagas, Padrão, Idade Aparente, Varanda e Infra Lazer
+         (+ refino opcional com Gemini IA quando `usar_ia_refino=True` e `api_key` configurada).
+    """
+    if df_in is None or len(df_in) == 0:
+        return df_in, {"total_celulas": 0, "resumo": "Base vazia."}
+
+    df = padronizar_para_planilha_mae(df_in, cidade_default=cidade_padrao, tipologia_default=tipologia_padrao)
+    cont = {"regras_caixa": 0, "setor": 0, "terreno": 0, "conservacao": 0, "knn_base": 0, "ia": 0}
+
+    # Camada 1: Regras determinísticas CAIXA / SIOPI
+    for idx, row in df.iterrows():
+        tip_r = _canon_tipologia(row.get("Tipologia") or tipologia_padrao)
+        inf_l = str(row.get("Informante") or "").lower()
+        ori_l = str(row.get("Origem_Dado") or "").lower()
+        te_l = str(row.get("Tipo Empreendimento") or "").lower()
+        eh_laudo_prop = any(k in (inf_l + " " + ori_l) for k in ("laudo", "último cálculo", "ultimo calculo", "itbi", "escritur", "cartor", "transa"))
+
+        # 1a. Oferta/Transação
+        if pd.isna(row.get("Oferta/Transação")):
+            df.at[idx, "Oferta/Transação"] = 1.0 if eh_laudo_prop else 0.0
+            cont["regras_caixa"] += 1
+
+        # 1b. Casa isolada -> Elevador=0, Andar=0, Condomínio=0
+        if tip_r == "Casa" and ("condom" not in te_l) and not str(row.get("Empreendimento / Condomínio") or "").strip():
+            for col_z in ("Elevador", "Andar", "Condomínio (R$/mês)"):
+                if col_z in df.columns and pd.isna(df.at[idx, col_z]):
+                    df.at[idx, col_z] = 0.0
+                    cont["regras_caixa"] += 1
+
+        # 1c. Prédio / Apto: regra de elevador por nº de pavimentos (MG > 4, RJ > 5)
+        if tip_r == "Apto" and pd.isna(df.at[idx, "Elevador"]):
+            pav_v = _parse_float_seguro(row.get("Nº de Pavimentos"))
+            uf_v = str(row.get("UF") or "").upper().strip()
+            lim_p = 5 if uf_v == "RJ" else 4
+            if pav_v is not None and pav_v > 0:
+                df.at[idx, "Elevador"] = 1.0 if pav_v > lim_p else 0.0
+                cont["regras_caixa"] += 1
+
+        # 1d. Em linhas de Laudo Próprio, equipamentos SIOPI não mencionados recebem 0 (não assinalado no laudo)
+        if eh_laudo_prop:
+            for _, _, col_u in SIOPI_EQUIP_UNIDADE:
+                if col_u in df.columns and pd.isna(df.at[idx, col_u]):
+                    df.at[idx, col_u] = 0.0
+                    cont["regras_caixa"] += 1
+            for _, _, col_c in SIOPI_EQUIP_CONDOMINIO:
+                if col_c in df.columns and pd.isna(df.at[idx, col_c]):
+                    df.at[idx, col_c] = 0.0
+                    cont["regras_caixa"] += 1
+
+    # Camada 2: Setor Urbano por Bairro (sem sobrescrever já preenchidos)
+    if "Bairro" in df.columns and df["Setor Urbano"].isna().any():
+        df, _, res_s = padronizar_setor_urbano_por_bairro(
+            df,
+            tabela_setor_df,
+            cidade_padrao=cidade_padrao,
+            api_key=api_key if usar_ia_refino else "",
+            usar_ia_novos=bool(usar_ia_refino and api_key),
+            sobrescrever_existentes=False,
+        )
+        cont["setor"] += int(res_s.get("ajustados", 0))
+
+    # Camada 3: Terreno pelo padrão regional da própria base + Estado de Conservação (1–6 CAIXA)
+    df, n_tb = estimar_terreno_padrao_regional(df, cidade_padrao=cidade_padrao, tipologia_padrao=tipologia_padrao)
+    cont["terreno"] += int(n_tb)
+
+    if df["Estado de Conservação"].isna().any():
+        df, res_c = estimar_estado_conservacao_base(
+            df,
+            api_key=api_key if usar_ia_refino else "",
+            cidade_padrao=cidade_padrao,
+            tipologia_padrao=tipologia_padrao,
+            usar_ia=bool(usar_ia_refino and api_key),
+            converter_1_4_antes=False,
+            tratar_niveis_isolados="nenhum",
+        )
+        cont["conservacao"] += int(res_c.get("estimados_ia", 0)) + int(res_c.get("estimados_local", 0))
+
+    # Camada 4: Estimativa estatística KNN pela própria base (mesma tipologia + bairro + área + R$/m²)
+    ar_s = pd.to_numeric(df["Área Privativa (m²)"], errors="coerce")
+    vu_s = pd.to_numeric(df["Valor Unitário (R$/m²)"], errors="coerce")
+    bai_s = df["Bairro"].apply(_norm_bairro_setor)
+    tip_s = df["Tipologia"].apply(lambda x: _canon_tipologia(x or tipologia_padrao))
+
+    cols_knn_int = [
+        ("Padrão de Acabamento", 1, 7),
+        ("Dormitórios", 1, 8),
+        ("Suítes", 0, 5),
+        ("Banheiros", 1, 6),
+        ("Total Geral de Vagas", 0, 6),
+        ("Idade Aparente", 0, 60),
+        ("Varanda", 0, 2),
+        ("Infra Lazer", 1, 3),
+        ("Elevador", 0, 1),
+        ("Nº de Pavimentos", 1, 30),
+    ]
+
+    for idx in df.index:
+        tip_i = tip_s.loc[idx]
+        if tip_i == "Lote":
+            continue
+        ar_i = ar_s.loc[idx]
+        vu_i = vu_s.loc[idx]
+        bai_i = bai_s.loc[idx]
+        est_row = []
+
+        for col_k, vmin, vmax in cols_knn_int:
+            if col_k not in df.columns or pd.notna(df.at[idx, col_k]):
+                continue
+            if tip_i == "Casa" and col_k in ("Elevador", "Infra Lazer"):
+                continue
+
+            ser_k = pd.to_numeric(df[col_k], errors="coerce")
+            mask_cand = ser_k.notna() & (df.index != idx) & (tip_s == tip_i)
+            cands = df.index[mask_cand]
+            val_est = None
+
+            if len(cands) >= 2:
+                # Distância combinada (mesmo bairro + diferença relativa de área + diferença relativa de R$/m²)
+                d_list = []
+                for cj in cands:
+                    dist = 0.0 if (bai_i and bai_s.loc[cj] == bai_i) else 0.8
+                    if pd.notna(ar_i) and pd.notna(ar_s.loc[cj]) and ar_i > 0:
+                        dist += min(2.5, abs(float(ar_s.loc[cj]) - float(ar_i)) / float(ar_i) * 3.0)
+                    if pd.notna(vu_i) and pd.notna(vu_s.loc[cj]) and vu_i > 0:
+                        dist += min(2.5, abs(float(vu_s.loc[cj]) - float(vu_i)) / float(vu_i) * 2.5)
+                    d_list.append((dist, float(ser_k.loc[cj])))
+                d_list.sort(key=lambda x: x[0])
+                top_vals = [x[1] for x in d_list[: min(7, len(d_list))]]
+                val_est = float(max(vmin, min(vmax, int(round(float(np.median(top_vals)))))))
+            else:
+                # Fallback por heurística de área (quando a base ainda não tem essa coluna preenchida em outros imóveis)
+                if pd.notna(ar_i) and ar_i > 0:
+                    if col_k == "Dormitórios":
+                        val_est = 1.0 if ar_i < 48 else (2.0 if ar_i < 78 else (3.0 if ar_i < 155 else 4.0))
+                    elif col_k == "Suítes":
+                        val_est = 0.0 if ar_i < 70 else 1.0
+                    elif col_k == "Banheiros":
+                        val_est = 1.0 if ar_i < 65 else (2.0 if ar_i < 140 else 3.0)
+                    elif col_k == "Total Geral de Vagas":
+                        val_est = 1.0 if ar_i < 95 else 2.0
+                    elif col_k == "Padrão de Acabamento":
+                        val_est = 4.0
+                    elif col_k == "Varanda":
+                        val_est = 1.0 if (tip_i == "Apto" and ar_i >= 65) else 0.0
+                    elif col_k == "Infra Lazer":
+                        val_est = 1.0
+                    elif col_k == "Nº de Pavimentos" and tip_i == "Casa":
+                        val_est = 1.0 if ar_i < 160 else 2.0
+
+            if val_est is not None:
+                df.at[idx, col_k] = val_est
+                cont["knn_base"] += 1
+                est_row.append(f"{col_k}={int(val_est)}")
+
+        if est_row:
+            df.at[idx, "Rastreio_Detetive"] = _append_rastreio(
+                df.at[idx, "Rastreio_Detetive"],
+                "Estimado auto (KNN/Regras): " + ", ".join(est_row[:6]),
+            )
+
+    df = padronizar_para_planilha_mae(df, cidade_default=cidade_padrao, tipologia_default=tipologia_padrao)
+    total_cel = sum(cont.values())
+    partes = []
+    if cont["regras_caixa"]:
+        partes.append(f"**+{cont['regras_caixa']}** por regras CAIXA/SIOPI")
+    if cont["setor"]:
+        partes.append(f"**+{cont['setor']}** Setor Urbano")
+    if cont["terreno"]:
+        partes.append(f"**+{cont['terreno']}** Terreno regional")
+    if cont["conservacao"]:
+        partes.append(f"**+{cont['conservacao']}** Conservação (1–6)")
+    if cont["knn_base"]:
+        partes.append(f"**+{cont['knn_base']}** por similaridade na própria base (KNN)")
+    resumo = f"**{total_cel} célula(s)** preenchida(s) automaticamente: " + (" · ".join(partes) if partes else "nenhuma lacuna pendente.") + "."
+    return df, {"total_celulas": total_cel, "cont": cont, "resumo": resumo}
 
 
 def modo_detetive_anuncio(api_key, texto_anuncio, fotos_bytes=None, cidade="", bairro="", tipologia="Casa"):
@@ -2513,7 +2875,6 @@ Retorne SOMENTE um bloco JSON válido delimitado por ```json e ```:
   "Longitude": null,
   "Setor Urbano": 3,
   "Área Privativa (m²)": null,
-  "Área Total (m²)": null,
   "Área Terreno (m²)": null,
   "Padrão de Acabamento": 4,
   "Estado de Conservação": 5,
@@ -2612,7 +2973,7 @@ def enriquecer_planilha_mae_web(
         colunas_alvo = [
             "Endereço", "CEP", "Latitude", "Longitude", "Setor Urbano", "Renda Censitária (IBGE)",
             "Infraestrutura Urbana", "Localização / Vocação", "Área Privativa (m²)",
-            "Área Total (m²)", "Área Terreno (m²)", "Testada / Frente (m)", "Topografia",
+            "Área Terreno (m²)", "Testada / Frente (m)", "Topografia",
             "Situação na Quadra", "Padrão de Acabamento", "Estado de Conservação",
             "Idade Aparente", "Nº de Pavimentos", "Andar", "Elevador", "Dormitórios",
             "Suítes", "Banheiros", "Total Geral de Vagas", "Varanda", "Infra Lazer",
@@ -2703,7 +3064,6 @@ def enriquecer_planilha_mae_web(
                 "informante": str(row.get("Informante", "")),
                 "telefone": str(row.get("Telefone", "")),
                 "link": str(row.get("Link_Anuncio", "")),
-                "area_total": None if pd.isna(row.get("Área Total (m²)")) else float(row.get("Área Total (m²)")),
                 "area_privativa": None if pd.isna(row.get("Área Privativa (m²)")) else float(row.get("Área Privativa (m²)")),
                 "valor_total": None if pd.isna(row.get("Valor Total (R$)")) else float(row.get("Valor Total (R$)")),
                 "valor_unitario": None if pd.isna(row.get("Valor Unitário (R$/m²)")) else float(row.get("Valor Unitário (R$/m²)")),
@@ -2910,8 +3270,8 @@ def _expandir_cabecalho_sisren_truncado(nome_col):
         ("area de te", "Área Terreno (m²)"),
         ("area terr", "Área Terreno (m²)"),
         ("area priv", "Área Privativa (m²)"),
-        ("area tot", "Área Total (m²)"),
-        ("area const", "Área Total (m²)"),
+        ("area tot", "Área Privativa (m²)"),
+        ("area const", "Área Privativa (m²)"),
         ("relacao te", "Relação Terreno/Construção"),
         ("padrao ac", "Padrão de Acabamento"),
         ("estado co", "Estado de Conservação"),
@@ -4408,7 +4768,8 @@ REGRAS CRÍTICAS (OBRIGATÓRIAS):
     - `Áreas de Construção Totais`: extraia `Privativa` em `area_privativa` (NÃO confunda com `Total` que soma áreas comuns!), `Comuns` em `area_comum` e `Total` em `area_total_comuns`.
     - `Divisão Interna`: `Quarto(s)`→`dormitorios`, `Banheiro(s) Privativo(s)`→`suites`, soma de `Privativo + Social`→`banheiros`, `Sacada(s)/Varanda(s)`→`qtd_varandas` e `varanda` (`1`=comum, `2`=gourmet).
     - `Vagas`: `Livres X | Bloqueadas/Bloqueantes Y | Total Z` → `vagas_livres`, `vagas_presas` (bloqueadas), `vagas_cobertas` / `vagas_descobertas` e `vagas` (Total Geral).
-    - `Equipamentos da Unidade`: capture `Equipamentos de Segurança`/`Portaria` em `portaria_seguranca` + `tem_seguranca=1`; `Churrasqueira Privativa` em `churrasqueira_privativa=1`, `piscina_gourmet=1` e `infra_lazer=2`.
+    - `Equipamentos da Unidade` vs `Empreendimento` (SIOPI/CAIXA): SEPARE RIGOROSAMENTE itens **PRIVATIVOS** da unidade (`piscina_privativa`, `churrasqueira_privativa`, `sauna_hidro_privativa`, `armarios_embutidos`, `ar_condicionado`, `aquecimento_solar`, `lareira`) de itens **COMUNS** do condomínio (`piscina_condominio`, `churrasqueira_condominio`, `sauna_hidro_condominio`, `salao_festas`, `playground`, `quadra_esportiva`, `portaria_guarita`, `tem_seguranca`, `gerador`, `rede_interna_gas`, `central_aquec_agua`, `pilotis`, `poco_artesiano`). Se a seção de equipamentos existir no laudo, marque `1` nos presentes e `0` nos ausentes!
+    - `Características da Região` (SIOPI): extraia `padrao_edificacoes_regiao` (1–7), `infraestrutura_urbana` (1–5), `servicos_publicos_regiao` (1–5), `influencias_valorizantes`, `influencias_desvalorizantes`, `via_acesso` e `regiao_contexto_urbano`.
     - `Prédio`: `Nº de Pavimentos` do prédio em `pavimentos` (NÃO confunda com `Nº Pav. da Unidade`!), `Nº de Subsolos` em `subsolos`, `Nº de Elevadores` (`0`→`elevador=0`).
     - `Idade Estimada (Anos)` em faixa (ex.: `> 5 <= 10`): calcule o ponto médio (`8`).
 
@@ -4468,7 +4829,31 @@ Retorne SOMENTE um bloco JSON válido delimitado por ```json e ```:
   "tem_seguranca": null,
   "infra_lazer": null,
   "piscina_gourmet": null,
+  "piscina_privativa": null,
   "churrasqueira_privativa": null,
+  "sauna_hidro_privativa": null,
+  "armarios_embutidos": null,
+  "ar_condicionado": null,
+  "aquecimento_solar": null,
+  "lareira": null,
+  "piscina_condominio": null,
+  "churrasqueira_condominio": null,
+  "sauna_hidro_condominio": null,
+  "salao_festas": null,
+  "playground": null,
+  "quadra_esportiva": null,
+  "portaria_guarita": null,
+  "gerador": null,
+  "rede_interna_gas": null,
+  "central_aquec_agua": null,
+  "pilotis": null,
+  "poco_artesiano": null,
+  "padrao_edificacoes_regiao": null,
+  "servicos_publicos_regiao": null,
+  "influencias_valorizantes": "",
+  "influencias_desvalorizantes": "",
+  "via_acesso": "",
+  "regiao_contexto_urbano": "",
   "equipamentos_unidade_texto": "",
   "itens_lazer": "",
   "posicao_solar": "",
@@ -4602,6 +4987,22 @@ Retorne SOMENTE um bloco JSON válido delimitado por ```json e ```:
             d["vagas"] = int(round((vl or 0) + (vp or 0)))
 
     d = aplicar_regras_zero_ausencia(d, txt_pdf=txt_pdf)
+
+    # Em laudos próprios SIOPI/CAIXA que possuem seção de Equipamentos, itens não listados são 0 (Não possui)
+    txt_eq_low = unicodedata.normalize("NFKD", str(txt_pdf or "")).encode("ascii", "ignore").decode("ascii").lower()
+    if any(k_eq in txt_eq_low for k_eq in ("equipamentos da unidade", "nao possui equipamentos", "equipamentos disponiveis")):
+        for k_u_z, _, _ in SIOPI_EQUIP_UNIDADE:
+            if d.get(k_u_z) is None:
+                d[k_u_z] = 0
+        for k_c_z, _, _ in SIOPI_EQUIP_CONDOMINIO:
+            if d.get(k_c_z) is None:
+                d[k_c_z] = 0
+        if d.get("infra_lazer") is None:
+            d["infra_lazer"] = 1
+
+    # Se o PDF do laudo já possui Valor Total / Valor Unitário de avaliação, marca Oferta/Transação = 1 (Laudo/Transação)
+    if d.get("oferta_transacao") is None and (_parse_float_seguro(d.get("valor_total")) or _parse_float_seguro(d.get("valor_unitario"))):
+        d["oferta_transacao"] = 1
 
     idade_f = _parse_float_seguro(d.get("idade_aparente") or d.get("idade"))
     cons_f = _parse_float_seguro(d.get("estado_conservacao") or d.get("conservacao"))
@@ -4784,7 +5185,6 @@ def montar_registro_avaliando_para_planilha_mae(meta, av_valores, vu_estimado=No
         "Área Privativa (m²)": ar_p if ar_p > 0 else np.nan,
         "Área Comum (m²)": meta.get("area_comum") if meta.get("area_comum") is not None else np.nan,
         "Área Total c/ Comuns (m²)": meta.get("area_total_comuns") if meta.get("area_total_comuns") is not None else np.nan,
-        "Área Total (m²)": ar_p if ar_p > 0 else np.nan,
         "Área Terreno (m²)": ar_t if ar_t > 0 else np.nan,
         "Relação Terreno/Construção": rel_tc,
         "Padrão de Acabamento": meta.get("padrao_acabamento") or np.nan,
@@ -4889,6 +5289,8 @@ def sugerir_valor_avaliando_por_coluna(col_name, df_trab, dados_ia, meta=None):
         any(k in c_up for k in ("ÁREA PRIV", "AREA PRIV", "ÁREA TOTAL", "AREA TOTAL", "ÁREA CONSTR", "AREA CONSTR"))
         and "TERR" not in c_up
         and "RELA" not in c_up
+        and "COMUM" not in c_up
+        and "COMUNS" not in c_up
     ):
         ar_meta = _parse_float_seguro(meta.get("area_principal"))
         if ar_meta is not None and ar_meta > 0:
@@ -6045,7 +6447,7 @@ def estimar_referencia_local_amostra(df_base, meta, av_valores, col_y):
             break
 
     col_area = next(
-        (c for c in df.columns if any(k in c.upper() for k in ("ÁREA PRIV", "AREA PRIV", "ÁREA TOTAL", "AREA TOTAL")) and "TERR" not in c.upper() and "RELA" not in c.upper()),
+        (c for c in df.columns if any(k in c.upper() for k in ("ÁREA PRIV", "AREA PRIV", "ÁREA TOTAL", "AREA TOTAL")) and "TERR" not in c.upper() and "RELA" not in c.upper() and "COMUM" not in c.upper() and "COMUNS" not in c.upper()),
         None,
     )
     col_pad = next((c for c in df.columns if "PADR" in c.upper()), None)
@@ -6458,7 +6860,7 @@ def _auditar_risco_superavaliacao(
 
     # 1. Efeito Multiplicador de Área (metragem atípica vs. amostra)
     col_ar_m = next(
-        (c for c in df_modelo.columns if any(k in c.upper() for k in ("ÁREA PRIV", "AREA PRIV", "ÁREA TOTAL", "AREA TOTAL")) and "TERR" not in c.upper() and "RELA" not in c.upper()),
+        (c for c in df_modelo.columns if any(k in c.upper() for k in ("ÁREA PRIV", "AREA PRIV", "ÁREA TOTAL", "AREA TOTAL")) and "TERR" not in c.upper() and "RELA" not in c.upper() and "COMUM" not in c.upper() and "COMUNS" not in c.upper()),
         None,
     )
     if col_ar_m and area_av > 0:
@@ -7794,7 +8196,7 @@ def estimar_estado_conservacao_base(
                     "tipologia": str(r.get("Tipologia", "") or tipologia_padrao),
                     "idade_aparente": None if pd.isna(r.get("Idade Aparente")) else float(r.get("Idade Aparente")),
                     "padrao_acabamento": None if pd.isna(r.get("Padrão de Acabamento")) else float(r.get("Padrão de Acabamento")),
-                    "area_total": None if pd.isna(r.get("Área Total (m²)")) else float(r.get("Área Total (m²)")),
+                    "area_privativa": None if pd.isna(r.get("Área Privativa (m²)")) else float(r.get("Área Privativa (m²)")),
                     "valor_unitario": None if pd.isna(r.get("Valor Unitário (R$/m²)")) else float(r.get("Valor Unitário (R$/m²)")),
                     "nota_anterior": None if pd.isna(s_c.loc[lid]) else float(s_c.loc[lid]),
                 })
@@ -9133,7 +9535,7 @@ def _gerar_plano_cobranca_dados(
                 prompt_prioridades.append(f"{tip_av} {dir_e} em {bairro_av or cidade_av}")
 
     col_ar = next(
-        (c for c in (df_trab.columns if df_trab is not None else []) if any(k in c.upper() for k in ("ÁREA PRIV", "AREA PRIV", "ÁREA TOTAL", "AREA TOTAL")) and "TERR" not in c.upper() and "RELA" not in c.upper()),
+        (c for c in (df_trab.columns if df_trab is not None else []) if any(k in c.upper() for k in ("ÁREA PRIV", "AREA PRIV", "ÁREA TOTAL", "AREA TOTAL")) and "TERR" not in c.upper() and "RELA" not in c.upper() and "COMUM" not in c.upper() and "COMUNS" not in c.upper()),
         None,
     )
     if col_ar and area_av > 0:
@@ -11651,12 +12053,12 @@ def _norm_endereco_canonico(endereco_str):
     t = re.sub(r"\s+", " ", t)
     if not t or t in ("nan", "none") or "em apura" in t:
         return ""
-    t = re.sub(r"^(?:r\.?|r\s)\s*", "rua ", t)
-    t = re.sub(r"^(?:av\.?|av\s)\s*", "avenida ", t)
-    t = re.sub(r"^(?:al\.?|al\s)\s*", "alameda ", t)
-    t = re.sub(r"^(?:tv\.?|trav\.?)\s*", "travessa ", t)
-    t = re.sub(r"^(?:est\.?|estr\.?)\s*", "estrada ", t)
-    t = re.sub(r"^(?:rod\.?)\s*", "rodovia ", t)
+    t = re.sub(r"^(?:r\.|r\s)\s*", "rua ", t)
+    t = re.sub(r"^(?:av\.|av\s)\s*", "avenida ", t)
+    t = re.sub(r"^(?:al\.|al\s)\s*", "alameda ", t)
+    t = re.sub(r"^(?:tv\.|tv\s|trav\.|trav\s)\s*", "travessa ", t)
+    t = re.sub(r"^(?:est\.|est\s|estr\.|estr\s)\s*", "estrada ", t)
+    t = re.sub(r"^(?:rod\.|rod\s)\s*", "rodovia ", t)
     t = re.sub(r"\bn[º°o\.]*\s*(\d+)", r"\1", t)
     t = re.sub(r"[^a-z0-9\s]", " ", t)
     t = re.sub(r"\s+", " ", t).strip()
@@ -11888,7 +12290,7 @@ def estilizar_planilha_mae_openpyxl(wb):
         "Latitude": "0F6B7A", "Longitude": "0F6B7A", "Setor Urbano": "0F6B7A",
         "Renda Censitária (IBGE)": "0F6B7A", "PGV Prefeitura": "0F6B7A",
         "Distância ao Polo (m)": "0F6B7A", "Localização / Vocação": "0F6B7A", "Infraestrutura Urbana": "0F6B7A",
-        "Área Privativa (m²)": "2E6B4E", "Área Comum (m²)": "2E6B4E", "Área Total c/ Comuns (m²)": "2E6B4E", "Área Total (m²)": "2E6B4E", "Área Terreno (m²)": "2E6B4E",
+        "Área Privativa (m²)": "2E6B4E", "Área Comum (m²)": "2E6B4E", "Área Total c/ Comuns (m²)": "2E6B4E", "Área Terreno (m²)": "2E6B4E",
         "Testada / Frente (m)": "2E6B4E", "Topografia": "2E6B4E", "Situação na Quadra": "2E6B4E",
         "Relação Terreno/Construção": "2E6B4E",
         "Padrão de Acabamento": "513B78", "Estado de Conservação": "513B78", "Idade Aparente": "513B78",
@@ -11911,7 +12313,7 @@ def estilizar_planilha_mae_openpyxl(wb):
         "PGV Prefeitura", "Condomínio (R$/mês)", "IPTU Anual (R$)",
     }
     cols_destaque_valor = {"Valor Total (R$)", "Valor Unitário (R$/m²)"}
-    cols_area_dec = {"Área Privativa (m²)", "Área Comum (m²)", "Área Total c/ Comuns (m²)", "Área Total (m²)", "Área Terreno (m²)", "Testada / Frente (m)", "Distância ao Polo (m)"}
+    cols_area_dec = {"Área Privativa (m²)", "Área Comum (m²)", "Área Total c/ Comuns (m²)", "Área Terreno (m²)", "Testada / Frente (m)", "Distância ao Polo (m)"}
     cols_coord = {"Latitude", "Longitude"}
 
     font_hdr = Font(name="Calibri", size=10.5, bold=True, color="FFFFFF")
@@ -13921,7 +14323,7 @@ elif st.session_state["etapa"] == 3:
 
                     opcoes_padrao = [
                         "Dado (Ignorar)", "Endereço", "Complemento", "Bairro", "Informante", "Telefone",
-                        "Área Total (m²)", "Área Privativa (m²)", "Área Terreno (m²)", "Dormitórios",
+                        "Área Privativa (m²)", "Área Terreno (m²)", "Dormitórios",
                         "Estado de Conservação", "Padrão de Acabamento", "Setor Urbano",
                         "Relação Terreno/Construção", "Renda Censitária (IBGE)", "PGV Prefeitura",
                         "Suítes", "Total Geral de Vagas", "Varanda", "Andar", "Elevador",
@@ -14042,7 +14444,23 @@ elif st.session_state["etapa"] == 3:
 
                     st.session_state["ultimo_log_lote_pdfs"] = {"compativeis": len(compativeis), "outros": sum(len(v) for v in outros_grupos.values()), "arquivados_drv": n_arquivados_drv, "tabela": log_linhas}
                     if compativeis:
-                        _integrar_dados_importados(pd.DataFrame(compativeis), "➕ Somar à base ativa", "Laudos PDF", salvar_no_drive=True)
+                        if st.session_state.get("df_pesquisa") is not None and len(st.session_state["df_pesquisa"]) > 0:
+                            df_cruz, st_cz = cruzar_laudos_pdf_na_planilha(
+                                st.session_state["df_pesquisa"], compativeis,
+                                cidade_padrao=cidade_atual, tipologia_padrao=tip_atual,
+                            )
+                            st.session_state["df_pesquisa"] = df_cruz
+                            st.session_state["ultimo_log_lote_pdfs"]["resumo_cruzamento"] = (
+                                f"🔗 Cruzamento com sua planilha: **{st_cz['linhas_completadas']} linha(s) completada(s)** "
+                                f"(+{st_cz['celulas_preenchidas']} células) e **{st_cz['novas_linhas']} nova(s) linha(s)**."
+                            )
+                            if service_drv is not None:
+                                try:
+                                    drive_alimentar_planilha_mae(service_drv, cidade_atual or "Geral", tip_atual, df_cruz, origem_tag="Laudos PDF", regiao=regiao_atual, bairro=bairro_atual)
+                                except Exception:
+                                    pass
+                        else:
+                            _integrar_dados_importados(pd.DataFrame(compativeis), "➕ Somar à base ativa", "Laudos PDF", salvar_no_drive=True)
                     st.rerun()
 
             log_pdf = st.session_state.get("ultimo_log_lote_pdfs")
@@ -14396,11 +14814,104 @@ elif st.session_state["etapa"] == 3:
             st.session_state["df_pesquisa"] = df_aux_base
 
             balao_guia(
-                "🙋 Auxílio Guiado do Avaliador (com Google Maps & Street View integrados)",
-                "O robô lista aqui <b>apenas os campos em branco</b> que o Modo Detetive não conseguiu preencher sozinho. "
-                "Clique no botão do <b>Google Maps / Street View</b> para ver a fachada do imóvel, preencha o que souber e avance para o próximo!",
-                tipo="dica",
+                "⚡ Resolva Sem Retrabalho: Puxe dos Seus Laudos Próprios (PDF) ou Estime em 1 Clique!",
+                "Você <b>não precisa redigitar</b> informações que já estão nos seus laudos prontos! "
+                "Use os botões abaixo para <b>ler seus PDFs de laudos próprios</b> (do PC ou do Google Drive) e casar automaticamente com as linhas da planilha, "
+                "ou clique em <b>Estimar Lacunas Automaticamente</b> para o robô completar o que faltar pela própria base + regras CAIXA.",
+                tipo="ok",
             )
+
+            # PAINEL ANTI-RETRABALHO: LER LAUDOS PRÓPRIOS (PDF / DRIVE) + ESTIMATIVA 1-CLIQUE
+            ar1, ar2, ar3 = st.columns([1.45, 1.15, 1.20])
+            with ar1:
+                st.markdown("**📄 1. Puxar dos Meus Laudos Próprios (PDF)**")
+                pdfs_aux_up = st.file_uploader(
+                    "Arraste 1 ou vários PDFs dos seus laudos prontos:",
+                    type=["pdf"],
+                    accept_multiple_files=True,
+                    key="e3_aux_pdfs_proprios",
+                    label_visibility="collapsed",
+                )
+                if st.button("📄 Ler PDFs e Completar Linhas da Planilha", type="primary", use_container_width=True, key="e3_aux_btn_ler_pdfs"):
+                    if not pdfs_aux_up:
+                        st.warning("Selecione um ou mais PDFs de laudos próprios acima.")
+                    else:
+                        extraidos_aux = []
+                        with st.status(f"📄 Lendo {len(pdfs_aux_up)} laudo(s) próprio(s) (somente texto)...", expanded=True) as st_pa:
+                            for ip_a, pf_a in enumerate(pdfs_aux_up):
+                                st.write(f"• ({ip_a + 1}/{len(pdfs_aux_up)}) `{pf_a.name}`")
+                                try:
+                                    d_a, _ = extrair_dados_laudo_texto_primeiro(api_key=api_key, pdf_bytes=pf_a.read())
+                                    d_a["Informante"] = "Laudo Próprio"
+                                    extraidos_aux.append(d_a)
+                                except Exception as exc_pa:
+                                    st.warning(f"Erro em `{pf_a.name}`: {exc_pa}")
+                            df_cruz_a, st_cz_a = cruzar_laudos_pdf_na_planilha(
+                                df_aux_base, extraidos_aux, cidade_padrao=cidade_atual, tipologia_padrao=tip_atual
+                            )
+                            st.session_state["df_pesquisa"] = df_cruz_a
+                            st_pa.update(
+                                label=f"✅ {st_cz_a['linhas_completadas']} linha(s) completada(s) (+{st_cz_a['celulas_preenchidas']} células) · +{st_cz_a['novas_linhas']} nova(s)",
+                                state="complete",
+                                expanded=False,
+                            )
+                        st.session_state["ultimo_log_aux_auto"] = (
+                            f"📄 **Laudos Próprios cruzados:** **{st_cz_a['linhas_completadas']} linha(s)** completada(s) "
+                            f"(**+{st_cz_a['celulas_preenchidas']} células** preenchidas direto dos seus PDFs) e **{st_cz_a['novas_linhas']} nova(s)** adicionada(s)."
+                        )
+                        st.rerun()
+
+            with ar2:
+                st.markdown("**☁️ 2. Buscar PDFs no Meu Drive**")
+                st.caption("Procura no Drive PDFs de laudos correspondentes aos endereços com lacunas.")
+                if st.button("☁️ Procurar Laudos PDF no Drive", use_container_width=True, disabled=(service_drv is None), key="e3_aux_btn_drive_pdfs"):
+                    with st.status("☁️ Pesquisando laudos PDF no Google Drive...", expanded=True) as st_dp:
+                        achados_dp = drive_buscar_pdfs_laudos_para_lacunas(service_drv, df_aux_base, max_pdfs=8)
+                        if not achados_dp:
+                            st_dp.update(label="Nenhum PDF correspondente encontrado no Drive.", state="complete", expanded=False)
+                            st.session_state["ultimo_log_aux_auto"] = "☁️ Nenhum PDF de laudo com os endereços pendentes foi encontrado no Google Drive."
+                        else:
+                            extraidos_dp = []
+                            for fid_d, fnm_d in achados_dp:
+                                st.write(f"📄 Lendo do Drive: `{fnm_d}`...")
+                                try:
+                                    b_dp = drive_baixar_bytes(service_drv, fid_d).read()
+                                    d_dp, _ = extrair_dados_laudo_texto_primeiro(api_key=api_key, pdf_bytes=b_dp)
+                                    d_dp["Informante"] = "Laudo Próprio"
+                                    extraidos_dp.append(d_dp)
+                                except Exception:
+                                    pass
+                            df_cruz_dp, st_cz_dp = cruzar_laudos_pdf_na_planilha(
+                                df_aux_base, extraidos_dp, cidade_padrao=cidade_atual, tipologia_padrao=tip_atual
+                            )
+                            st.session_state["df_pesquisa"] = df_cruz_dp
+                            st_dp.update(label=f"✅ {len(extraidos_dp)} PDF(s) do Drive processado(s)!", state="complete", expanded=False)
+                            st.session_state["ultimo_log_aux_auto"] = (
+                                f"☁️ **Laudos do Google Drive:** {len(extraidos_dp)} PDF(s) lido(s) → "
+                                f"**{st_cz_dp['linhas_completadas']} linha(s)** completada(s) (**+{st_cz_dp['celulas_preenchidas']} células**)."
+                            )
+                    st.rerun()
+
+            with ar3:
+                st.markdown("**⚡ 3. Estimar Tudo em 1 Clique**")
+                usar_ia_est_aux = st.checkbox("Refinar Setor/Conserv. com IA", value=bool(api_key), disabled=(not api_key), key="e3_aux_chk_ia_est")
+                if st.button("⚡ Estimar Lacunas Automaticamente", type="primary", use_container_width=True, key="e3_aux_btn_estimar_auto"):
+                    with st.spinner("Estimando lacunas por regras CAIXA + similaridade estatística (KNN) da própria base..."):
+                        df_est_a, st_est_a = estimar_lacunas_inteligente_base(
+                            df_aux_base,
+                            cidade_padrao=cidade_atual,
+                            tipologia_padrao=tip_atual,
+                            tabela_setor_df=st.session_state.get("tabela_setor_urbano_df"),
+                            api_key=api_key if usar_ia_est_aux else "",
+                            usar_ia_refino=usar_ia_est_aux,
+                        )
+                        st.session_state["df_pesquisa"] = df_est_a
+                        st.session_state["ultimo_log_aux_auto"] = f"⚡ {st_est_a['resumo']} (Tudo rastreado na coluna `Rastreio_Detetive`.)"
+                    st.rerun()
+
+            if st.session_state.get("ultimo_log_aux_auto"):
+                st.success(st.session_state["ultimo_log_aux_auto"])
+            st.divider()
 
             cols_aux_disp = [c for c in COLUNAS_AUXILIO_PRIORITARIAS if c in df_aux_base.columns]
             cols_aux_def = [c for c in ["Endereço", "Área Privativa (m²)", "Área Terreno (m²)", "Padrão de Acabamento", "Estado de Conservação", "Setor Urbano", "Dormitórios", "Total Geral de Vagas", "Elevador", "Idade Aparente", "Valor Unitário (R$/m²)"] if c in cols_aux_disp]
