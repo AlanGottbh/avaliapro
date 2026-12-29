@@ -1,5 +1,5 @@
 """
-app.py — AvaliaPro v2.4 • Fluxo Guiado NBR 14.653 (SisReN / SisDEA)
+app.py — AvaliaPro v2.6 • Fluxo Guiado NBR 14.653 (SisReN / SisDEA)
 Interface passo a passo intuitiva para Engenharia de Avaliações (CAIXA).
 """
 import io
@@ -59,8 +59,34 @@ st.markdown(
     .stMetric {
         border: 1px solid rgba(148, 163, 184, 0.30);
         border-radius: 12px;
-        padding: 12px 16px;
+        padding: 10px 12px;
         background: rgba(148, 163, 184, 0.04);
+    }
+    .stMetric [data-testid="stMetricValue"] {
+        font-size: clamp(1.12rem, 1.65vw, 1.62rem) !important;
+        line-height: 1.25 !important;
+        white-space: nowrap !important;
+    }
+    .alerta-garrafal {
+        border: 3px solid #EF4444;
+        background: linear-gradient(135deg, rgba(220, 38, 38, 0.20), rgba(153, 27, 27, 0.14));
+        border-radius: 16px;
+        padding: 1.25rem 1.5rem;
+        margin: 0.75rem 0 1.0rem 0;
+        box-shadow: 0 4px 18px rgba(239, 68, 68, 0.28);
+    }
+    .alerta-garrafal h2 {
+        margin: 0 0 0.45rem 0;
+        font-size: 1.38rem;
+        font-weight: 800;
+        color: #FCA5A5;
+        letter-spacing: 0.2px;
+        line-height: 1.28;
+    }
+    .alerta-garrafal p, .alerta-garrafal li {
+        font-size: 0.96rem;
+        line-height: 1.5;
+        margin: 0.22rem 0;
     }
     .hero-box {
         border: 1px solid rgba(31, 78, 120, 0.28);
@@ -4666,22 +4692,48 @@ def _parse_bool_opcional(v):
     return None
 
 
+def _sugerir_desconto_liquidez_pct(liq_info):
+    """
+    Sugere desconto conservador de liquidez / atipicidade (ABNT NBR 14.653-2) com base no `score_liq`:
+      - score_liq >= -1 (Média / Alta): 0%
+      - score_liq == -2 ou -3 (Baixa a Média): 6%
+      - score_liq == -4 (Baixa): 10%
+      - score_liq <= -5 (Baixa com múltiplas atipicidades, ex.: >115m², s/ elevador e 1 vaga p/ 3Q): 12%
+    """
+    sc = int((liq_info or {}).get("score_liq", 0))
+    if sc >= -1:
+        return 0.0
+    if sc >= -3:
+        return 6.0
+    if sc == -4:
+        return 10.0
+    return 12.0
+
+
 def _homogeneizar_comparaveis_farol(
     comparaveis_brutos,
     meta,
     fator_oferta_pct=8.0,
     usar_elasticidade_area=True,
-    expoente_area=0.12,
+    expoente_area=0.18,
+    desconto_liquidez_pct=None,
+    setor_tabela_df=None,
+    teto_substituicao_bairro=None,
 ):
     """
-    Motor Determinístico de Homogeneização por Fatores (ABNT NBR 14.653-2):
-    Recebe anúncios brutos coletados na web, recalcula R$/m² em Python, aplica fatores transparentes
-    e conservadores (Oferta, Localização, Escala/Área, Elevador, Vagas, Padrão, Conservação/Idade,
-    Lazer/Equipamentos), rejeita outliers estatísticos (Tukey IQR) e devolve estatísticas ponderadas.
+    Motor Determinístico de Homogeneização por Fatores + Anti-Contaminação Locacional (v2.6 — ABNT NBR 14.653-2):
+      - Localização realista (`muito_superior`: 0.68, `superior`: 0.78, `pouco_superior`: 0.90, `equivalente`: 1.00, `inferior`: 1.08),
+        combinada com diferença de Setor Urbano (1–5) quando disponível (`0.88 ** Δsetor`);
+      - Elasticidade de área ampliada (padrão 0,18, limite [0.75, 1.20]) para evitar superavaliar metragens atípicas;
+      - Fator explícito e ajustável de Liquidez / Atipicidade (`F_liq`) para imóveis com gargalos de mercado
+        (ex.: metragem atípica + sem elevador + 1 vaga para 3 quartos);
+      - Detecção de contaminação locacional (`pct_bairros_superiores`, `n_mesmo_bairro == 0`) e
+        checagem contra Teto de Substituição do Próprio Bairro (Princípio da Substituição, NBR 14.653-1).
     """
     tip_av = _canon_tipologia(meta.get("tipologia") or "Casa")
     area_av = max(10.0, float(meta.get("area_principal") or 100.0))
     bai_av_n = _norm_bairro_setor(meta.get("bairro") or "")
+    cid_av = str(meta.get("cidade") or "").strip()
     elev_av = int(meta.get("elevador") or 0)
     pav_av = int(meta.get("pavimentos") or 1)
     vagas_av = int(meta.get("vagas_total") or 0)
@@ -4697,13 +4749,28 @@ def _homogeneizar_comparaveis_farol(
     area_terr_av = float(meta.get("area_terreno") or 0.0)
     liq_info = _avaliar_fatores_liquidez_imovel(meta)
 
+    setor_av = _parse_float_seguro(meta.get("setor_urbano"))
+    if setor_av is None and setor_tabela_df is not None and meta.get("bairro"):
+        try:
+            s_h, _ = buscar_setor_bairro_na_tabela(setor_tabela_df, cid_av, meta.get("bairro") or "")
+            if s_h is not None:
+                setor_av = float(s_h)
+        except Exception:
+            pass
+
+    if desconto_liquidez_pct is None:
+        desconto_liquidez_pct = _sugerir_desconto_liquidez_pct(liq_info)
+    desconto_liquidez_pct = max(0.0, min(20.0, float(desconto_liquidez_pct)))
+    f_liq_global = round(1.0 - desconto_liquidez_pct / 100.0, 4)
+
     f_of_pad = max(0.80, min(1.00, 1.0 - float(fator_oferta_pct) / 100.0))
     f_loc_mapa = {
         "mesmo_bairro": 1.00,
         "equivalente": 1.00,
-        "inferior": 1.06,
-        "pouco_superior": 0.93,
-        "superior": 0.85,
+        "inferior": 1.08,
+        "pouco_superior": 0.90,
+        "superior": 0.78,
+        "muito_superior": 0.68,
     }
 
     vistos = set()
@@ -4731,7 +4798,6 @@ def _homogeneizar_comparaveis_farol(
             continue
         vistos.add(dedup_k)
 
-        # Mesmo bairro (verificação tanto pelo flag quanto por comparação normalizada de strings)
         mb_flag = _parse_bool_opcional(it.get("mesmo_bairro"))
         mb_str = bool(bai_av_n and _norm_bairro_setor(bai_c) and (bai_av_n in _norm_bairro_setor(bai_c) or _norm_bairro_setor(bai_c) in bai_av_n))
         mesmo_bai = bool(mb_flag or mb_str)
@@ -4747,13 +4813,33 @@ def _homogeneizar_comparaveis_farol(
         eh_transacao = any(k in status_txt for k in ("transa", "vendid", "escritur", "itbi", "fechad"))
         f_of = 1.00 if eh_transacao else f_of_pad
 
-        # 1. Localização
+        # 1. Localização (combina equivalência explícita + diferença de Setor Urbano 1–5 quando disponível!)
         f_loc = f_loc_mapa[eq_b]
+        setor_c = _parse_float_seguro(it.get("setor_urbano_1_5"))
+        if setor_c is None and setor_tabela_df is not None and bai_c:
+            try:
+                sc_h, _ = buscar_setor_bairro_na_tabela(setor_tabela_df, cid_av, bai_c)
+                if sc_h is not None:
+                    setor_c = float(sc_h)
+            except Exception:
+                pass
+        if (not mesmo_bai) and setor_av is not None and setor_c is not None and 1 <= setor_c <= 5:
+            f_loc_setor = float(np.clip(0.88 ** (setor_c - setor_av), 0.62, 1.25))
+            # Adota o ajuste mais prudente quando comparável vem de setor urbano superior
+            if setor_c > setor_av:
+                f_loc = min(f_loc, f_loc_setor)
+            elif setor_c < setor_av and eq_b == "equivalente":
+                f_loc = f_loc_setor
+        eh_bairro_sup = (not mesmo_bai) and (eq_b in ("pouco_superior", "superior", "muito_superior") or f_loc < 0.96)
 
-        # 2. Escala / Área (elasticidade real imobiliária: aptos menores têm R$/m² mais alto!)
+        # 2. Escala / Área (elasticidade real imobiliária: aptos menores têm R$/m² muito mais alto!)
         if usar_elasticidade_area and ar_c > 0 and area_av > 0 and tip_av in ("Apto", "Casa", "Lote", "Comercial"):
             ratio_ar = ar_c / area_av
-            f_area = float(np.clip(ratio_ar ** float(expoente_area), 0.84, 1.16))
+            exp_eff = float(expoente_area)
+            # Se o imóvel avaliando é bem maior que o comparável (ex.: 135m² vs 63m²) e tem baixa liquidez, reforça elasticidade
+            if ratio_ar < 0.74 and liq_info.get("score_liq", 0) <= -2:
+                exp_eff = max(exp_eff, 0.22)
+            f_area = float(np.clip(ratio_ar ** exp_eff, 0.75, 1.20))
         else:
             f_area = 1.00
 
@@ -4763,8 +4849,7 @@ def _homogeneizar_comparaveis_farol(
         f_elv = 1.00
         if tip_av == "Apto" and elv_c is not None:
             if elev_av == 0 and elv_c is True:
-                # Desconto mais conservador se for prédio baixo vs torre alta com elevador
-                f_elv = 0.90 if (pav_c is None or pav_c >= 4) else 0.93
+                f_elv = 0.88 if (pav_c is None or pav_c >= 4) else 0.92
             elif elev_av == 1 and elv_c is False:
                 f_elv = 1.10 if (pav_av >= 4) else 1.07
 
@@ -4773,9 +4858,8 @@ def _homogeneizar_comparaveis_farol(
         f_vag = 1.00
         if tip_av in ("Apto", "Casa") and vag_c is not None:
             dv = vagas_av - int(round(vag_c))
-            # Se alvo tem >= 3 quartos e <= 1 vaga, excesso de vagas no comparável pesa um pouco mais
-            passo_v = 0.06 if (tip_av == "Apto" and dorms_av >= 3 and vagas_av <= 1 and dv < 0) else 0.05
-            f_vag = float(np.clip(1.0 + passo_v * dv, 0.86, 1.14))
+            passo_v = 0.065 if (tip_av == "Apto" and dorms_av >= 3 and vagas_av <= 1 and dv < 0) else 0.05
+            f_vag = float(np.clip(1.0 + passo_v * dv, 0.84, 1.15))
             if vagas_pres_av > 0 and dv == 0:
                 f_vag = round(f_vag * 0.985, 4)
 
@@ -4784,7 +4868,7 @@ def _homogeneizar_comparaveis_farol(
         f_pad = 1.00
         if pad_c is not None and 1 <= pad_c <= 7:
             dp = pad_av - float(pad_c)
-            f_pad = float(np.clip(1.08 ** dp, 0.76, 1.30))
+            f_pad = float(np.clip(1.08 ** dp, 0.72, 1.30))
 
         # 6. Conservação (escala 1–6) ou fallback suave por Idade Aparente
         cons_c = _parse_float_seguro(it.get("conservacao_1_6"))
@@ -4792,12 +4876,11 @@ def _homogeneizar_comparaveis_farol(
         f_cons = 1.00
         if cons_c is not None and 1 <= cons_c <= 6:
             dc = cons_av - float(cons_c)
-            f_cons = float(np.clip(1.06 ** dc, 0.80, 1.24))
+            f_cons = float(np.clip(1.06 ** dc, 0.78, 1.24))
         elif id_c is not None and idade_av > 0 and 0 <= id_c <= 80:
-            # ~0.4% por ano de diferença, limitado a ±10%
             f_cons = float(np.clip(1.004 ** (id_c - idade_av), 0.90, 1.10))
 
-        # 7. Infraestrutura de Lazer / Equipamentos (agrupado e travado em [0.90, 1.10] p/ evitar dupla contagem)
+        # 7. Infraestrutura de Lazer / Equipamentos
         f_eq_raw = 1.00
         laz_c = _parse_float_seguro(it.get("lazer_1_3"))
         if laz_c is not None and 1 <= laz_c <= 3:
@@ -4820,29 +4903,29 @@ def _homogeneizar_comparaveis_farol(
                 f_eq_raw *= 1.02
             elif var_av < vr_c:
                 f_eq_raw *= 0.98
-        # Terreno (para Casas)
         if tip_av == "Casa" and area_terr_av > 0:
             at_c = _parse_float_seguro(it.get("area_terreno_m2"))
             if at_c and at_c > 20:
                 f_eq_raw *= float(np.clip((area_terr_av / at_c) ** 0.15, 0.90, 1.10))
         f_equip = float(np.clip(f_eq_raw, 0.90, 1.10))
 
-        # Fator combinado de atributos (sem oferta)
+        # Fator combinado de atributos (antes da liquidez global)
         f_adj = f_loc * f_area * f_elv * f_vag * f_pad * f_cons * f_equip
-        vu_homog = vu_bruto * f_of * f_adj
+        vu_homog_sem_liq = vu_bruto * f_of * f_adj
+        vu_homog = vu_homog_sem_liq * f_liq_global
 
         # Peso de similaridade
         campos_conhecidos = sum(x is not None for x in (elv_c if tip_av == "Apto" else True, vag_c, pad_c, cons_c if cons_c is not None else id_c, laz_c))
         frac_comp = campos_conhecidos / 5.0
-        w_loc = 2.0 if eq_b == "mesmo_bairro" else (1.2 if eq_b == "equivalente" else (0.7 if eq_b in ("inferior", "pouco_superior") else 0.4))
+        w_loc = 2.4 if eq_b == "mesmo_bairro" else (1.2 if eq_b == "equivalente" else (0.7 if eq_b in ("inferior", "pouco_superior") else (0.35 if eq_b == "superior" else 0.20)))
         w_adj = 1.0 / (1.0 + 3.0 * abs(math.log(max(0.2, f_adj))))
-        w_ar = 1.0 / (1.0 + 0.8 * abs(math.log(max(0.1, ar_c / area_av))))
+        w_ar = 1.0 / (1.0 + 0.9 * abs(math.log(max(0.1, ar_c / area_av))))
         w_info = 0.70 + 0.30 * frac_comp
         peso = w_loc * w_adj * w_ar * w_info
         if mesmo_bai and (tip_av != "Apto" or elv_c == (elev_av == 1)) and (vag_c is not None and abs(int(round(vag_c)) - vagas_av) <= 1):
-            peso *= 1.35
+            peso *= 1.40
 
-        baixa_comp = (f_adj < 0.65) or (f_adj > 1.54)
+        baixa_comp = (f_adj < 0.58) or (f_adj > 1.60)
         if baixa_comp:
             peso *= 0.25
 
@@ -4866,6 +4949,7 @@ def _homogeneizar_comparaveis_farol(
             "F_pad": round(f_pad, 3),
             "F_cons": round(f_cons, 3),
             "F_equip": round(f_equip, 3),
+            "F_liq": round(f_liq_global, 3),
             "F_adj": round(f_adj, 3),
             "R$/m² Homog.": round(vu_homog, 2),
             "Peso": round(peso, 3),
@@ -4874,7 +4958,9 @@ def _homogeneizar_comparaveis_farol(
             "Link": str(it.get("url") or "").strip(),
             "Obs.": str(it.get("observacao_comparabilidade") or "").strip(),
             "_mesmo_bairro_b": mesmo_bai,
+            "_bairro_sup_b": eh_bairro_sup,
             "_vu_homog": vu_homog,
+            "_vu_homog_sem_liq": vu_homog_sem_liq,
             "_vu_bruto": vu_bruto,
             "_peso": peso,
         })
@@ -4884,9 +4970,12 @@ def _homogeneizar_comparaveis_farol(
             "n_brutos": 0,
             "n_ativos": 0,
             "n_mesmo_bairro": 0,
+            "n_bairros_superiores": 0,
+            "pct_bairros_superiores": 0.0,
             "n_outliers": 0,
             "n_baixa_comp": 0,
             "vu_bruto_mediana": 0.0,
+            "vu_sem_liquidez": 0.0,
             "vu_min": 0.0,
             "vu_q25": 0.0,
             "vu_medio": 0.0,
@@ -4896,27 +4985,29 @@ def _homogeneizar_comparaveis_farol(
             "valor_total_min": 0.0,
             "valor_total_aderencia_min": 0.0,
             "valor_total_medio": 0.0,
+            "valor_total_sem_liquidez": 0.0,
             "valor_total_aderencia_max": 0.0,
             "valor_total_max": 0.0,
             "cv_pct": 0.0,
+            "desconto_liquidez_pct": desconto_liquidez_pct,
+            "f_liq_global": f_liq_global,
             "assemelhados_df": pd.DataFrame(),
             "liquidez_info": liq_info,
+            "alertas_vies_farol": [],
+            "farol_seguro_como_alvo": False,
         }
 
     df_h = pd.DataFrame(linhas)
-    # Se houver pelo menos 4 imóveis com Status == 'OK', descarta 'Baixa Comp.' do cálculo principal
     n_ok_pre = int((df_h["Status"] == "OK").sum())
     mask_pool = (df_h["Status"] == "OK") if n_ok_pre >= 4 else pd.Series(True, index=df_h.index)
     vals_pool = df_h.loc[mask_pool, "_vu_homog"].values.astype(float)
 
-    # Detecção de Outliers (Tukey IQR)
     if len(vals_pool) >= 5:
         q1, q3 = float(np.percentile(vals_pool, 25)), float(np.percentile(vals_pool, 75))
         iqr = q3 - q1
         if iqr > 0:
             lo_f, hi_f = q1 - 1.5 * iqr, q3 + 1.5 * iqr
             out_idx = df_h.index[mask_pool & ((df_h["_vu_homog"] < lo_f) | (df_h["_vu_homog"] > hi_f))].tolist()
-            # Só remove se sobrarem pelo menos 3 válidos
             if len(vals_pool) - len(out_idx) >= 3:
                 for oid in out_idx:
                     df_h.at[oid, "Status"] = "Outlier"
@@ -4928,10 +5019,12 @@ def _homogeneizar_comparaveis_farol(
         df_ativos = df_h
 
     vus = df_ativos["_vu_homog"].values.astype(float)
+    vus_sl = df_ativos["_vu_homog_sem_liq"].values.astype(float)
     ws = df_ativos["_peso"].values.astype(float)
 
     vu_bruto_med = float(np.median(df_h["_vu_bruto"].values.astype(float)))
     vu_med_p = _quantil_ponderado(vus, ws, 0.50)
+    vu_med_sl = _quantil_ponderado(vus_sl, ws, 0.50)
     vu_q25 = _quantil_ponderado(vus, ws, 0.25)
     vu_q75 = _quantil_ponderado(vus, ws, 0.75)
     vu_media_p = float(np.average(vus, weights=ws)) if np.sum(ws) > 0 else float(np.mean(vus))
@@ -4941,11 +5034,11 @@ def _homogeneizar_comparaveis_farol(
     else:
         cv_pct = 0.0
 
-    # Aderência comercial: Q25–Q75 ponderado (garante faixa mínima razoável de ±5% se n muito pequeno)
     ad_lo = min(vu_q25, vu_med_p * 0.95)
     ad_hi = max(vu_q75, vu_med_p * 1.05)
 
     v_tot_med = round(vu_med_p * area_av, 2)
+    v_tot_sl = round(vu_med_sl * area_av, 2)
     arb_lo = round(v_tot_med * 0.85, 2)
     arb_hi = round(v_tot_med * 1.15, 2)
     ader_lo = round(max(ad_lo * area_av, arb_lo), 2)
@@ -4953,15 +5046,44 @@ def _homogeneizar_comparaveis_farol(
 
     cols_vis = [c for c in df_h.columns if not c.startswith("_")]
     n_mb = int(df_ativos["_mesmo_bairro_b"].sum())
+    n_sup = int(df_ativos["_bairro_sup_b"].sum())
+    pct_sup = (n_sup / float(len(df_ativos))) * 100.0 if len(df_ativos) > 0 else 0.0
     df_out = df_h[cols_vis].sort_values(["Status", "Peso"], ascending=[True, False]).reset_index(drop=True)
+
+    # Alertas automáticos de viés do Farol (anti-superavaliação!)
+    alertas_vies = []
+    if n_mb == 0:
+        alertas_vies.append(
+            f"🔴 **ZERO anúncios no próprio bairro ({meta.get('bairro') or 'avaliando'}):** o Farol usou apenas bairros externos — alto risco de viés locacional!"
+        )
+    if pct_sup >= 50.0:
+        alertas_vies.append(
+            f"⚠️ **{n_sup}/{len(df_ativos)} comparáveis ({pct_sup:.0f}%) vieram de bairros superiores:** confira se o fator `F_loc` está descontando o suficiente."
+        )
+    ar_med_c = float(np.median(df_ativos["Área (m²)"].values.astype(float))) if len(df_ativos) > 0 else area_av
+    if ar_med_c > 0 and (area_av / ar_med_c) >= 1.35:
+        alertas_vies.append(
+            f"⚠️ **Efeito Escala / Metragem Atípica:** o avaliando ({area_av:.2f} m²) é **{area_av/ar_med_c:.2f}x maior** que a mediana dos anúncios ({ar_med_c:.0f} m²)."
+        )
+    teto_val = _parse_float_seguro((teto_substituicao_bairro or {}).get("valor_teto_casas_bairro")) if isinstance(teto_substituicao_bairro, dict) else None
+    if teto_val and teto_val > 10000 and tip_av == "Apto" and v_tot_med > teto_val * 1.05:
+        alertas_vies.append(
+            f"🚨 **Princípio da Substituição (NBR 14.653-1):** o Farol ({fmt_moeda_ptbr(v_tot_med)}) supera o teto de **casas/substitutos no próprio bairro** ({fmt_moeda_ptbr(teto_val)})! "
+            "Compradores raramente pagam mais em um apartamento usado sem elevador/1 vaga do que em uma casa no mesmo bairro."
+        )
+
+    farol_seguro = bool(n_mb >= 1 and len(df_ativos) >= 4 and cv_pct <= 28.0 and pct_sup < 75.0)
 
     return {
         "n_brutos": int(len(df_h)),
         "n_ativos": int(len(df_ativos)),
         "n_mesmo_bairro": n_mb,
+        "n_bairros_superiores": n_sup,
+        "pct_bairros_superiores": round(pct_sup, 1),
         "n_outliers": int((df_h["Status"] == "Outlier").sum()),
         "n_baixa_comp": int((df_h["Status"] == "Baixa Comp.").sum()),
         "vu_bruto_mediana": round(vu_bruto_med, 2),
+        "vu_sem_liquidez": round(vu_med_sl, 2),
         "vu_min": round(vu_med_p * 0.85, 2),
         "vu_q25": round(ad_lo, 2),
         "vu_medio": round(vu_med_p, 2),
@@ -4971,50 +5093,73 @@ def _homogeneizar_comparaveis_farol(
         "valor_total_min": arb_lo,
         "valor_total_aderencia_min": ader_lo,
         "valor_total_medio": v_tot_med,
+        "valor_total_sem_liquidez": v_tot_sl,
         "valor_total_aderencia_max": ader_hi,
         "valor_total_max": arb_hi,
         "cv_pct": round(cv_pct, 1),
+        "desconto_liquidez_pct": desconto_liquidez_pct,
+        "f_liq_global": f_liq_global,
         "assemelhados_df": df_out,
         "liquidez_info": liq_info,
+        "alertas_vies_farol": alertas_vies,
+        "farol_seguro_como_alvo": farol_seguro,
     }
 
 
-def _classificar_confianca_farol(usou_web, n_fontes, n_ativos, n_mesmo_bairro, cv_pct):
-    """Classifica o grau de confiabilidade real do Farol de Mercado de forma transparente e sem maquiagem."""
+def _classificar_confianca_farol(usou_web, n_fontes, n_ativos, n_mesmo_bairro, cv_pct, pct_bairros_sup=0.0):
+    """Classifica o grau de confiabilidade real do Farol de Mercado — nunca dá Média/Alta com 0 anúncios no bairro!"""
     if not usou_web:
         return "🔴 Sem Busca Web", "Google Search indisponível na chave API — valor NÃO foi verificado em anúncios reais."
     if n_ativos == 0:
         return "🔴 Sem Amostras", "Nenhum anúncio válido com área e preço pôde ser validado na busca web."
     if n_fontes == 0:
         return "🟡 Parcial (s/ links)", "A API não devolveu links de grounding para auditoria direta — revise a tabela de anúncios."
-    if n_ativos >= 6 and n_mesmo_bairro >= 2 and cv_pct <= 18.0:
+    if n_mesmo_bairro == 0:
+        return (
+            "🔴 Baixa (0 no bairro)",
+            f"Nenhum anúncio encontrado no próprio bairro (usou {n_ativos} de bairros externos; {pct_bairros_sup:.0f}% superiores). "
+            "BLOQUEADO como alvo automático da regressão para evitar superavaliação!",
+        )
+    if n_ativos >= 6 and n_mesmo_bairro >= 2 and cv_pct <= 18.0 and pct_bairros_sup < 50.0:
         return "🟢 Alta", f"{n_ativos} comparáveis válidos ({n_mesmo_bairro} no mesmo bairro), baixa dispersão (CV={cv_pct:.1f}%) e {n_fontes} fonte(s) web."
-    if n_ativos >= 4 and cv_pct <= 28.0:
+    if n_ativos >= 4 and n_mesmo_bairro >= 1 and cv_pct <= 28.0 and pct_bairros_sup < 75.0:
         return "🟡 Média", f"{n_ativos} comparáveis válidos ({n_mesmo_bairro} no mesmo bairro), dispersão moderada (CV={cv_pct:.1f}%) e {n_fontes} fonte(s) web."
     motivos = []
     if n_ativos < 4:
         motivos.append(f"poucos anúncios ({n_ativos})")
     if cv_pct > 28.0:
         motivos.append(f"alta dispersão (CV={cv_pct:.1f}%)")
-    if n_mesmo_bairro == 0:
-        motivos.append("nenhum anúncio direto no mesmo bairro")
+    if pct_bairros_sup >= 75.0:
+        motivos.append(f"{pct_bairros_sup:.0f}% de bairros superiores")
     return "🔴 Baixa", "Limitação: " + ", ".join(motivos) + "."
 
 
-def recalcular_homogeneizacao_farol(res_mkt, meta, fator_oferta_pct=8.0, usar_elasticidade_area=True, expoente_area=0.12):
+def recalcular_homogeneizacao_farol(
+    res_mkt,
+    meta,
+    fator_oferta_pct=8.0,
+    usar_elasticidade_area=True,
+    expoente_area=0.18,
+    desconto_liquidez_pct=None,
+    setor_tabela_df=None,
+):
     """
     Recalcula instantaneamente em Python (zero chamada à API) a homogeneização e estatísticas
-    do Farol de Mercado quando o avaliador altera o Fator de Oferta (%) ou Elasticidade de Área.
+    do Farol de Mercado quando o avaliador altera Oferta (%), Elasticidade de Área ou Desconto de Liquidez (%).
     """
     if not isinstance(res_mkt, dict):
         return res_mkt
     comps = res_mkt.get("comparaveis_brutos") or []
+    teto_sub = res_mkt.get("teto_substituicao_bairro")
     hom = _homogeneizar_comparaveis_farol(
         comps,
         meta=meta,
         fator_oferta_pct=fator_oferta_pct,
         usar_elasticidade_area=usar_elasticidade_area,
         expoente_area=expoente_area,
+        desconto_liquidez_pct=desconto_liquidez_pct,
+        setor_tabela_df=setor_tabela_df,
+        teto_substituicao_bairro=teto_sub,
     )
     novo = dict(res_mkt)
     novo.update(hom)
@@ -5029,10 +5174,11 @@ def recalcular_homogeneizacao_farol(res_mkt, meta, fator_oferta_pct=8.0, usar_el
         n_ativos=hom["n_ativos"],
         n_mesmo_bairro=hom["n_mesmo_bairro"],
         cv_pct=hom["cv_pct"],
+        pct_bairros_sup=hom["pct_bairros_superiores"],
     )
     novo["confianca_label"] = conf_lbl
     novo["confianca_detalhe"] = conf_det
-    # Mantém compatibilidade com campos antigos (assemelhados)
+    novo["farol_seguro_como_alvo"] = bool(usou_web and hom["farol_seguro_como_alvo"] and n_fontes >= 1)
     novo["assemelhados"] = hom["assemelhados_df"].to_dict(orient="records") if len(hom["assemelhados_df"]) > 0 else []
     novo["sucesso"] = bool(usou_web and hom["vu_medio"] > 0 and hom["n_ativos"] >= 1)
     return novo
@@ -5159,20 +5305,19 @@ def estimar_valor_mercado_regional_web(
     av_valores=None,
     fator_oferta_pct=8.0,
     usar_elasticidade_area=True,
-    expoente_area=0.12,
+    expoente_area=0.18,
+    desconto_liquidez_pct=None,
     modo_profundo=True,
     setor_tabela_df=None,
 ):
     """
-    FAROL DE MERCADO INDEPENDENTE (v2.4 — Máxima Capacidade Analítica):
-      1. Envia o DOSSIÊ COMPLETO coletado pelo engenheiro de campo (`meta`) — NUNCA `av_valores` vazio,
-         NUNCA a planilha/amostra do usuário e NUNCA o valor de Compra & Venda (zero viés!).
-      2. Executa varredura Google Search em 3 estratos (mesmo bairro direto, mesmo bairro outras metragens,
-         bairros vizinhos equivalentes) com 2ª passagem automática de refinamento se necessário.
-      3. Recalcula TODOS os R$/m², fatores de homogeneização NBR (Oferta, Localização, Escala/Área,
-         Elevador, Vagas, Padrão, Conservação/Idade, Lazer/Equipamentos), outliers IQR, pesos,
-         mediana ponderada e faixas (±15% e Q25–Q75) em PYTHON puro — nunca aceitando chute da IA!
-      4. Bloqueia falsos rótulos: se `usou_web=False`, marca claramente como sem verificação web.
+    FAROL DE MERCADO INDEPENDENTE (v2.6 — Anti-Superavaliação + Princípio da Substituição):
+      1. Envia o DOSSIÊ COMPLETO coletado pelo engenheiro de campo (`meta`) — 100% cego para planilha e C&V;
+      2. Varre 3 estratos de comparáveis + **Teste de Substituição no Próprio Bairro** (casas/outros imóveis
+         em Santa Ruth / bairro avaliando para medir o teto real do bolso do comprador local!);
+      3. Recalcula TODOS os fatores em Python (Oferta, Localização com escala até `muito_superior=0.68` +
+         Setor Urbano, Elasticidade de Área, Elevador, Vagas, Padrão, Conservação, Equipamentos e **Liquidez/Atipicidade**);
+      4. Bloqueia uso automático como alvo da regressão se `n_mesmo_bairro == 0` ou confiança Baixa!
     """
     area = float(meta.get("area_principal") or 100.0)
     cidade = str(meta.get("cidade") or "").strip()
@@ -5186,23 +5331,25 @@ def estimar_valor_mercado_regional_web(
     ficha_completa, liq_info = _montar_ficha_tecnica_farol(meta, setor_tabela_df=setor_tabela_df)
 
     prompt_pass1 = f"""
-Você é um Engenheiro de Avaliações Perito (ABNT NBR 14.653-2 / CAIXA / IBAPE), encarregado de construir o **FAROL INDEPENDENTE DE MERCADO** que orientará o cálculo avaliativo.
+Você é um Engenheiro de Avaliações Perito (ABNT NBR 14.653-2 / CAIXA / IBAPE), encarregado de construir o **FAROL INDEPENDENTE DE MERCADO** que orientará um laudo para liberação de crédito imobiliário (risco bancário real — **NÃO SUPERAVALIE!**).
 Esta pesquisa é **100% cega e independente** de qualquer planilha ou proposta de compra e venda.
 
 DOSSIÊ COMPLETO DO IMÓVEL AVALIANDO (coletado em campo pelo engenheiro — respeite CADA detalhe!):
 {ficha_completa}
 
 ESTRATÉGIA OBRIGATÓRIA DE PESQUISA NA INTERNET (Google Search — anúncios reais atuais de 2026):
-Busque entre **8 e 14 anúncios REAIS à venda** em portais (ZAP Imóveis, VivaReal, OLX, Imovelweb, Chaves na Mão) e **imobiliárias locais de {cidade}**, cobrindo **3 estratos distintos**:
+Busque entre **8 e 14 anúncios REAIS à venda** em portais (ZAP Imóveis, VivaReal, OLX, Imovelweb, Chaves na Mão) e **imobiliárias locais de {cidade}**, cobrindo **3 estratos + Teto de Substituição**:
 - **ESTRATO A (Prioridade Máxima):** {tipologia} no **próprio bairro ({bairro})** com perfil mais próximo possível (ex.: {"prédios baixos sem elevador / 1 vaga / padrão normal / conservação usado" if tipologia == "Apto" and elev_av == 0 else f"padrão/conservação/vagas compatíveis"}).
 - **ESTRATO B (Âncora real do bairro):** {tipologia} no **próprio bairro ({bairro})** com outras metragens (ex.: 2 ou 3 quartos menores ou maiores) para ancorar o **verdadeiro R$/m² praticado dentro de {bairro}**.
-- **ESTRATO C (Bairros vizinhos comparáveis):** somente para complementar, indicando explicitamente em `nivel_equivalencia_bairro` se o bairro vizinho é `"equivalente"`, `"inferior"`, `"pouco_superior"` ou `"superior"` em relação a **{bairro}**.
+- **ESTRATO C (Bairros vizinhos comparáveis):** somente para complementar, classificando RIGOROSAMENTE `nivel_equivalencia_bairro` em:
+  * `"mesmo_bairro"` | `"equivalente"` | `"inferior"` | `"pouco_superior"` (1 degrau acima) | `"superior"` (bairro central/consolidado bem melhor que {bairro}) | `"muito_superior"` (bairro nobre/polo de alto padrão vs. bairro periférico!).
+  * **NUNCA classifique um bairro central/nobre como `"equivalente"` a um bairro periférico ou de expansão!** Informe também `setor_urbano_1_5` (1=Baixo, 2=Médio-Baixo/Periférico, 3=Médio, 4=Médio-Alto, 5=Alto/Centro Nobre) de cada anúncio.
+- **TESTE DE SUBSTITUIÇÃO NO BAIRRO (OBRIGATÓRIO para evitar superavaliação!):** pesquise também por quanto se vendem **CASAS** (3–4 quartos) e/ou apartamentos típicos no próprio bairro **{bairro}** (e bairros equivalentes). Pela ABNT NBR 14.653-1 (Princípio da Substituição), um apartamento usado sem elevador e com 1 vaga dificilmente vale mais do que uma casa inteira com quintal no mesmo bairro! Preencha `teto_substituicao_bairro`.
 
-REGRAS ESTRITAS DE INTEGRIDADE (ANTI-DISTORÇÃO):
-1. **NUNCA** misture apartamentos grandes de alto padrão/elevador/2–3 vagas/lazer clube em bairros nobres como se fossem iguais a um apartamento usado sem elevador com 1 vaga! Se encontrar um anúncio com elevador ou 2+ vagas, **preencha exatamente** `tem_elevador: true`, `vagas: 2`, `padrao_1_7`, `lazer_1_3` e `nivel_equivalencia_bairro` para que o motor estatístico em Python faça a homogeneização exata!
-2. **NÃO invente atributos nem anúncios:** se um anúncio não informar `elevador`, `idade_anos`, `condominio` ou `conservacao_1_6`, devolva `null`. Só inclua anúncios realmente encontrados com **área (m²)** e **preço (R$)** informados.
+REGRAS ESTRITAS DE INTEGRIDADE:
+1. Se um anúncio tem elevador ou 2+ vagas, **preencha exatamente** `tem_elevador: true`, `vagas: 2`, `padrao_1_7`, `lazer_1_3`, `setor_urbano_1_5` e `nivel_equivalencia_bairro`.
+2. **NÃO invente atributos nem anúncios:** devolva `null` para o que não constar no anúncio. Só inclua anúncios reais com **área (m²)** e **preço (R$)** informados.
 3. Inclua o nome da **imobiliária/portal** e o **URL** real quando disponível.
-4. No campo `resumo_tecnico`, explique a dinâmica de mercado de **{bairro}**, o efeito da **metragem ({area:.2f} m²)** e dos fatores de **liquidez** ({liq_info['liquidez_label']}: {', '.join(liq_info['negativos'][:3]) if liq_info['negativos'] else 'sem restrições graves'}).
 
 Retorne SOMENTE um bloco JSON válido delimitado por ```json e ```:
 ```json
@@ -5213,15 +5360,22 @@ Retorne SOMENTE um bloco JSON válido delimitado por ```json e ```:
   "valor_total_mercado_min": 0.0,
   "valor_total_mercado_medio": 0.0,
   "valor_total_mercado_max": 0.0,
+  "setor_urbano_bairro_avaliando": 2,
+  "perfil_bairro_avaliando": "Ex.: Bairro residencial periférico/semi-rural com predominância de casas e baixa oferta de apartamentos.",
+  "teto_substituicao_bairro": {{
+    "valor_teto_casas_bairro": null,
+    "descricao_substitutos": "Ex.: Casa 4Q 540m² na Av. Vinte (Santa Ruth) anunciada a R$ 350.000; Apto 3Q no bairro Amazonas média R$ 355.000."
+  }},
   "liquidez_inferida": "Alta | Média a Alta | Média | Baixa a Média | Baixa",
-  "analise_liquidez": "Justificativa objetiva da liquidez considerando metragem, elevador, vagas, idade e perfil de demanda do bairro.",
-  "resumo_tecnico": "Análise técnica (4 a 6 linhas) da dinâmica de R$/m² em {bairro}/{cidade}, comparando Estrato A, B e C.",
+  "analise_liquidez": "Justificativa objetiva da liquidez considerando metragem atípica, elevador, vagas, idade e perfil de demanda do bairro.",
+  "resumo_tecnico": "Análise técnica (4 a 6 linhas) da dinâmica de R$/m² em {bairro}/{cidade}, comparando Estrato A, B, C e teto de substituição.",
   "comparaveis": [
     {{
       "endereco_ref": "Rua / Edifício ou referência",
       "bairro": "{bairro}",
       "mesmo_bairro": true,
-      "nivel_equivalencia_bairro": "mesmo_bairro | equivalente | inferior | pouco_superior | superior",
+      "nivel_equivalencia_bairro": "mesmo_bairro | equivalente | inferior | pouco_superior | superior | muito_superior",
+      "setor_urbano_1_5": 2,
       "tipologia": "{tipologia}",
       "area_m2": 0.0,
       "area_terreno_m2": null,
@@ -5267,10 +5421,20 @@ Retorne SOMENTE um bloco JSON válido delimitado por ```json e ```:
     avisos_all = [aviso1] if aviso1 else []
     passagens = 1
 
-    # Avaliação preliminar para decidir se precisamos da 2ª passagem focalizada!
+    # Se meta não tinha setor_urbano, usa o setor inferido pela busca web como referência auxiliar para F_loc
+    meta_hom = dict(meta)
+    if meta_hom.get("setor_urbano") is None and _parse_float_seguro(dados1.get("setor_urbano_bairro_avaliando")) is not None:
+        sv_ia = int(round(float(_parse_float_seguro(dados1.get("setor_urbano_bairro_avaliando")))))
+        if 1 <= sv_ia <= 5:
+            meta_hom["setor_urbano"] = sv_ia
+
+    teto_sub = dados1.get("teto_substituicao_bairro") if isinstance(dados1.get("teto_substituicao_bairro"), dict) else {}
+
     hom_p1 = _homogeneizar_comparaveis_farol(
-        comps_raw, meta=meta, fator_oferta_pct=fator_oferta_pct,
+        comps_raw, meta=meta_hom, fator_oferta_pct=fator_oferta_pct,
         usar_elasticidade_area=usar_elasticidade_area, expoente_area=expoente_area,
+        desconto_liquidez_pct=desconto_liquidez_pct, setor_tabela_df=setor_tabela_df,
+        teto_substituicao_bairro=teto_sub,
     )
     precisa_pass2 = (
         modo_profundo
@@ -5285,11 +5449,11 @@ Retorne SOMENTE um bloco JSON válido delimitado por ```json e ```:
         passagens = 2
         foco_extra = ""
         if tipologia == "Apto" and elev_av == 0:
-            foco_extra = "Dê FOCO TOTAL em apartamentos em **prédios baixos SEM elevador (2 a 4 andares), usados, 1 vaga de garagem** (mesmo que com área menor, entre 55 e 120 m²)."
+            foco_extra = "Dê FOCO TOTAL em apartamentos em **prédios baixos SEM elevador (2 a 4 andares), usados, 1 vaga de garagem** em bairros de perfil equivalente/periférico (NÃO puxe lançamentos nem bairros nobres)."
         elif vagas_av <= 1:
-            foco_extra = f"Priorize imóveis **com apenas {vagas_av} vaga(s)** ou perfil econômico/normal mais próximo."
+            foco_extra = f"Priorize imóveis **com apenas {vagas_av} vaga(s)** em bairros de padrão equivalente."
         if hom_p1["n_mesmo_bairro"] < 2:
-            foco_extra += f" Reforce a busca especificamente em **\"{bairro}\" \"{cidade}\"** (imobiliárias locais, OLX, Chaves na Mão, VivaReal)."
+            foco_extra += f" Reforce a busca especificamente em **\"{bairro}\" \"{cidade}\"** (imobiliárias locais, OLX, Chaves na Mão, VivaReal, Proprietário Direto)."
 
         prompt_pass2 = f"""
 Você está realizando uma **2ª VARREDURA DE REFINAMENTO** para completar o Farol Independente de Mercado em **{local}** ({tipologia}, ~{area:.0f} m²).
@@ -5297,7 +5461,7 @@ Na 1ª busca encontramos {hom_p1['n_ativos']} comparável(is) válido(s) ({hom_p
 
 {foco_extra}
 
-Busque **mais 5 a 8 anúncios REAIS e DIFERENTES** dos já listados, sem repetir os mesmos valores/áreas.
+Busque **mais 5 a 8 anúncios REAIS e DIFERENTES** dos já listados, informando `nivel_equivalencia_bairro` e `setor_urbano_1_5` com rigor.
 Retorne SOMENTE um bloco JSON válido delimitado por ```json e ```:
 ```json
 {{
@@ -5306,7 +5470,8 @@ Retorne SOMENTE um bloco JSON válido delimitado por ```json e ```:
       "endereco_ref": "",
       "bairro": "{bairro}",
       "mesmo_bairro": true,
-      "nivel_equivalencia_bairro": "mesmo_bairro | equivalente | inferior | pouco_superior | superior",
+      "nivel_equivalencia_bairro": "mesmo_bairro | equivalente | inferior | pouco_superior | superior | muito_superior",
+      "setor_urbano_1_5": 2,
       "tipologia": "{tipologia}",
       "area_m2": 0.0,
       "area_terreno_m2": null,
@@ -5358,7 +5523,6 @@ Retorne SOMENTE um bloco JSON válido delimitado por ```json e ```:
         except Exception as exc_p2:
             avisos_all.append(f"2ª varredura de refinamento ignorada ({exc_p2}).")
 
-    # Homogeneização 100% determinística em Python!
     vu_ia_bruto = _parse_float_seguro(dados1.get("vu_mercado_medio")) or 0.0
     vt_ia_bruto = _parse_float_seguro(dados1.get("valor_total_mercado_medio")) or 0.0
     res_base = {
@@ -5371,6 +5535,8 @@ Retorne SOMENTE um bloco JSON válido delimitado por ```json e ```:
         "passagens": passagens,
         "aviso": " | ".join(avisos_all),
         "resumo_tecnico": str(dados1.get("resumo_tecnico") or "").strip(),
+        "perfil_bairro_avaliando": str(dados1.get("perfil_bairro_avaliando") or "").strip(),
+        "teto_substituicao_bairro": teto_sub,
         "liquidez_ia": str(dados1.get("liquidez_inferida") or liq_info["liquidez_label"]).strip(),
         "analise_liquidez_ia": str(dados1.get("analise_liquidez") or "").strip(),
         "vu_ia_bruto": round(vu_ia_bruto, 2),
@@ -5380,19 +5546,215 @@ Retorne SOMENTE um bloco JSON válido delimitado por ```json e ```:
     }
     return recalcular_homogeneizacao_farol(
         res_base,
-        meta=meta,
+        meta=meta_hom,
         fator_oferta_pct=fator_oferta_pct,
         usar_elasticidade_area=usar_elasticidade_area,
         expoente_area=expoente_area,
+        desconto_liquidez_pct=desconto_liquidez_pct,
+        setor_tabela_df=setor_tabela_df,
     )
+
+
+def _auditar_risco_superavaliacao(
+    df_base_full,
+    df_modelo,
+    res,
+    col_y,
+    meta,
+    av_valores=None,
+    mkt_web=None,
+    modo_busca_usado="mercado",
+):
+    """
+    AUDITOR AUTOMÁTICO DE RISCO DE SUPERAVALIAÇÃO / SUBAVALIAÇÃO (v2.6 — Laudo Bancário / CAIXA):
+    Identifica EXATAMENTE onde pode haver erro de valor antes de liberar um laudo de garantia:
+      1. Efeito Multiplicador de Área (avaliando no extremo superior de área da amostra);
+      2. Variáveis Críticas Ausentes na Equação (imóvel com restrições como Elevador=0, 1 vaga p/ 3Q ou bairro periférico,
+         mas o modelo não contém essas variáveis -> trata o imóvel atípico como se fosse igual à média da amostra!);
+      3. Viés de Poda (compara o Valor do Modelo ANTES da poda vs. DEPOIS da poda — detecta se a poda deslocou >8%);
+      4. Ancoragem Circular / Farol Contaminado (detecta se o cálculo perseguiu um Farol com 0 anúncios no bairro ou >50% bairros superiores);
+      5. Princípio da Substituição (detecta se o Valor Calculado supera o teto de casas/substitutos no próprio bairro).
+    """
+    if not res or not res.get("sucesso") or df_modelo is None or len(df_modelo) == 0:
+        return {"nivel": "ok", "alertas": [], "vu_sem_poda": None, "v_tot_sem_poda": None, "desv_poda_pct": None}
+
+    av_p = res.get("avaliando_pred") or {}
+    vu_calc = float(av_p.get("vu_mediana") or 0.0)
+    v_tot_calc = float(av_p.get("valor_total_mediana") or 0.0)
+    area_av = float(meta.get("area_principal") or 0.0)
+    tip_av = _canon_tipologia(meta.get("tipologia") or "Casa")
+    vars_ativas = list(res.get("vars_ativas") or [])
+    vars_up = " | ".join(v.upper() for v in vars_ativas)
+    av_vals = av_valores or {}
+    liq = _avaliar_fatores_liquidez_imovel(meta)
+
+    alertas = []  # lista de dicts {sev: "critico"|"alerta"|"info", titulo, detalhe}
+
+    # 1. Efeito Multiplicador de Área (metragem atípica vs. amostra)
+    col_ar_m = next(
+        (c for c in df_modelo.columns if any(k in c.upper() for k in ("ÁREA PRIV", "AREA PRIV", "ÁREA TOTAL", "AREA TOTAL")) and "TERR" not in c.upper() and "RELA" not in c.upper()),
+        None,
+    )
+    if col_ar_m and area_av > 0:
+        s_ar = _normalizar_num_ptbr(df_modelo[col_ar_m]).dropna()
+        if len(s_ar) >= 4:
+            ar_med = float(s_ar.median())
+            ar_p85 = float(np.percentile(s_ar, 85))
+            ar_max = float(s_ar.max())
+            if area_av > ar_max:
+                alertas.append({
+                    "sev": "critico",
+                    "titulo": "Extrapolação de Área Privativa (Acima do Máximo da Amostra)",
+                    "detalhe": (
+                        f"O avaliando tem **{area_av:.2f} m²**, acima do maior imóvel da amostra (**{ar_max:.2f} m²**, mediana {ar_med:.1f} m²). "
+                        "Multiplicar R$/m² calibrado em imóveis menores por uma metragem maior gera forte risco de **superavaliação**."
+                    ),
+                })
+            elif ar_med > 0 and (area_av / ar_med) >= 1.30 and area_av >= ar_p85:
+                tem_area_eq = any(k in vars_up for k in ("ÁREA PRIV", "AREA PRIV", "ÁREA TOTAL", "AREA TOTAL"))
+                alertas.append({
+                    "sev": "alerta" if tem_area_eq else "critico",
+                    "titulo": "Efeito Multiplicador de Área (Metragem Atípica na Amostra)",
+                    "detalhe": (
+                        f"O avaliando (**{area_av:.2f} m²**) é **{area_av/ar_med:.2f}x maior** que a mediana da amostra ({ar_med:.1f} m², P85={ar_p85:.1f} m²). "
+                        + ("A variável de área está na equação, mas confira se o coeficiente negativo de área está forte o suficiente." if tem_area_eq else "⚠️ **A variável Área NÃO entrou na equação!** O modelo está multiplicando R$/m² de imóveis menores diretamente por 135+ m²!")
+                    ),
+                })
+
+    # 2. Variáveis Críticas de Desvalorização/Liquidez AUSENTES na Equação!
+    ausentes = []
+    if tip_av == "Apto":
+        if int(meta.get("elevador") or 0) == 0 and int(meta.get("pavimentos") or 1) >= 2 and "ELEVADOR" not in vars_up:
+            ausentes.append("**Elevador (0 — prédio sem elevador)**")
+        if int(meta.get("dormitorios") or 0) >= 3 and int(meta.get("vagas_total") or 0) <= 1 and "VAGA" not in vars_up:
+            ausentes.append("**Vagas (apenas 1 vaga p/ 3+ quartos)**")
+    if meta.get("bairro") and not any(k in vars_up for k in ("SETOR", "RENDA", "LOCALIZA", "PGV", "DIST")):
+        ausentes.append("**Localização / Setor Urbano / Renda IBGE**")
+
+    if ausentes and liq.get("score_liq", 0) <= -2:
+        alertas.append({
+            "sev": "critico",
+            "titulo": "Atributos Críticos de Liquidez FORA da Equação (Risco de Superavaliação)",
+            "detalhe": (
+                f"O imóvel tem liquidez **{liq['liquidez_label']}**, mas a equação NÃO contém {', '.join(ausentes)}. "
+                "Na prática, a regressão está atribuindo ao imóvel o valor médio da amostra **sem aplicar o deságio** por essas limitações! "
+                "Considere usar o **Campo de Arbítrio negativo (até −15%)** ou incluir essas variáveis/amostras comparáveis."
+            ),
+        })
+    elif ausentes:
+        alertas.append({
+            "sev": "alerta",
+            "titulo": "Atributos Relevantes Ausentes na Equação",
+            "detalhe": f"A equação atual não inclui {', '.join(ausentes)} — verifique se a amostra já é homogênea nesses quesitos.",
+        })
+
+    # 3. Viés de Poda (Valor ANTES da poda vs. DEPOIS da poda!)
+    vu_sem_poda, v_tot_sem_poda, desv_poda_pct = None, None, None
+    if df_base_full is not None and len(df_base_full) > len(df_modelo) and col_y in df_base_full.columns:
+        try:
+            df_bf = df_base_full.copy()
+            if "Habilitado" in df_bf.columns:
+                df_bf = df_bf[_parse_bool_habilitado(df_bf["Habilitado"])].copy()
+            if len(df_bf) > len(df_modelo):
+                res_full = _construir_resultado_sisren(
+                    df_base=df_bf, vars_x=vars_ativas, col_y=col_y, avaliando=av_vals,
+                    modo="SisReN", transf_forcada=(res["vencedor"].get("transf_y", "ln(y)"), res["vencedor"].get("transf_x")),
+                    sig_limite=9.9,
+                )
+                if res_full and res_full.get("sucesso") and res_full.get("avaliando_pred"):
+                    vu_sem_poda = float(res_full["avaliando_pred"]["vu_mediana"])
+                    v_tot_sem_poda = float(res_full["avaliando_pred"]["valor_total_mediana"])
+                    if vu_sem_poda > 0 and vu_calc > 0:
+                        desv_poda_pct = round(((vu_calc - vu_sem_poda) / vu_sem_poda) * 100.0, 1)
+                        if abs(desv_poda_pct) >= 8.0:
+                            direc_p = "PUXOU PARA CIMA (superavaliação!)" if desv_poda_pct > 0 else "puxou para baixo"
+                            alertas.append({
+                                "sev": "critico" if desv_poda_pct >= 10.0 else "alerta",
+                                "titulo": f"Deslocamento Forte na Poda de Dados ({desv_poda_pct:+.1f}%)",
+                                "detalhe": (
+                                    f"Com a base completa ({len(df_bf)} dados, antes da poda), esta mesma equação estimaria **{fmt_moeda_ptbr(v_tot_sem_poda)}** ({fmt_moeda_ptbr(vu_sem_poda)}/m²). "
+                                    f"A remoção de {len(df_bf) - len(df_modelo)} amostra(s) {direc_p} em **{desv_poda_pct:+.1f}%** → **{fmt_moeda_ptbr(v_tot_calc)}**. "
+                                    "Confira na aba `3. Kit Replicação` se foram removidos imóveis baratos reais do perfil do avaliando."
+                                ),
+                            })
+        except Exception:
+            pass
+
+    # 4. Contaminação Locacional do Farol + Risco de Ancoragem Circular
+    if isinstance(mkt_web, dict) and mkt_web.get("usou_web"):
+        n_mb = int(mkt_web.get("n_mesmo_bairro") or 0)
+        pct_sup = float(mkt_web.get("pct_bairros_superiores") or 0.0)
+        v_farol = float(mkt_web.get("valor_total_medio") or 0.0)
+        if n_mb == 0 or pct_sup >= 50.0:
+            anc_txt = ""
+            if modo_busca_usado == "mercado" and v_farol > 0 and abs(v_tot_calc - v_farol) / v_farol <= 0.05:
+                anc_txt = " **ATENÇÃO (Ancoragem Circular):** o cálculo ficou colado (<5%) a um Farol sem anúncios diretos no bairro — rode no modo **Apenas Melhor Ajuste Estatístico** ou informe seu **Valor Estipulado** para conferir!"
+            alertas.append({
+                "sev": "critico" if n_mb == 0 else "alerta",
+                "titulo": f"Farol com Viés Locacional ({n_mb} anúncio(s) no próprio bairro · {pct_sup:.0f}% bairros superiores)",
+                "detalhe": (
+                    f"O Farol Web encontrou **{n_mb}** anúncio(s) dentro de **{meta.get('bairro') or 'seu bairro'}** e depende de bairros externos ({pct_sup:.0f}% superiores)."
+                    + anc_txt
+                ),
+            })
+
+        # 5. Princípio da Substituição (Teto do Bairro)
+        teto_b = mkt_web.get("teto_substituicao_bairro") or {}
+        v_teto = _parse_float_seguro(teto_b.get("valor_teto_casas_bairro"))
+        if v_teto and v_teto > 10000 and tip_av == "Apto" and v_tot_calc > v_teto * 1.05:
+            alertas.append({
+                "sev": "critico",
+                "titulo": "Alerta de Princípio da Substituição (Acima de Casas no Próprio Bairro)",
+                "detalhe": (
+                    f"O Valor Calculado (**{fmt_moeda_ptbr(v_tot_calc)}**) excede em **+{((v_tot_calc/v_teto)-1)*100:.1f}%** "
+                    f"o teto de imóveis substitutos/casas encontrados no próprio bairro (**{fmt_moeda_ptbr(v_teto)}** — {teto_b.get('descricao_substitutos', '')}). "
+                    "Risco elevado de **superavaliação** em laudo bancário!"
+                ),
+            })
+
+    n_crit = sum(1 for a in alertas if a["sev"] == "critico")
+    n_al = sum(1 for a in alertas if a["sev"] == "alerta")
+    nivel = "critico" if n_crit > 0 else ("alerta" if n_al > 0 else "ok")
+    return {
+        "nivel": nivel,
+        "n_criticos": n_crit,
+        "n_alertas": n_al,
+        "alertas": alertas,
+        "vu_sem_poda": vu_sem_poda,
+        "v_tot_sem_poda": v_tot_sem_poda,
+        "desv_poda_pct": desv_poda_pct,
+    }
+
+
+def _renderizar_auditoria_risco_valor(aud_risco):
+    """Renderiza na Etapa 5 o Semáforo de Risco de Superavaliação / Subavaliação para proteger o laudo bancário."""
+    if not aud_risco:
+        return
+    nivel = aud_risco.get("nivel", "ok")
+    alertas = aud_risco.get("alertas") or []
+    if nivel == "ok":
+        st.success("🛡️ **Auditoria de Risco de Valor (Superavaliação/Subavaliação): OK** — nenhum sinal de extrapolação de área, ausência crítica de variáveis, viés de poda ou quebra do Princípio da Substituição.")
+        return
+
+    if nivel == "critico":
+        st.error(
+            f"🚨 **AUDITORIA DE RISCO DE VALOR — {aud_risco['n_criticos']} ALERTA(S) CRÍTICO(S) DE POSSÍVEL SUPERAVALIAÇÃO / DISTORÇÃO!**  \n"
+            "Revise os pontos abaixo antes de emitir o laudo de garantia:"
+        )
+    else:
+        st.warning(f"⚠️ **Auditoria de Risco de Valor — {aud_risco['n_alertas']} ponto(s) de atenção para conferência:**")
+
+    for al in alertas:
+        icone = "🔴" if al["sev"] == "critico" else "🟡"
+        st.markdown(f"- {icone} **{al['titulo']}:** {al['detalhe']}")
 
 
 def _renderizar_painel_farol_mercado(mkt_res, meta, api_key, key_prefix="e4", ref_local=None):
     """
-    Painel auditável unificado do Farol Independente de Mercado (usado na Etapa 4 e Etapa 5):
-    - Mostra explicitamente se houve pesquisa Google Search REAL (nunca mascara fallback!).
-    - Exibe KPIs, Liquidez, Fatores de Homogeneização, recalibração instantânea (Oferta / Escala),
-      tabela completa de anúncios, dossiê enviado e links verificados.
+    Painel auditável unificado do Farol Independente de Mercado (v2.6 — Etapa 4 e Etapa 5):
+    - Mostra confiança real (nunca mascara 0 anúncios no bairro!);
+    - Exibe alertas de viés locacional / Princípio da Substituição (teto de casas do bairro);
+    - Permite recalibrar instantaneamente em Python: Fator de Oferta (%), Elasticidade de Área e Desconto de Liquidez (%).
     """
     if not mkt_res:
         return
@@ -5419,11 +5781,20 @@ def _renderizar_painel_farol_mercado(mkt_res, meta, api_key, key_prefix="e4", re
             f"Confiança: {conf_lbl}**  \n{conf_det}"
         )
 
+    for av_v in (mkt_res.get("alertas_vies_farol") or []):
+        st.warning(av_v)
+
+    teto_b = mkt_res.get("teto_substituicao_bairro") or {}
+    if teto_b.get("valor_teto_casas_bairro") or teto_b.get("descricao_substitutos"):
+        t_rs = f"**{fmt_moeda_ptbr(teto_b['valor_teto_casas_bairro'])}** — " if _parse_float_seguro(teto_b.get("valor_teto_casas_bairro")) else ""
+        st.info(f"🏡 **Princípio da Substituição (Teto do Próprio Bairro):** {t_rs}{teto_b.get('descricao_substitutos', '')}")
+
     v_med = float(mkt_res.get("valor_total_medio") or 0.0)
     vu_med = float(mkt_res.get("vu_medio") or 0.0)
+    desc_liq = float(mkt_res.get("desconto_liquidez_pct") or 0.0)
     if v_med > 0:
-        k1, k2, k3, k4 = st.columns(4)
-        k1.metric("🧭 Farol Homogeneizado", fmt_moeda_ptbr(v_med), f"{fmt_moeda_ptbr(vu_med)}/m²")
+        k1, k2, k3, k4 = st.columns([1.15, 1.05, 1.05, 0.95])
+        k1.metric("🧭 Farol Homogeneizado", fmt_moeda_ptbr(v_med), f"{fmt_moeda_ptbr(vu_med)}/m²" + (f" (Liq -{desc_liq:.0f}%)" if desc_liq > 0 else ""))
         k2.metric(
             "📏 Intervalo Admissível (±15%)",
             f"{fmt_moeda_ptbr(mkt_res.get('valor_total_min', v_med*0.85))}",
@@ -5441,18 +5812,24 @@ def _renderizar_painel_farol_mercado(mkt_res, meta, api_key, key_prefix="e4", re
         )
 
     # Recalibração instantânea em Python (sem gastar API!)
-    with st.expander("🔍 Auditar Farol de Mercado (Anúncios, Fatores, Liquidez, Dossiê e Fontes Web)", expanded=False):
+    with st.expander("🔍 Auditar Farol de Mercado (Anúncios, Fatores, Liquidez, Dossiê e Fontes Web)", expanded=bool(mkt_res.get("alertas_vies_farol"))):
         if mkt_res.get("comparaveis_brutos"):
-            rc1, rc2, rc3, rc4 = st.columns([1.3, 1.3, 1.1, 0.9])
+            rc1, rc2, rc3, rc4, rc5 = st.columns([1.1, 1.1, 1.0, 0.9, 0.85])
             cur_of = float(mkt_res.get("fator_oferta_pct", 8.0))
+            cur_liq = float(mkt_res.get("desconto_liquidez_pct", _sugerir_desconto_liquidez_pct(liq_info)))
             cur_el = bool(mkt_res.get("usar_elasticidade_area", True))
-            cur_exp = float(mkt_res.get("expoente_area", 0.12))
-            novo_of = rc1.slider("Fator de Oferta (%)", min_value=0, max_value=15, value=int(round(cur_of)), step=1, key=f"{key_prefix}_farol_of_pct", help="Desconto de negociação aplicado em Python sobre anúncios de oferta (transações ficam em 0%).")
-            novo_el = rc2.checkbox("Elasticidade de Área (efeito escala)", value=cur_el, key=f"{key_prefix}_farol_elast", help="Ajusta R$/m² quando o comparável tem área menor/maior que o avaliando (aptos maiores têm R$/m² menor).")
-            novo_exp = rc3.selectbox("Expoente escala", options=[0.08, 0.12, 0.15, 0.20], index=[0.08, 0.12, 0.15, 0.20].index(cur_exp) if cur_exp in (0.08, 0.12, 0.15, 0.20) else 1, disabled=(not novo_el), key=f"{key_prefix}_farol_exp")
-            if rc4.button("🔄 Recalcular", use_container_width=True, key=f"{key_prefix}_farol_recalc"):
+            cur_exp = float(mkt_res.get("expoente_area", 0.18))
+            op_exps = [0.12, 0.18, 0.22, 0.28]
+            idx_exp = op_exps.index(cur_exp) if cur_exp in op_exps else 1
+            novo_of = rc1.slider("Oferta (%)", min_value=0, max_value=15, value=int(round(cur_of)), step=1, key=f"{key_prefix}_farol_of_pct", help="Desconto de negociação aplicado em Python sobre anúncios de oferta.")
+            novo_liq = rc2.slider("Deságio Liquidez (%)", min_value=0, max_value=20, value=int(round(cur_liq)), step=1, key=f"{key_prefix}_farol_liq_pct", help="Ajuste por atipicidade / baixa liquidez (ex.: metragem atípica + s/ elevador + 1 vaga p/ 3Q).")
+            novo_el = rc3.checkbox("Escala/Área", value=cur_el, key=f"{key_prefix}_farol_elast", help="Ajusta R$/m² quando o comparável tem área menor/maior que o avaliando.")
+            novo_exp = rc4.selectbox("Expoente", options=op_exps, index=idx_exp, disabled=(not novo_el), key=f"{key_prefix}_farol_exp")
+            if rc5.button("🔄 Recalcular", use_container_width=True, key=f"{key_prefix}_farol_recalc"):
                 st.session_state["mercado_regional_res"] = recalcular_homogeneizacao_farol(
-                    mkt_res, meta=meta, fator_oferta_pct=novo_of, usar_elasticidade_area=novo_el, expoente_area=novo_exp
+                    mkt_res, meta=meta, fator_oferta_pct=novo_of, usar_elasticidade_area=novo_el,
+                    expoente_area=novo_exp, desconto_liquidez_pct=novo_liq,
+                    setor_tabela_df=st.session_state.get("tabela_setor_urbano_df"),
                 )
                 st.rerun()
 
@@ -5466,15 +5843,16 @@ def _renderizar_painel_farol_mercado(mkt_res, meta, api_key, key_prefix="e4", re
                 cols_show = [c for c in [
                     "Ref / Endereço", "Bairro", "Mesmo Bairro", "Área (m²)", "Valor Anúncio (R$)",
                     "R$/m² Bruto", "Quartos", "Vagas", "Elevador", "Padrão", "Conserv.",
-                    "F_of", "F_loc", "F_area", "F_elv", "F_vag", "F_pad", "F_cons", "F_equip",
+                    "F_of", "F_loc", "F_area", "F_elv", "F_vag", "F_pad", "F_cons", "F_equip", "F_liq",
                     "F_adj", "R$/m² Homog.", "Peso", "Status", "Fonte / Imobiliária",
                 ] if c in df_ass.columns]
                 st.dataframe(df_ass[cols_show], use_container_width=True, hide_index=True)
                 st.caption(
                     f"📌 **R$/m² Bruto (mediana anúncios):** {fmt_moeda_ptbr(mkt_res.get('vu_bruto_mediana', 0))}/m² · "
-                    f"**R$/m² Homogeneizado (Python, mediana ponderada):** {fmt_moeda_ptbr(vu_med)}/m² · "
-                    f"**R$/m² sugerido pela IA (antes da auditoria Python):** {fmt_moeda_ptbr(mkt_res.get('vu_ia_bruto', 0))}/m² · "
-                    f"Outliers IQR descartados: **{mkt_res.get('n_outliers', 0)}** · Baixa comparabilidade: **{mkt_res.get('n_baixa_comp', 0)}**."
+                    f"**Homog. sem Liquidez:** {fmt_moeda_ptbr(mkt_res.get('vu_sem_liquidez', 0))}/m² ({fmt_moeda_ptbr(mkt_res.get('valor_total_sem_liquidez', 0))}) · "
+                    f"**Homog. Final (c/ Liquidez -{desc_liq:.0f}%):** {fmt_moeda_ptbr(vu_med)}/m² ({fmt_moeda_ptbr(v_med)}) · "
+                    f"**IA Bruto:** {fmt_moeda_ptbr(mkt_res.get('vu_ia_bruto', 0))}/m² · "
+                    f"Outliers IQR: **{mkt_res.get('n_outliers', 0)}**."
                 )
                 if ref_local and float(ref_local.get("vu_medio") or 0) > 0:
                     st.caption(
@@ -5485,6 +5863,8 @@ def _renderizar_painel_farol_mercado(mkt_res, meta, api_key, key_prefix="e4", re
                 st.info("Nenhum anúncio detalhado retornado para exibir na tabela de homogeneização.")
 
         with ta2:
+            if mkt_res.get("perfil_bairro_avaliando"):
+                st.markdown(f"**Perfil Urbano do Bairro:** {mkt_res['perfil_bairro_avaliando']}")
             if mkt_res.get("resumo_tecnico"):
                 st.markdown(f"**Análise do Micro-mercado:** {mkt_res['resumo_tecnico']}")
             if mkt_res.get("analise_liquidez_ia"):
@@ -7333,6 +7713,147 @@ def _formatar_mapa_desabilitados(lista_desab):
     return mapa
 
 
+def _auditar_niveis_base_vs_modelo(df_base_full, df_modelo, vars_x, av_sub=None):
+    """
+    Compara a contagem de cada nível/índice das variáveis qualitativas na BASE ORIGINAL vs. NO MODELO FINAL,
+    mostrando com transparência se um nível foi reduzido na poda estatística/busca de valor ou excluído em cascata.
+    """
+    if df_base_full is None or df_modelo is None or not vars_x:
+        return []
+    av_sub = av_sub or {}
+    min_nbr_mod = minimo_micronumerosidade_nivel_nbr(len(df_modelo))
+    min_nbr_base = minimo_micronumerosidade_nivel_nbr(len(df_base_full))
+    linhas = []
+
+    for v in vars_x:
+        if v not in df_base_full.columns or v not in df_modelo.columns:
+            continue
+        eh_qual, tipo_v = _eh_variavel_qualitativa_micro(v, df_base_full[v])
+        if not eh_qual:
+            continue
+        min_v_mod = min_nbr_mod if tipo_v in ("Dicotômica (0/1)", "Código Alocado") else 3
+        min_v_base = min_nbr_base if tipo_v in ("Dicotômica (0/1)", "Código Alocado") else 3
+
+        s_base = _normalizar_num_ptbr(df_base_full[v]).dropna().round(2)
+        s_mod = _normalizar_num_ptbr(df_modelo[v]).dropna().round(2)
+        vc_b = s_base.value_counts().sort_index()
+        vc_m = s_mod.value_counts().sort_index()
+        niveis_todos = sorted(set(vc_b.index.tolist()) | set(vc_m.index.tolist()))
+        av_val = av_sub.get(v)
+
+        for nv in niveis_todos:
+            qb = int(vc_b.get(nv, 0))
+            qm = int(vc_m.get(nv, 0))
+            eh_av = (av_val is not None) and (abs(float(av_val) - float(nv)) < 1e-6)
+            if qm == 0:
+                st_lbl = "Excluído (p/ evitar micronumerosidade / delimitação)"
+            elif qm < min_v_mod:
+                st_lbl = f"🔴 Abaixo do mín. NBR ({qm}/{min_v_mod})"
+            elif qb >= min_v_base and qm < qb:
+                st_lbl = f"🟡 Reduzido na poda ({qb}→{qm}, ainda OK)"
+            else:
+                st_lbl = "🟢 OK"
+            linhas.append({
+                "Variável": v,
+                "Índice / Nível": _rotulo_nivel_variavel(v, nv),
+                "Na Base Original": qb,
+                "No Modelo": qm,
+                "Desabilitados": max(0, qb - qm),
+                "Mín. NBR (Modelo)": min_v_mod,
+                "Avaliando?": "Sim (Protegido)" if eh_av else "Não",
+                "Diagnóstico": st_lbl,
+                "_var": v,
+                "_nivel": float(nv),
+                "_eh_av": eh_av,
+            })
+    return linhas
+
+
+def _checar_acao_remocao_micro(df_cur, idx_drop, comb, av_sub, n_min_abs, lim_rem_bloco, permitir_excluir_bloco=True):
+    """
+    Avalia remover `idx_drop` de `df_cur` SEM deixar nenhum nível qualitativo órfão (< min_nbr):
+      - Se remover `idx_drop` mantém todos os níveis válidos -> ("ok", [idx_drop], "")
+      - Se remover `idx_drop` viola o nível do PRÓPRIO AVALIANDO -> ("bloqueado", [], motivo)
+      - Se viola outro nível (não-avaliando) e `permitir_excluir_bloco=True`:
+          monta o bloco inteiro (em cascata) daquele nível para testar exclusão limpa!
+    """
+    av_sub = av_sub or {}
+    df_try = df_cur.drop(index=[idx_drop])
+    if len(df_try) < n_min_abs:
+        return "bloqueado", [], "Abaixo do mínimo global NBR"
+
+    mn_antes = verificar_micronumerosidade_niveis(df_cur, comb)
+    mn_depois = verificar_micronumerosidade_niveis(df_try, comb)
+    if mn_depois["ok"]:
+        return "ok", [idx_drop], ""
+
+    # Verifica quais violações graves são NOVAS ou foram agravadas
+    viols_antes_map = {(v["variavel"], round(float(v["nivel"]), 2)): int(v["qtd"]) for v in (mn_antes.get("violacoes_graves") or [])}
+    novas_viols = []
+    for v_it in (mn_depois.get("violacoes_graves") or []):
+        chave = (v_it["variavel"], round(float(v_it["nivel"]), 2))
+        q_ant = viols_antes_map.get(chave)
+        if q_ant is None or int(v_it["qtd"]) < q_ant:
+            novas_viols.append(v_it)
+
+    if not novas_viols:
+        return "ok", [idx_drop], ""
+
+    # Checa proteção absoluta do índice do imóvel avaliando!
+    for v_it in novas_viols:
+        av_v = av_sub.get(v_it["variavel"])
+        if av_v is not None and abs(float(av_v) - float(v_it["nivel"])) < 1e-6:
+            return "bloqueado", [], f"Protegido: nível do avaliando ({v_it['variavel']}={v_it['nivel_fmt']})"
+
+    if not permitir_excluir_bloco:
+        return "bloqueado", [], "Remover este dado causaria micronumerosidade por nível"
+
+    # Tenta montar exclusão LIMPA em bloco (+ cascata se mudar min_nbr) dos níveis que ficariam órfãos
+    idxs_bloco = {idx_drop}
+    desc_bloco = []
+    df_c = df_try.copy()
+    for v_it in novas_viols:
+        idxs_bloco.update(v_it.get("indices") or [])
+        desc_bloco.append(f"{v_it['variavel']}={v_it['nivel_fmt']}")
+    df_c = df_cur.drop(index=[i for i in idxs_bloco if i in df_cur.index])
+
+    for _ in range(5):
+        if len(df_c) < n_min_abs:
+            return "bloqueado", [], "Exclusão em bloco reduziria amostra abaixo do mínimo global NBR"
+        mn_c = verificar_micronumerosidade_niveis(df_c, comb)
+        if mn_c["ok"]:
+            break
+        viols_c = list(mn_c.get("violacoes_graves") or [])
+        add_algum = False
+        for v_it in viols_c:
+            av_v = av_sub.get(v_it["variavel"])
+            if av_v is not None and abs(float(av_v) - float(v_it["nivel"])) < 1e-6:
+                return "bloqueado", [], f"Cascata atingiria nível do avaliando ({v_it['variavel']}={v_it['nivel_fmt']})"
+            for ii in (v_it.get("indices") or []):
+                if ii not in idxs_bloco:
+                    idxs_bloco.add(ii)
+                    add_algum = True
+            lbl_d = f"{v_it['variavel']}={v_it['nivel_fmt']}"
+            if lbl_d not in desc_bloco:
+                desc_bloco.append(lbl_d)
+        if not add_algum:
+            break
+        df_c = df_cur.drop(index=[i for i in idxs_bloco if i in df_cur.index])
+
+    if len(idxs_bloco) > lim_rem_bloco or len(df_c) < n_min_abs:
+        return "bloqueado", [], "Bloco de nível isolado excede limite de exclusão"
+
+    if not verificar_micronumerosidade_niveis(df_c, comb)["ok"]:
+        return "bloqueado", [], "Exclusão em bloco não estabilizou micronumerosidade"
+
+    for vx in comb:
+        if vx not in df_c.columns or _normalizar_num_ptbr(df_c[vx]).dropna().nunique() < 2:
+            return "bloqueado", [], f"Excluir bloco deixaria '{vx}' sem variação"
+
+    mot_b = f"Exclusão em bloco p/ evitar micronumerosidade NBR ({', '.join(desc_bloco[:4])})"
+    return "bloco", sorted(idxs_bloco), mot_b
+
+
 def _podar_dados_para_eficiencia(
     df_inicial,
     comb,
@@ -7346,16 +7867,17 @@ def _podar_dados_para_eficiencia(
     vu_ref_mercado=None,
     modo_busca_valor=False,
     max_checkpoints_eval=2,
+    manter_micro_niveis=True,
+    permitir_excluir_nivel_bloco=True,
+    df_base_ref=None,
 ):
     """
-    Motor Bidirecional de Habilitação/Desabilitação de Dados (Backward + Forward) com suporte a Busca de Valor:
-      - Testa trajetórias partindo tanto de `ln(y)` (padrão SisReN multiplicativo) quanto da
-        transformação inicial (ex.: `y` linear), para nunca ficar preso em `y` linear;
-      - Em cada passo, avalia Top 4 |DFBETA| na variável de pior significância + Top 3 |Resíduo| + Top 1 Cook
-        para desabilitar o dado que MAIS derruba a significância abaixo de 9,9% e eleva R² ajustado
-        (e, quando `modo_busca_valor=True`, aproxima a projeção do Valor de Mercado / Alvo dentro da NBR);
-      - Passo Forward (REABILITAÇÃO): nos melhores pontos, testa reabilitar cada dado desabilitado —
-        se o dado puder voltar mantendo todas as variáveis <= 9,9% sem degradar R² nem afastar do alvo, reabilita!
+    Motor Bidirecional de Habilitação/Desabilitação de Dados (Backward + Forward) com GUARDA ESTRITA DE MICRONUMEROSIDADE (v2.5):
+      - Testa trajetórias em `ln(y)`, transformação inicial e `1/y` (esgotamento real);
+      - Nunca remove 1 dado deixando apenas 2 órfãos em nível qualitativo (ex.: Padrão=6):
+          * Se for o nível do próprio avaliando -> BLOQUEIA a remoção;
+          * Se for outro nível -> testa excluir o BLOCO INTEIRO daquele nível em cascata limpa (só aceita se melhorar e mantiver variação + NBR!).
+      - Passo Forward (REABILITAÇÃO): só devolve dados se NÃO recriar violação de micronumerosidade!
     """
     import statsmodels.api as sm
 
@@ -7372,6 +7894,7 @@ def _podar_dados_para_eficiencia(
     k = len(comb)
     n_min_abs = 3 * (k + 1)
     lim_rem = min(int(max_desab), max(1, int(n_ini * 0.35)), max(0, n_ini - n_min_abs))
+    lim_rem_bloco_total = min(max(lim_rem + 4, int(n_ini * 0.42)), max(0, n_ini - n_min_abs))
     if lim_rem <= 0:
         return []
 
@@ -7410,12 +7933,14 @@ def _podar_dados_para_eficiencia(
         except Exception:
             return None
 
-    # Monta até 2 trajetórias iniciais: (1) transformação inicial, (2) ln(y) multiplicativo se inicial não for ln(y)
+    # Testa até 3 trajetórias: inicial, ln(y) multiplicativo e y linear (esgota formas funcionais!)
     trajetorias = [(ty_ini, tx_ini)]
-    if ty_ini != "ln(y)":
+    if ty_ini != "ln(y)" and _aplicar_transf_sisren(df_full_clean[col_y].values, "ln(y)") is not None:
         tx_ln = {v: ("ln(x)" if _aplicar_transf_sisren(df_full_clean[v].values, "ln(x)") is not None else "x") for v in comb}
-        if _aplicar_transf_sisren(df_full_clean[col_y].values, "ln(y)") is not None:
-            trajetorias.append(("ln(y)", tx_ln))
+        trajetorias.append(("ln(y)", tx_ln))
+    elif ty_ini != "y" and float(venc_ini.get("max_sig_pct", 100.0)) > sig_limite:
+        tx_lin = {v: "x" for v in comb}
+        trajetorias.append(("y", tx_lin))
 
     todos_checkpoints = []
 
@@ -7426,7 +7951,7 @@ def _podar_dados_para_eficiencia(
         removidos = []
 
         for passo in range(lim_rem):
-            if len(df_sub) - 1 < n_min_abs:
+            if len(df_sub) - 1 < n_min_abs or len(removidos) >= lim_rem_bloco_total:
                 break
 
             if passo == 6:
@@ -7452,6 +7977,7 @@ def _podar_dados_para_eficiencia(
             r2a_cur = float(m_cur.rsquared_adj)
             vu_cur = _pred_vu_fast(m_cur, ty_cur, tx_cur) if alvo_ativo else None
             desv_cur = abs(vu_cur - float(vu_ref_mercado)) / float(vu_ref_mercado) if (alvo_ativo and vu_cur) else 9.9
+            mn_cur_ok = verificar_micronumerosidade_niveis(df_sub, comb)["ok"]
 
             try:
                 infl = m_cur.get_influence()
@@ -7461,7 +7987,7 @@ def _podar_dados_para_eficiencia(
             except Exception:
                 break
 
-            if max_sig_cur <= min(9.9, sig_limite) and r2a_cur >= 0.93 and float(np.max(np.abs(rs))) < 1.80:
+            if mn_cur_ok and max_sig_cur <= min(9.9, sig_limite) and r2a_cur >= 0.93 and float(np.max(np.abs(rs))) < 1.80:
                 if not alvo_ativo or desv_cur <= 0.03:
                     break
 
@@ -7487,9 +8013,26 @@ def _podar_dados_para_eficiencia(
                     motivos_pos[p] = "Alta influência (Cook)"
 
             melhor_p = None
+            lim_rest_bloco = max(1, lim_rem_bloco_total - len(removidos))
             for p in pos_cands[:max_testes_por_passo]:
                 idx_drop = df_sub.index[p]
-                df_try = df_sub.drop(index=[idx_drop])
+
+                if manter_micro_niveis:
+                    acao_m, idxs_rem, mot_m = _checar_acao_remocao_micro(
+                        df_sub, idx_drop, comb, av_sub, n_min_abs,
+                        lim_rem_bloco=lim_rest_bloco,
+                        permitir_excluir_bloco=permitir_excluir_nivel_bloco,
+                    )
+                    if acao_m == "bloqueado" or not idxs_rem:
+                        continue
+                    mot_final = mot_m if acao_m == "bloco" else motivos_pos.get(p, "Ajuste estatístico")
+                else:
+                    idxs_rem = [idx_drop]
+                    mot_final = motivos_pos.get(p, "Ajuste estatístico")
+
+                df_try = df_sub.drop(index=[i for i in idxs_rem if i in df_sub.index])
+                if len(df_try) < n_min_abs:
+                    continue
                 m_try = _fit_ols_fast(df_try, ty_cur, tx_cur)
                 if m_try is None:
                     continue
@@ -7497,20 +8040,23 @@ def _podar_dados_para_eficiencia(
                 r2a_try = float(m_try.rsquared_adj)
                 vu_try = _pred_vu_fast(m_try, ty_cur, tx_cur) if alvo_ativo else None
                 desv_try = abs(vu_try - float(vu_ref_mercado)) / float(vu_ref_mercado) if (alvo_ativo and vu_try) else 9.9
+                mn_try_ok = verificar_micronumerosidade_niveis(df_try, comb)["ok"] if manter_micro_niveis else True
 
                 if max_sig_cur > sig_limite:
                     ganho_sig = max_sig_cur - max_sig_try
                     key_try = (
+                        1 if mn_try_ok else 0,
                         1 if max_sig_try <= sig_limite else 0,
                         1 if max_sig_try <= 29.9 else 0,
                         round(ganho_sig, 3) if max_sig_try > sig_limite else 0.0,
                         round(r2a_try - (0.35 * min(desv_try, 0.8) if alvo_ativo else 0.0), 5),
                     )
-                    aceitavel = (ganho_sig > 0.20) or (r2a_try > r2a_cur + 0.004)
+                    aceitavel = (ganho_sig > 0.20) or (r2a_try > r2a_cur + 0.004) or (not mn_cur_ok and mn_try_ok)
                 else:
                     if alvo_ativo:
                         aproximou = (desv_try < desv_cur - 0.008) and (r2a_try >= r2a_cur - 0.015)
                         key_try = (
+                            1 if mn_try_ok else 0,
                             1 if max_sig_try <= sig_limite else 0,
                             1 if max_sig_try <= 29.9 else 0,
                             round(-desv_try * 2.0 + r2a_try, 5),
@@ -7521,6 +8067,7 @@ def _podar_dados_para_eficiencia(
                         )
                     else:
                         key_try = (
+                            1 if mn_try_ok else 0,
                             1 if max_sig_try <= sig_limite else 0,
                             1 if max_sig_try <= 29.9 else 0,
                             round(r2a_try, 5),
@@ -7531,14 +8078,16 @@ def _podar_dados_para_eficiencia(
                         )
 
                 if aceitavel and (melhor_p is None or key_try > melhor_p[0]):
-                    melhor_p = (key_try, idx_drop, round(float(rs[p]), 2), motivos_pos.get(p, "Ajuste estatístico"), df_try, max_sig_try, r2a_try, desv_try)
+                    melhor_p = (key_try, idxs_rem, round(float(rs[p]), 2), mot_final, df_try, max_sig_try, r2a_try, desv_try, mn_try_ok)
 
             if melhor_p is None:
                 break
 
-            _, idx_drop, val_r, mot_d, df_sub, ms_new, r2a_new, desv_new = melhor_p
-            removidos.append((idx_drop, val_r, mot_d))
-            todos_checkpoints.append((df_sub.copy(), list(removidos), ms_new, r2a_new, ty_cur, dict(tx_cur), desv_new))
+            _, idxs_rem_best, val_r, mot_d, df_sub, ms_new, r2a_new, desv_new, mn_ok_new = melhor_p
+            for idx_rm_b in idxs_rem_best:
+                r_b = val_r if idx_rm_b == df_sub.index[0] else val_r
+                removidos.append((idx_rm_b, r_b, mot_d))
+            todos_checkpoints.append((df_sub.copy(), list(removidos), ms_new, r2a_new, ty_cur, dict(tx_cur), desv_new, mn_ok_new))
 
     if not todos_checkpoints:
         return []
@@ -7554,7 +8103,10 @@ def _podar_dados_para_eficiencia(
             vistos_keys.add(ck)
             selecionados.append(cp)
 
-    cps_meta = [c for c in todos_checkpoints if c[2] <= sig_limite]
+    # Prioriza checkpoints com micronumerosidade OK!
+    pool_ok = [c for c in todos_checkpoints if c[7]]
+    pool_base = pool_ok if pool_ok else todos_checkpoints
+    cps_meta = [c for c in pool_base if c[2] <= sig_limite]
     if cps_meta:
         if alvo_ativo:
             _add_cp(min(cps_meta, key=lambda c: (c[6], -c[3])))
@@ -7564,17 +8116,17 @@ def _podar_dados_para_eficiencia(
             _add_cp(max(cps_g3, key=lambda c: c[3]))
         _add_cp(max(cps_meta, key=lambda c: c[3]))
     else:
-        cps_norma = [c for c in todos_checkpoints if c[2] <= 29.9]
+        cps_norma = [c for c in pool_base if c[2] <= 29.9]
         if cps_norma:
             if alvo_ativo:
                 _add_cp(min(cps_norma, key=lambda c: (c[6], -c[3])))
             _add_cp(max(cps_norma, key=lambda c: (c[3], -c[2])))
         else:
-            _add_cp(min(todos_checkpoints, key=lambda c: c[2]))
+            _add_cp(min(pool_base, key=lambda c: c[2]))
 
-    # Passo Forward (REABILITAÇÃO): tenta devolver dados desabilitados que não estragam o modelo!
+    # Passo Forward (REABILITAÇÃO): só reabilita dado se NÃO recriar violação de micronumerosidade!
     candidatos_finais = []
-    for df_cp, rem_cp, ms_cp, r2a_cp, ty_cp, tx_cp, desv_cp in selecionados[:max_checkpoints_eval]:
+    for df_cp, rem_cp, ms_cp, r2a_cp, ty_cp, tx_cp, desv_cp, _ in selecionados[:max_checkpoints_eval]:
         df_opt = df_cp.copy()
         rem_opt = list(rem_cp)
         if len(rem_opt) >= 2 and ms_cp <= sig_limite:
@@ -7587,11 +8139,15 @@ def _podar_dados_para_eficiencia(
                     idx_back = item_rm[0]
                     if idx_back in df_full_clean.index and idx_back not in df_opt.index:
                         df_back = pd.concat([df_opt, df_full_clean.loc[[idx_back]]]).sort_index()
+                        if manter_micro_niveis and not verificar_micronumerosidade_niveis(df_back, comb)["ok"]:
+                            continue
                         m_bk = _fit_ols_fast(df_back, ty_cp, tx_cp)
                         if m_bk is not None:
                             ms_bk = max(float(m_bk.pvalues[v]) * 100.0 for v in comb)
                             r2a_bk = float(m_bk.rsquared_adj)
                             ok_alvo_fw = True
+                            vu_bk = None
+                            desv_bk = 9.9
                             if alvo_ativo:
                                 vu_bk = _pred_vu_fast(m_bk, ty_cp, tx_cp)
                                 desv_bk = abs(vu_bk - float(vu_ref_mercado)) / float(vu_ref_mercado) if vu_bk else 9.9
@@ -7636,6 +8192,387 @@ def _podar_dados_para_eficiencia(
     return candidatos_finais
 
 
+def _sanear_micronumerosidade_exaustivo(
+    df_base_full,
+    df_atual,
+    comb,
+    col_y,
+    av_sub,
+    modo_sw="SisReN",
+    sig_limite=9.9,
+    vu_ref_mercado=None,
+    modo_busca_valor=False,
+    max_desab=14,
+    outliers_atuais=None,
+    permitir_poda_pos=True,
+    permitir_reabilitar_base=True,
+):
+    """
+    SANEADOR EXAUSTIVO DE MICRONUMEROSIDADE POR NÍVEL (v2.5):
+    Quando um modelo viola a ABNT NBR 14.653-2 (Anexo A, item A.2.1 — ex.: Padrão de Acabamento=6 com só 2 dados):
+      - NUNCA exclui o próprio índice do imóvel avaliando (`av_sub[var]`);
+      - Estratégia A (Reabilitação Inteligente): se a base original TINHA dados suficientes naquele nível,
+        tenta trazer de volta os menos prejudiciais até completar `min_nbr`;
+      - Estratégia B (Exclusão em Cascata + Re-simulações): exclui os dados restantes dos níveis isolados
+        (fora do avaliando) em cascata até estabilizar `min_nbr`, otimiza transformações (`ln(y)`, `y`, `1/y`)
+        e roda poda DFBETA/Cook COM GUARDA DE MICRONUMEROSIDADE para achar o melhor valor NBR sem eles;
+      - Estratégia B3 (Base Cheia Sem os Níveis Violados): recomeça direto da base original removendo apenas
+        os níveis isolados e roda transformações + poda com guarda NBR (esgota TODAS as possibilidades!);
+      - Se NENHUMA estratégia produzir um modelo dentro da norma, devolve diagnóstico explícito e
+        `vars_inviaveis_micro` para acionar o ALERTA GARRAFAL.
+    """
+    av_sub = av_sub or {}
+    comb = list(comb or [])
+    out_ini_map = _formatar_mapa_desabilitados(outliers_atuais) if isinstance(outliers_atuais, list) else dict(outliers_atuais or {})
+
+    def _norm_clean(d_in):
+        d = d_in.copy()
+        for c in comb + [col_y]:
+            if c in d.columns:
+                d[c] = _normalizar_num_ptbr(d[c])
+        return d.dropna(subset=[c for c in comb + [col_y] if c in d.columns]).copy()
+
+    df_full = _norm_clean(df_base_full) if df_base_full is not None else _norm_clean(df_atual)
+    df_cur = _norm_clean(df_atual)
+    n_min_global = 3 * (len(comb) + 1)
+
+    aud_niveis = _auditar_niveis_base_vs_modelo(df_full, df_cur, comb, av_sub=av_sub)
+    mn_ini = verificar_micronumerosidade_niveis(df_cur, comb)
+
+    if mn_ini["ok"]:
+        res_ok = _construir_resultado_sisren(
+            df_base=df_cur, vars_x=comb, col_y=col_y, avaliando=av_sub, modo=modo_sw,
+            sig_limite=sig_limite, vu_ref_mercado=vu_ref_mercado, modo_busca_valor=modo_busca_valor,
+        )
+        at_n, at_m, _ = _enquadramento_nbr(res_ok, sig_limite=sig_limite) if (res_ok and res_ok.get("sucesso")) else (False, False, [])
+        sc_ok = _pontuar_modelo_nbr(res_ok, n_dados_desab=len(out_ini_map), sig_limite=sig_limite, vu_ref_mercado=vu_ref_mercado, modo_busca_valor=modo_busca_valor) if (res_ok and res_ok.get("sucesso")) else -999.0
+        sol_ok = {
+            "score": sc_ok,
+            "vars": comb,
+            "av_valores": dict(av_sub),
+            "res": res_ok,
+            "df_trab_usado": df_cur.copy(),
+            "outliers_desabilitados": [(k, v[0], v[1]) for k, v in out_ini_map.items()],
+            "atende_norma": at_n,
+            "atende_meta": at_m,
+            "estrategia": "ja_ok",
+        }
+        return {
+            "sucesso": bool(at_n),
+            "solucoes": [sol_ok] if at_n else [],
+            "melhor": sol_ok if at_n else None,
+            "melhor_reprovado": None if at_n else sol_ok,
+            "vars_inviaveis_micro": [],
+            "bloqueios_avaliando": [],
+            "niveis_excluidos_info": [],
+            "auditoria_niveis": aud_niveis,
+            "log_tentativas": ["✅ Todos os níveis já atendem à micronumerosidade NBR A.2.1."],
+            "motivo_impossibilidade": "",
+        }
+
+    solucoes_ok = []
+    reprovados = []
+    log_tentativas = []
+    bloqueios_av = []
+    vars_inviaveis = set()
+    niveis_excl_resumo = []
+    viols_ini = list(mn_ini.get("violacoes_graves") or [])
+
+    for v_it in viols_ini:
+        v_nm = v_it["variavel"]
+        nv_f = float(v_it["nivel"])
+        av_v = av_sub.get(v_nm)
+        eh_av = (av_v is not None) and (abs(float(av_v) - nv_f) < 1e-6)
+        if eh_av:
+            bloqueios_av.append(f"`{v_nm}` nível **{v_it['nivel_fmt']}** (é o próprio índice do imóvel avaliando — não pode ser excluído)")
+
+    def _avaliar_candidato(df_cand, rem_map, nome_estrat, rodar_poda=False):
+        if len(df_cand) < n_min_global:
+            log_tentativas.append(f"⛔ {nome_estrat}: falhou (n={len(df_cand)} < mín. global {n_min_global}).")
+            return
+        for vx in comb:
+            if _normalizar_num_ptbr(df_cand[vx]).dropna().nunique() < 2:
+                vars_inviaveis.add(vx)
+                log_tentativas.append(f"⛔ {nome_estrat}: falhou (variável `{vx}` ficou com apenas 1 índice / sem variação).")
+                return
+        mn_c = verificar_micronumerosidade_niveis(df_cand, comb)
+        if not mn_c["ok"]:
+            log_tentativas.append(f"⛔ {nome_estrat}: ainda com micronumerosidade ({mn_c.get('resumo_str', '')}).")
+            return
+
+        res_c = _construir_resultado_sisren(
+            df_base=df_cand, vars_x=comb, col_y=col_y, avaliando=av_sub, modo=modo_sw,
+            sig_limite=sig_limite, vu_ref_mercado=vu_ref_mercado, modo_busca_valor=modo_busca_valor,
+        )
+        if res_c and res_c.get("sucesso"):
+            at_n, at_m, mot_rep = _enquadramento_nbr(res_c, sig_limite=sig_limite)
+            sc_c = _pontuar_modelo_nbr(res_c, n_dados_desab=len(rem_map), sig_limite=sig_limite, vu_ref_mercado=vu_ref_mercado, modo_busca_valor=modo_busca_valor)
+            item_c = {
+                "score": sc_c,
+                "vars": comb,
+                "av_valores": dict(av_sub),
+                "res": res_c,
+                "df_trab_usado": df_cand.copy(),
+                "outliers_desabilitados": [(k, v[0], v[1]) for k, v in rem_map.items()],
+                "atende_norma": at_n,
+                "atende_meta": at_m,
+                "estrategia": nome_estrat,
+            }
+            if at_n:
+                solucoes_ok.append(item_c)
+                ap_c = res_c.get("avaliando_pred") or {}
+                log_tentativas.append(
+                    f"✅ {nome_estrat}: APROVADO na NBR (n={len(df_cand)}, Sig.={res_c['vencedor']['max_sig_pct']:.2f}%, "
+                    f"R²aj={res_c['vencedor']['r2_adj']:.4f}, FIV={res_c['diagnosticos']['max_vif']:.2f}, "
+                    f"Valor={fmt_moeda_ptbr(ap_c.get('valor_total_mediana', 0.0))})."
+                )
+            else:
+                reprovados.append(item_c)
+                log_tentativas.append(f"⚠️ {nome_estrat}: sem micronumerosidade, mas fora da NBR ({'; '.join(mot_rep)}).")
+
+            if rodar_poda and permitir_poda_pos:
+                lim_p = max(4, min(int(max_desab), int(len(df_cand) * 0.35)))
+                cands_p = _podar_dados_para_eficiencia(
+                    df_inicial=df_cand, comb=comb, col_y=col_y, av_sub=av_sub, modo_sw=modo_sw,
+                    res_inicial=res_c, max_desab=lim_p, sig_limite=sig_limite, max_testes_por_passo=8,
+                    vu_ref_mercado=vu_ref_mercado, modo_busca_valor=modo_busca_valor, max_checkpoints_eval=3,
+                    manter_micro_niveis=True, permitir_excluir_nivel_bloco=True, df_base_ref=df_full,
+                )
+                n_ok_poda = 0
+                for cp_it in cands_p:
+                    rem_comb = dict(rem_map)
+                    rem_comb.update(_formatar_mapa_desabilitados(cp_it["outliers_desabilitados"]))
+                    cp_it["outliers_desabilitados"] = [(k, v[0], v[1]) for k, v in rem_comb.items()]
+                    cp_it["estrategia"] = f"{nome_estrat} + Poda NBR"
+                    if cp_it["atende_norma"]:
+                        solucoes_ok.append(cp_it)
+                        n_ok_poda += 1
+                    else:
+                        reprovados.append(cp_it)
+                if n_ok_poda > 0:
+                    log_tentativas.append(f"✅ {nome_estrat} + Poda NBR: gerou +{n_ok_poda} modelo(s) aprovado(s) na norma.")
+                else:
+                    log_tentativas.append(f"⚠️ {nome_estrat} + Poda NBR: nenhum modelo adicional fechou na norma.")
+        else:
+            log_tentativas.append(f"⛔ {nome_estrat}: regressão falhou ({(res_c or {}).get('erro', 'erro numérico')}).")
+
+    # ------------------------------------------------------------------
+    # ESTRATÉGIA A: Reabilitar dados da base original para fechar nível!
+    # ------------------------------------------------------------------
+    if permitir_reabilitar_base and len(df_full) > len(df_cur):
+        df_reab = df_cur.copy()
+        rem_reab = dict(out_ini_map)
+        trouxe_algum = False
+        pode_reabilitar_todos = True
+
+        # Calcula estimativa rápida no df_cur para priorizar dados com menor resíduo ao trazer de volta
+        y_med_ref = float(df_cur[col_y].median()) if len(df_cur) else 0.0
+        for v_it in viols_ini:
+            v_nm = v_it["variavel"]
+            nv_f = float(v_it["nivel"])
+            s_full_v = _normalizar_num_ptbr(df_full[v_nm]).round(2)
+            cand_pool = df_full[(s_full_v == round(nv_f, 2)) & (~df_full.index.isin(df_reab.index))].copy()
+            s_cur_v = _normalizar_num_ptbr(df_reab[v_nm]).round(2)
+            qtd_cur = int((s_cur_v == round(nv_f, 2)).sum())
+            min_est = minimo_micronumerosidade_nivel_nbr(len(df_reab) + max(0, v_it["minimo_nbr"] - qtd_cur)) if v_it["tipo"] in ("Dicotômica (0/1)", "Código Alocado") else 3
+            precisa = max(0, min_est - qtd_cur)
+            if precisa > 0:
+                if len(cand_pool) >= precisa:
+                    # Ordena pela proximidade ao valor mediano/alvo de referência
+                    ref_vu = float(vu_ref_mercado) if (vu_ref_mercado and vu_ref_mercado > 0) else y_med_ref
+                    cand_pool["_dist_ref"] = (cand_pool[col_y] - ref_vu).abs()
+                    escolhidos = cand_pool.sort_values("_dist_ref").head(precisa).drop(columns=["_dist_ref"])
+                    df_reab = pd.concat([df_reab, escolhidos]).sort_index()
+                    for idx_r in escolhidos.index:
+                        rem_reab.pop(idx_r, None)
+                    trouxe_algum = True
+                else:
+                    pode_reabilitar_todos = False
+
+        if trouxe_algum and pode_reabilitar_todos:
+            # Se aumentou n e min_nbr subiu +1, tenta mais 1 rodada rápida
+            for _ in range(2):
+                mn_ra = verificar_micronumerosidade_niveis(df_reab, comb)
+                if mn_ra["ok"]:
+                    break
+                avancou = False
+                for v_it in (mn_ra.get("violacoes_graves") or []):
+                    v_nm, nv_f = v_it["variavel"], float(v_it["nivel"])
+                    prec = max(0, int(v_it["minimo_nbr"]) - int(v_it["qtd"]))
+                    s_fv = _normalizar_num_ptbr(df_full[v_nm]).round(2)
+                    cp = df_full[(s_fv == round(nv_f, 2)) & (~df_full.index.isin(df_reab.index))].copy()
+                    if len(cp) >= prec and prec > 0:
+                        esc = cp.head(prec)
+                        df_reab = pd.concat([df_reab, esc]).sort_index()
+                        for idx_r in esc.index:
+                            rem_reab.pop(idx_r, None)
+                        avancou = True
+                if not avancou:
+                    break
+            _avaliar_candidato(df_reab, rem_reab, "Estratégia A (Reabilitar dados da base original)", rodar_poda=permitir_poda_pos)
+        elif not pode_reabilitar_todos:
+            log_tentativas.append("ℹ️ Estratégia A (Reabilitar): base original não tinha dados suficientes para fechar todos os níveis violados.")
+
+    # ------------------------------------------------------------------
+    # ESTRATÉGIA B: Excluir níveis isolados (FORA DO AVALIANDO) em cascata
+    # ------------------------------------------------------------------
+    def _executar_cascata_exclusao(df_start, rem_start, niveis_alvo_iniciais=None):
+        df_c = df_start.copy()
+        rem_c = dict(rem_start)
+        excl_desc = []
+        bloqueado_av_local = False
+
+        # Se fornecidos níveis iniciais (ex.: para B3 direto da base cheia!), remove primeiro
+        for v_nm, nv_f, nv_fmt, q_ant, m_ant in (niveis_alvo_iniciais or []):
+            av_v = av_sub.get(v_nm)
+            if av_v is not None and abs(float(av_v) - float(nv_f)) < 1e-6:
+                bloqueado_av_local = True
+                continue
+            s_cv = _normalizar_num_ptbr(df_c[v_nm]).round(2)
+            idxs_rm = df_c.index[s_cv == round(float(nv_f), 2)].tolist()
+            if idxs_rm:
+                mot_x = f"Exclusão nível isolado NBR ({v_nm}={nv_fmt}, restavam {q_ant}<mín.{m_ant})"
+                for ii in idxs_rm:
+                    rem_c[ii] = (0.0, mot_x)
+                df_c = df_c.drop(index=idxs_rm).copy()
+                excl_desc.append(f"{v_nm}={nv_fmt} (-{len(idxs_rm)} dado(s))")
+
+        for _ in range(8):
+            if len(df_c) < n_min_global:
+                return df_c, rem_c, excl_desc, False, "Amostra caiu abaixo do mínimo global NBR 3*(k+1)", bloqueado_av_local
+            for vx in comb:
+                if _normalizar_num_ptbr(df_c[vx]).dropna().nunique() < 2:
+                    vars_inviaveis.add(vx)
+                    return df_c, rem_c, excl_desc, False, f"Variável `{vx}` perdeu variação (restou apenas 1 índice)", bloqueado_av_local
+            mn_c = verificar_micronumerosidade_niveis(df_c, comb)
+            if mn_c["ok"]:
+                return df_c, rem_c, excl_desc, True, "", bloqueado_av_local
+
+            idxs_drop_passo = []
+            mot_map_passo = {}
+            for v_it in (mn_c.get("violacoes_graves") or []):
+                v_nm, nv_f = v_it["variavel"], float(v_it["nivel"])
+                av_v = av_sub.get(v_nm)
+                if av_v is not None and abs(float(av_v) - nv_f) < 1e-6:
+                    bloqueado_av_local = True
+                    continue
+                mot_x = f"Exclusão nível isolado NBR ({v_nm}={v_it['nivel_fmt']}, {v_it['qtd']}<mín.{v_it['minimo_nbr']})"
+                for ii in (v_it.get("indices") or []):
+                    if ii in df_c.index and ii not in idxs_drop_passo:
+                        idxs_drop_passo.append(ii)
+                        mot_map_passo[ii] = mot_x
+                excl_desc.append(f"{v_nm}={v_it['nivel_fmt']} (-{len(v_it.get('indices') or [])} dado(s))")
+
+            if not idxs_drop_passo:
+                return df_c, rem_c, excl_desc, False, "Nível isolado pertence ao próprio imóvel avaliando (não pode ser excluído)", True
+
+            for ii in idxs_drop_passo:
+                rem_c[ii] = (0.0, mot_map_passo[ii])
+            df_c = df_c.drop(index=idxs_drop_passo).copy()
+
+        return df_c, rem_c, excl_desc, verificar_micronumerosidade_niveis(df_c, comb)["ok"], "Cascata não estabilizou em 8 passos", bloqueado_av_local
+
+    # B1/B2: Partindo do modelo atual (ex.: remove os 2 dados restantes de nível 6 no n=36 -> n=34)
+    df_casc_cur, rem_casc_cur, desc_b, ok_b, erro_b, bloq_b = _executar_cascata_exclusao(df_cur, out_ini_map)
+    niveis_excl_resumo.extend(desc_b)
+    if ok_b:
+        lbl_b = f"Estratégia B (Excluir {', '.join(desc_b[:3])})"
+        _avaliar_candidato(df_casc_cur, rem_casc_cur, lbl_b, rodar_poda=permitir_poda_pos)
+    else:
+        log_tentativas.append(f"⛔ Estratégia B (Exclusão em cascata a partir do modelo atual): {erro_b}.")
+        if bloq_b:
+            for v_it in viols_ini:
+                if av_sub.get(v_it["variavel"]) is not None and abs(float(av_sub[v_it["variavel"]]) - float(v_it["nivel"])) < 1e-6:
+                    vars_inviaveis.add(v_it["variavel"])
+
+    # B3: Partindo da BASE CHEIA sem os níveis inicialmente violados (permite aproveitar dados bons antes removidos!)
+    niveis_ini_tuples = [
+        (v_it["variavel"], float(v_it["nivel"]), v_it["nivel_fmt"], int(v_it["qtd"]), int(v_it["minimo_nbr"]))
+        for v_it in viols_ini
+        if not (av_sub.get(v_it["variavel"]) is not None and abs(float(av_sub[v_it["variavel"]]) - float(v_it["nivel"])) < 1e-6)
+    ]
+    if niveis_ini_tuples and len(df_full) > len(df_cur):
+        df_casc_full, rem_casc_full, desc_b3, ok_b3, erro_b3, _ = _executar_cascata_exclusao(df_full, {}, niveis_alvo_iniciais=niveis_ini_tuples)
+        if ok_b3 and (set(df_casc_full.index) != set(df_casc_cur.index)):
+            lbl_b3 = f"Estratégia B3 (Base cheia sem {', '.join(desc_b3[:3])})"
+            _avaliar_candidato(df_casc_full, rem_casc_full, lbl_b3, rodar_poda=permitir_poda_pos)
+        elif not ok_b3:
+            log_tentativas.append(f"⛔ Estratégia B3 (Base cheia sem níveis isolados): {erro_b3}.")
+
+    # Deduplica e ranqueia as soluções válidas!
+    solucoes_ok.sort(key=lambda x: (x["atende_meta"], x["score"]), reverse=True)
+    melhor_rep = max(reprovados, key=lambda x: x["score"]) if reprovados else None
+
+    motivo_imp = ""
+    if not solucoes_ok:
+        # Identifica variáveis qualitativas diretamente envolvidas nas violações
+        for v_it in viols_ini:
+            vars_inviaveis.add(v_it["variavel"])
+        vars_str = ", ".join(f"`{v}`" for v in sorted(vars_inviaveis)) or ", ".join(f"`{v}`" for v in comb)
+        if bloqueios_av:
+            motivo_imp = (
+                f"O nível isolado pertence ao próprio imóvel avaliando ({', '.join(bloqueios_av)}), "
+                "não sendo permitido excluí-lo; e mesmo tentando reabilitar dados da base original não foi possível "
+                f"enquadrar {vars_str} dentro da ABNT NBR 14.653-2."
+            )
+        else:
+            motivo_imp = (
+                f"Todas as possibilidades foram esgotadas (reabilitação dos dados originais, exclusão em cascata dos níveis "
+                f"isolados, re-otimização de transformações e poda DFBETA/Cook) e a variável {vars_str} "
+                "NÃO funcionou dentro da ABNT NBR 14.653-2 com a base atual."
+            )
+
+    return {
+        "sucesso": len(solucoes_ok) > 0,
+        "solucoes": solucoes_ok,
+        "melhor": solucoes_ok[0] if solucoes_ok else None,
+        "melhor_reprovado": melhor_rep,
+        "vars_inviaveis_micro": sorted(vars_inviaveis),
+        "bloqueios_avaliando": bloqueios_av,
+        "niveis_excluidos_info": niveis_excl_resumo,
+        "auditoria_niveis": aud_niveis,
+        "log_tentativas": log_tentativas,
+        "motivo_impossibilidade": motivo_imp,
+    }
+
+
+def _renderizar_alerta_garrafal_micro(diag_micro, key_prefix="e5", vars_remover_sug=None, contexto_on_fix=None):
+    """
+    Exibe o ALERTA GARRAFAL em destaque máximo quando uma variável não funciona dentro da ABNT NBR 14.653-2
+    após esgotar todas as tentativas (reabilitação, exclusão em cascata, transformações e poda DFBETA/Cook).
+    """
+    if not diag_micro:
+        return
+    vars_inv = list(vars_remover_sug or diag_micro.get("vars_inviaveis_micro") or [])
+    tit_vars = ", ".join(vars_inv) if vars_inv else "variável selecionada"
+    motivo = str(diag_micro.get("motivo_impossibilidade") or diag_micro.get("detalhe_esgotamento_micro") or "").strip()
+    logs = list(diag_micro.get("log_tentativas") or [])
+    itens_html = "".join(f"<li>{str(lg).replace('`', '')}</li>" for lg in logs[:10])
+    bloq_html = ""
+    if diag_micro.get("bloqueios_avaliando"):
+        bloq_html = (
+            "<p style='color:#FDE68A;font-weight:700;'>⚠️ Proteção do avaliando: "
+            + " · ".join(str(b).replace("**", "").replace("`", "") for b in diag_micro["bloqueios_avaliando"])
+            + "</p>"
+        )
+
+    st.markdown(
+        f"""
+        <div class="alerta-garrafal">
+            <h2>⛔ IMPOSSIBILIDADE NORMATIVA — VARIÁVEL "{tit_vars}" NÃO FUNCIONA DENTRO DA NBR 14.653-2 COM A BASE ATUAL</h2>
+            <p><strong>Motivo técnico após esgotar todas as possibilidades:</strong> {motivo.replace('**', '').replace('`', '')}</p>
+            {bloq_html}
+            <p style="margin-top:0.55rem;font-weight:700;">Tentativas esgotadas pelo robô:</p>
+            <ul>{itens_html or '<li>Reabilitação da base original, exclusão em cascata dos níveis fora do avaliando, re-otimização de transformações e poda DFBETA/Cook.</li>'}</ul>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    if callable(contexto_on_fix):
+        contexto_on_fix(vars_inv)
+
+
 def otimizar_modelos_nbr(
     df_trab,
     vars_candidatas,
@@ -7656,14 +8593,15 @@ def otimizar_modelos_nbr(
     callback_progresso=None,
 ):
     """
-    Auto-Simulações + Busca de Valor (ABNT NBR 14.653-2):
-      - Testa amplamente combinações válidas das variáveis disponíveis + transformações SisReN
-        + habilitação/desabilitação bidirecional de dados (Backward + Forward);
-      - Exige conformidade com a ABNT NBR 14.653-2 (Sig. <= 9,9% priorizado, nunca > 29,9%, FIV < 10);
-      - Quando `modo_busca_valor=True` e `vu_ref_mercado > 0`, busca o modelo dentro das normas
-        mais próximo do Valor de Mercado (da pesquisa) ou do Valor Estipulado pelo avaliador;
-      - Se nenhum modelo enquadrado na NBR existir OU se mesmo o melhor ficar fora da tolerância
-        frente ao valor-alvo, emite alerta explícito recomendando buscar novos dados na Etapa 3.
+    Auto-Simulações + Busca de Valor + Saneamento Exaustivo de Micronumerosidade (v2.5):
+      - Testa amplamente combinações válidas + transformações SisReN + poda bidirecional COM GUARDA NBR;
+      - Se QUALQUER modelo deixar níveis qualitativos isolados (ex.: Padrão=6 com só 2 dados),
+        executa `_sanear_micronumerosidade_exaustivo(...)`:
+          * Protege sempre o índice do imóvel avaliando;
+          * Tenta reabilitar da base original se houver dados suficientes;
+          * Exclui em cascata os níveis isolados (fora do avaliando) e re-simula transformações + poda!
+      - Se alguma variável obrigatória/testada NÃO funcionar dentro da norma após esgotar tudo,
+        sinaliza `vars_impossiveis_micro` e `detalhe_esgotamento_micro` para acionar o ALERTA GARRAFAL.
     """
     vars_obrig = [v for v in (vars_obrigatorias or []) if v in vars_candidatas]
     vars_terreno_disp = [v for v in vars_candidatas if _eh_variavel_terreno(v)]
@@ -7682,6 +8620,9 @@ def otimizar_modelos_nbr(
             "dados_sugeridos_buscar": 5,
             "vu_alvo_usado": vu_ref_mercado,
             "melhor_desvio_alvo_pct": None,
+            "vars_impossiveis_micro": [],
+            "detalhe_esgotamento_micro": "",
+            "log_tentativas": [],
         }
 
     # Calcula referência local da amostra se não foi passada referência externa
@@ -7755,6 +8696,9 @@ def otimizar_modelos_nbr(
             "dados_sugeridos_buscar": max(5, n_nec - n_total + 4),
             "vu_alvo_usado": vu_ref_mercado,
             "melhor_desvio_alvo_pct": None,
+            "vars_impossiveis_micro": list(vars_obrig) if vars_obrig else [],
+            "detalhe_esgotamento_micro": "",
+            "log_tentativas": [],
         }
 
     combos_validas.sort(key=lambda x: (x[1], len(x[0])), reverse=True)
@@ -7765,6 +8709,8 @@ def otimizar_modelos_nbr(
         av_cache[v] = sugerir_valor_avaliando_por_coluna(v, df_trab, dados_ia, meta=meta)
 
     resultados = []
+    log_micro_global = []
+    vars_falha_micro_set = set()
     n_fase2 = min(10, len(combos_testar)) if permitir_desabilitar_dados else 0
     total_etapas = len(combos_testar) + n_fase2
     feito = 0
@@ -7804,70 +8750,39 @@ def otimizar_modelos_nbr(
                     "atende_meta": at_meta,
                 })
 
-                # Se violou micronumerosidade por nível (ex.: Setor 1 e 2 com 1–2 dados enquanto 3–5 estão completos),
-                # exclui automaticamente esses índices periféricos/isolados (protegendo o índice do avaliando!)
-                # e roda na subfaixa válida (ex.: Setor 3 a 5)!
+                # Se violou micronumerosidade por nível, já roda o saneamento exaustivo (em cascata, protegendo avaliando!)
                 mn_c = (res_c.get("micro") or {}).get("niveis") or {}
-                viols_c = list(mn_c.get("violacoes_graves") or [])
-                if permitir_desabilitar_dados and not mn_c.get("ok", True) and viols_c:
-                    idxs_excl_seg = set()
-                    niveis_excl_desc = []
-                    for v_it in viols_c:
-                        v_nm = v_it["variavel"]
-                        nv_v = float(v_it["nivel"])
-                        av_v = av_sub.get(v_nm)
-                        if av_v is not None and abs(float(av_v) - nv_v) < 1e-6:
-                            continue
-                        idxs_excl_seg.update(v_it.get("indices") or [])
-                        niveis_excl_desc.append(f"{v_nm}={v_it['nivel_fmt']}")
-
-                    idxs_iso_c = sorted(idxs_excl_seg)
-                    lim_micro_drop = max(max_dados_desab, int(len(df_trab) * 0.30))
-                    if 0 < len(idxs_iso_c) <= lim_micro_drop:
-                        df_san = df_trab.drop(index=[i for i in idxs_iso_c if i in df_trab.index]).copy()
-                        vars_validas_san = all(
-                            _normalizar_num_ptbr(df_san[vx]).dropna().nunique() >= 2
-                            for vx in comb if vx in df_san.columns
-                        )
-                        if vars_validas_san and len(df_san) >= 3 * (len(comb) + 1):
-                            res_san = _construir_resultado_sisren(
-                                df_base=df_san,
-                                vars_x=comb,
-                                col_y=col_y,
-                                avaliando=av_sub,
-                                modo=modo_sw,
-                                sig_limite=sig_limite,
-                                vu_ref_mercado=vu_ref_mercado,
-                                modo_busca_valor=modo_busca_valor,
-                            )
-                            if res_san and res_san.get("sucesso"):
-                                at_n_s, at_m_s, _ = _enquadramento_nbr(res_san, sig_limite=sig_limite)
-                                sc_s = _pontuar_modelo_nbr(
-                                    res_san,
-                                    n_dados_desab=len(idxs_iso_c),
-                                    sig_limite=sig_limite,
-                                    vu_ref_mercado=vu_ref_mercado,
-                                    modo_busca_valor=modo_busca_valor,
-                                )
-                                mot_iso = f"Delimitação de escala NBR ({', '.join(niveis_excl_desc[:4])})"
-                                rem_iso = [(idx_i, 0.0, mot_iso) for idx_i in idxs_iso_c]
-                                resultados.append({
-                                    "score": sc_s,
-                                    "vars": list(comb),
-                                    "av_valores": dict(av_sub),
-                                    "res": res_san,
-                                    "df_trab_usado": df_san,
-                                    "outliers_desabilitados": rem_iso,
-                                    "atende_norma": at_n_s,
-                                    "atende_meta": at_m_s,
-                                })
+                if permitir_desabilitar_dados and not mn_c.get("ok", True):
+                    san_c = _sanear_micronumerosidade_exaustivo(
+                        df_base_full=df_trab,
+                        df_atual=df_trab,
+                        comb=comb,
+                        col_y=col_y,
+                        av_sub=av_sub,
+                        modo_sw=modo_sw,
+                        sig_limite=sig_limite,
+                        vu_ref_mercado=vu_ref_mercado,
+                        modo_busca_valor=modo_busca_valor,
+                        max_desab=max_dados_desab,
+                        outliers_atuais={},
+                        permitir_poda_pos=False,
+                        permitir_reabilitar_base=False,
+                    )
+                    if san_c["solucoes"]:
+                        resultados.extend(san_c["solucoes"][:2])
+                    elif san_c["melhor_reprovado"] is not None:
+                        resultados.append(san_c["melhor_reprovado"])
+                    else:
+                        vars_falha_micro_set.update(san_c["vars_inviaveis_micro"])
+                        if san_c["log_tentativas"]:
+                            log_micro_global.append(san_c["log_tentativas"][-1])
         except Exception:
             pass
         feito += 1
         if callback_progresso:
             callback_progresso(min(0.55, feito / max(1, total_etapas)))
 
-    # FASE 2: Poda bidirecional nas 10 combinações mais promissoras (Score + Proximidade ao Alvo + R²)
+    # FASE 2: Poda bidirecional COM GUARDA DE MICRONUMEROSIDADE nas 10 combinações mais promissoras
     if permitir_desabilitar_dados and max_dados_desab > 0 and resultados:
         resultados.sort(key=lambda x: (x["atende_meta"], x["atende_norma"], x["score"]), reverse=True)
         top_fase1 = list(resultados[:5])
@@ -7910,18 +8825,45 @@ def otimizar_modelos_nbr(
                     vu_ref_mercado=vu_ref_mercado,
                     modo_busca_valor=modo_busca_valor,
                     max_checkpoints_eval=2,
+                    manter_micro_niveis=True,
+                    permitir_excluir_nivel_bloco=True,
+                    df_base_ref=df_trab,
                 )
                 for cp_it in cands_p:
-                    if rem_ja:
-                        cp_it["outliers_desabilitados"] = rem_ja + list(cp_it["outliers_desabilitados"])
-                novos_podados.extend(cands_p)
+                    rem_comb = _formatar_mapa_desabilitados(rem_ja)
+                    rem_comb.update(_formatar_mapa_desabilitados(cp_it["outliers_desabilitados"]))
+                    cp_it["outliers_desabilitados"] = [(k, v[0], v[1]) for k, v in rem_comb.items()]
+                    # Pós-checagem obrigatória: se mesmo assim sobrou violação de nível, saneia exaustivamente!
+                    mn_pos = (cp_it["res"].get("micro") or {}).get("niveis") or {}
+                    if not mn_pos.get("ok", True):
+                        san_pos = _sanear_micronumerosidade_exaustivo(
+                            df_base_full=df_trab,
+                            df_atual=cp_it["df_trab_usado"],
+                            comb=cp_it["vars"],
+                            col_y=col_y,
+                            av_sub=cp_it["av_valores"],
+                            modo_sw=modo_sw,
+                            sig_limite=sig_limite,
+                            vu_ref_mercado=vu_ref_mercado,
+                            modo_busca_valor=modo_busca_valor,
+                            max_desab=max_dados_desab,
+                            outliers_atuais=rem_comb,
+                            permitir_poda_pos=True,
+                            permitir_reabilitar_base=True,
+                        )
+                        if san_pos["solucoes"]:
+                            novos_podados.extend(san_pos["solucoes"][:2])
+                        else:
+                            vars_falha_micro_set.update(san_pos["vars_inviaveis_micro"])
+                    else:
+                        novos_podados.append(cp_it)
             feito += 1
             if callback_progresso:
                 callback_progresso(min(1.0, feito / max(1, total_etapas)))
 
         resultados.extend(novos_podados)
 
-    # Anexa o desvio percentual vs. valor-alvo em cada resultado
+    # Anexa o desvio percentual vs. valor-alvo e auditoria de níveis em cada resultado
     for r in resultados:
         ap_r = r["res"].get("avaliando_pred") or {}
         vu_r = float(ap_r.get("vu_mediana") or 0.0)
@@ -7958,6 +8900,13 @@ def otimizar_modelos_nbr(
 
     area_av_d = float(meta.get("area_principal") or 0.0)
 
+    # Verifica quais variáveis obrigatórias (ou que apareceram em todas as falhas) são inviáveis por micronumerosidade
+    vars_com_ok = set()
+    for r_ok in aprovados_norma:
+        vars_com_ok.update(r_ok["vars"])
+    vars_imp_micro = sorted([v for v in vars_falha_micro_set if v not in vars_com_ok and (v in vars_obrig or precisa_mais_dados)])
+    det_esgot_micro = ""
+
     if precisa_mais_dados:
         n_base = len(df_trab)
         melhor_reprov = max(resultados, key=lambda x: x["score"]) if resultados else None
@@ -7965,12 +8914,20 @@ def otimizar_modelos_nbr(
         if melhor_reprov:
             sig_m = float(melhor_reprov["res"]["vencedor"].get("max_sig_pct", 100.0))
             fiv_m = float(melhor_reprov["res"]["diagnosticos"].get("max_vif", 99.0))
-            det_pior = f" (melhor tentativa ficou com Sig. Máx. = {sig_m:.2f}% e FIV = {fiv_m:.2f})."
+            mn_m_s = ((melhor_reprov["res"].get("micro") or {}).get("niveis") or {}).get("resumo_str", "")
+            det_pior = f" (melhor tentativa ficou com Sig. Máx. = {sig_m:.2f}%, FIV = {fiv_m:.2f}" + (f", Micronumerosidade: {mn_m_s}" if mn_m_s else "") + ")."
+        if vars_imp_micro:
+            det_esgot_micro = (
+                f"Mesmo esgotando reabilitação da base original, exclusão em cascata dos níveis isolados (fora do avaliando), "
+                f"re-otimização de transformações e poda DFBETA/Cook, a(s) variável(is) {', '.join(vars_imp_micro)} "
+                f"não fechou/fecharam dentro da ABNT NBR 14.653-2 com a base atual{det_pior}"
+            )
         motivo_alerta = (
             f"Mesmo testando {len(combos_testar)} combinações de variáveis"
             + (" (mantendo variável de terreno obrigatória para Casas)" if exigir_var_terreno else "")
-            + f" e habilitando/desabilitando dados influentes, nenhum modelo atendeu à ABNT NBR 14.653-2 (Sig. ≤ 29,9% e FIV < 10){det_pior} "
-            "A base atual precisa de **mais dados comparáveis e homogêneos** na região do imóvel avaliando."
+            + (" (com variáveis obrigatórias: " + ", ".join(vars_obrig) + ")" if vars_obrig else "")
+            + f", saneando micronumerosidade em cascata e habilitando/desabilitando dados influentes, nenhum modelo atendeu à ABNT NBR 14.653-2 (Sig. ≤ 29,9%, FIV < 10 e NBR A.2.1){det_pior} "
+            "A base atual precisa de **mais dados comparáveis e homogêneos** ou da remoção da variável inviável."
         )
         dados_sug = max(8, int(n_base * 0.30))
     elif modo_busca_valor and vu_ref_mercado and vu_ref_mercado > 0 and melhor_desvio_pct is not None and abs(melhor_desvio_pct) > float(tolerancia_alvo_pct):
@@ -8002,6 +8959,9 @@ def otimizar_modelos_nbr(
         "dados_sugeridos_buscar": dados_sug,
         "vu_alvo_usado": round(float(vu_ref_mercado), 2) if (vu_ref_mercado and vu_ref_mercado > 0) else None,
         "melhor_desvio_alvo_pct": melhor_desvio_pct,
+        "vars_impossiveis_micro": vars_imp_micro,
+        "detalhe_esgotamento_micro": det_esgot_micro,
+        "log_tentativas": log_micro_global[:10],
     }
     return top_unicos, diag_opt
 
@@ -9507,6 +10467,7 @@ def inicializar_estado():
         "sugestoes_modelos_nbr": [],
         "diag_otimizacao_nbr": None,
         "total_combos_testadas": 0,
+        "ultimo_diag_micro_exec": None,
         "outliers_desabilitados_map": {},
         "vars_desabilitadas_asterisco": [],
         "tabela_setor_urbano_df": obter_tabela_setor_padrao_df(),
@@ -9574,6 +10535,7 @@ def resetar_novo_calculo():
     st.session_state["sugestoes_modelos_nbr"] = []
     st.session_state["diag_otimizacao_nbr"] = None
     st.session_state["total_combos_testadas"] = 0
+    st.session_state["ultimo_diag_micro_exec"] = None
     st.session_state["outliers_desabilitados_map"] = {}
     st.session_state["vars_desabilitadas_asterisco"] = []
     st.session_state["modo_setor_urbano"] = "Por Bairro"
@@ -11127,6 +12089,7 @@ elif st.session_state["etapa"] == 4:
         mkt_web_e4 = st.session_state.get("mercado_regional_res")
         cache_valido_e4 = bool(mkt_web_e4 and st.session_state.get("mercado_regional_chave") == chave_mkt_e4)
         tem_web_e4 = bool(cache_valido_e4 and mkt_web_e4.get("sucesso") and mkt_web_e4.get("usou_web") and float(mkt_web_e4.get("vu_medio") or 0) > 0)
+        farol_seguro_e4 = bool(tem_web_e4 and mkt_web_e4.get("farol_seguro_como_alvo", False))
         if tem_web_e4:
             vu_mkt_e4 = float(mkt_web_e4["vu_medio"])
             v_tot_mkt_e4 = float(mkt_web_e4.get("valor_total_medio") or (vu_mkt_e4 * area_av_e4))
@@ -11153,9 +12116,20 @@ elif st.session_state["etapa"] == 4:
         vu_alvo_efetivo, v_tot_alvo_efetivo, modo_busca_ativo = None, 0.0, False
         if "Valor de Mercado" in esc_busca:
             st.session_state["modo_busca_valor"] = "mercado"
-            modo_busca_ativo = True
-            vu_alvo_efetivo = vu_mkt_e4 if vu_mkt_e4 > 0 else None
-            v_tot_alvo_efetivo = v_tot_mkt_e4
+            if tem_web_e4 and not farol_seguro_e4:
+                # Trava anti-ancoragem circular: não persegue automaticamente um Farol sem anúncios no bairro!
+                modo_busca_ativo = False
+                vu_alvo_efetivo = None
+                v_tot_alvo_efetivo = 0.0
+                st.error(
+                    "🛡️ **Trava Anti-Superavaliação Ativa:** o Farol Web ficou com **baixa aderência ao bairro** (0 anúncios diretos no bairro ou maioria de bairros superiores). "
+                    "Para não arrastar a regressão para um valor inflado, ele foi **bloqueado como alvo automático de poda**. "
+                    "Recalibre o Farol abaixo, ou selecione **`🎯 Buscar Valor Estipulado por Mim`** / **`📊 Apenas Melhor Ajuste Estatístico`**."
+                )
+            else:
+                modo_busca_ativo = True
+                vu_alvo_efetivo = vu_mkt_e4 if vu_mkt_e4 > 0 else None
+                v_tot_alvo_efetivo = v_tot_mkt_e4
             cm1, cm2, cm3 = st.columns([2.0, 1.0, 1.1])
             modo_prof_e4 = cm2.checkbox("🔬 Farol 2 Passagens", value=True, key="e4_chk_farol_prof", help="Faz 2ª busca focalizada se a 1ª trouxer poucos imóveis do bairro ou com elevador diferente.")
             if cm3.button("🔄 Atualizar Farol Web" if cache_valido_e4 else "🧭 Gerar Farol de Mercado Web", type="primary" if not tem_web_e4 else "secondary", use_container_width=True, key="e4_btn_consultar_mkt_web"):
@@ -11168,7 +12142,7 @@ elif st.session_state["etapa"] == 4:
                             meta=meta,
                             fator_oferta_pct=8.0,
                             usar_elasticidade_area=True,
-                            expoente_area=0.12,
+                            expoente_area=0.18,
                             modo_profundo=modo_prof_e4,
                             setor_tabela_df=st.session_state.get("tabela_setor_urbano_df"),
                         )
@@ -11254,15 +12228,18 @@ elif st.session_state["etapa"] == 4:
                                 meta=meta,
                                 fator_oferta_pct=8.0,
                                 usar_elasticidade_area=True,
-                                expoente_area=0.12,
+                                expoente_area=0.18,
                                 modo_profundo=True,
                                 setor_tabela_df=st.session_state.get("tabela_setor_urbano_df"),
                             )
                             st.session_state["mercado_regional_res"] = res_m_auto
                             st.session_state["mercado_regional_chave"] = chave_mkt_e4
-                            if res_m_auto and res_m_auto.get("sucesso") and res_m_auto.get("usou_web") and float(res_m_auto.get("vu_medio") or 0) > 0:
+                            if res_m_auto and res_m_auto.get("sucesso") and res_m_auto.get("usou_web") and res_m_auto.get("farol_seguro_como_alvo") and float(res_m_auto.get("vu_medio") or 0) > 0:
                                 vu_alvo_efetivo = float(res_m_auto["vu_medio"])
                                 v_tot_alvo_efetivo = float(res_m_auto.get("valor_total_medio") or (vu_alvo_efetivo * area_av_e4))
+                            else:
+                                modo_busca_ativo = False
+                                vu_alvo_efetivo = None
                         except Exception:
                             pass
                     top_mods, diag_opt = otimizar_modelos_nbr(
@@ -11285,7 +12262,38 @@ elif st.session_state["etapa"] == 4:
                     )
 
             diag_opt_st = st.session_state.get("diag_otimizacao_nbr")
-            if diag_opt_st and (diag_opt_st.get("precisa_mais_dados") or diag_opt_st.get("precisa_mais_dados_alvo")):
+            if diag_opt_st and diag_opt_st.get("precisa_mais_dados") and diag_opt_st.get("vars_impossiveis_micro"):
+                def _acoes_garrafal_e4(vars_inv):
+                    cg1, cg2 = st.columns(2)
+                    if vars_inv and cg1.button(f"🔁 Esgotar Alternativas Sem {', '.join(vars_inv)}", type="primary", use_container_width=True, key="wiz_opt_retry_no_inv"):
+                        novas_cands = [v for v in vars_candidatas if v not in vars_inv]
+                        novas_obrig = [v for v in vars_obrig_sel if v not in vars_inv]
+                        top_r, diag_r = otimizar_modelos_nbr(
+                            df_trab=df_trab, vars_candidatas=novas_cands, col_y=col_vu,
+                            dados_ia=st.session_state["dados_rascunho_ia"], meta=meta, modo_sw=st.session_state["modo_software"],
+                            vars_obrigatorias=novas_obrig, min_vars=max(1, min(int(min_v_auto), len(novas_cands))),
+                            max_vars=max(1, min(int(max_v_auto), len(novas_cands))),
+                            permitir_desabilitar_dados=desab_dados_auto, max_dados_desab=int(max_desab_auto),
+                            sig_limite=sig_limite_sel, exigir_var_terreno=(exigir_terreno_auto and any(_eh_variavel_terreno(vx) for vx in novas_cands)),
+                            vu_ref_mercado=vu_alvo_efetivo, modo_busca_valor=modo_busca_ativo,
+                            tolerancia_alvo_pct=float(tol_alvo_pct),
+                        )
+                        st.session_state["sugestoes_modelos_nbr"] = top_r
+                        st.session_state["diag_otimizacao_nbr"] = diag_r
+                        st.rerun()
+                    if cg2.button("🌐 Ir para Etapa 3 Adicionar Mais Amostras", use_container_width=True, key="wiz_opt_go_e3_g"):
+                        st.session_state["etapa"] = 3
+                        st.rerun()
+                _renderizar_alerta_garrafal_micro(
+                    {
+                        "vars_inviaveis_micro": diag_opt_st["vars_impossiveis_micro"],
+                        "motivo_impossibilidade": diag_opt_st.get("detalhe_esgotamento_micro") or diag_opt_st.get("motivo_alerta"),
+                        "log_tentativas": diag_opt_st.get("log_tentativas") or [],
+                    },
+                    key_prefix="e4_garrafal",
+                    contexto_on_fix=_acoes_garrafal_e4,
+                )
+            elif diag_opt_st and (diag_opt_st.get("precisa_mais_dados") or diag_opt_st.get("precisa_mais_dados_alvo")):
                 st.error(f"🚨 {diag_opt_st['motivo_alerta']}")
                 if st.button("🌐 Ir para Etapa 3 Adicionar Mais Amostras", type="primary", use_container_width=True, key="wiz_opt_go_e3"):
                     st.session_state["etapa"] = 3
@@ -11339,6 +12347,7 @@ elif st.session_state["etapa"] == 4:
                         st.session_state["ultimo_col_y"] = col_vu
                         st.session_state["ultimo_df_trab"] = item_r["df_trab_usado"].copy()
                         st.session_state["outliers_desabilitados_map"] = _formatar_mapa_desabilitados(item_r["outliers_desabilitados"])
+                        st.session_state["ultimo_diag_micro_exec"] = None
                         st.session_state["calculo_salvo_drive"] = False
                         st.session_state["info_salvamento_drive"] = ""
                         st.session_state["aderencia_web_res"] = None
@@ -11391,12 +12400,25 @@ elif st.session_state["etapa"] == 4:
                     st.error(f"🚫 **Micronumerosidade Global insuficiente:** {n_comp} amostras (mínimo NBR: {n_min}).")
                 if not mn_e4["ok"]:
                     st.error(f"🚨 **Violação de Micronumerosidade por Nível (NBR A.2.1):** {mn_e4['resumo_str']}")
+                    # Filtra índices isolados protegendo o próprio índice do avaliando
+                    av_prev_e4 = {vx: sugerir_valor_avaliando_por_coluna(vx, df_trab, st.session_state["dados_rascunho_ia"], meta=meta) for vx in vars_sel}
+                    idxs_excl_e4 = []
+                    bloq_e4 = []
+                    for v_it in (mn_e4.get("violacoes_graves") or []):
+                        av_vp = av_prev_e4.get(v_it["variavel"])
+                        if av_vp is not None and abs(float(av_vp) - float(v_it["nivel"])) < 1e-6:
+                            bloq_e4.append(f"`{v_it['variavel']}`={v_it['nivel_fmt']}")
+                        else:
+                            idxs_excl_e4.extend(v_it.get("indices") or [])
+                    idxs_excl_e4 = sorted(set(idxs_excl_e4))
+                    if bloq_e4:
+                        st.warning(f"⚠️ Protegido: o nível isolado {', '.join(bloq_e4)} pertence ao próprio imóvel avaliando (não pode ser excluído).")
                     cf1, cf2 = st.columns(2)
-                    if cf1.button(f"✂️ Desabilitar (*) {len(mn_e4['indices_isolados'])} dado(s) isolado(s)", type="primary", use_container_width=True, key="e4_btn_desab_isolados"):
+                    if idxs_excl_e4 and cf1.button(f"✂️ Desabilitar (*) {len(idxs_excl_e4)} dado(s) isolado(s) (fora do avaliando)", type="primary", use_container_width=True, key="e4_btn_desab_isolados"):
                         df_p_up = st.session_state["df_pesquisa"].copy()
                         if "Habilitado" not in df_p_up.columns:
                             df_p_up["Habilitado"] = True
-                        for idx_iso in mn_e4["indices_isolados"]:
+                        for idx_iso in idxs_excl_e4:
                             if idx_iso in df_p_up.index:
                                 df_p_up.at[idx_iso, "Habilitado"] = False
                         st.session_state["df_pesquisa"] = df_p_up
@@ -11425,42 +12447,74 @@ elif st.session_state["etapa"] == 4:
                         df_base_man = df_trab.copy()
                         out_map_m = {}
                         res = _construir_resultado_sisren(df_base=df_base_man, vars_x=vars_sel, col_y=col_vu, avaliando=av_valores, modo=st.session_state["modo_software"], sig_limite=9.9, vu_ref_mercado=vu_ref_m, modo_busca_valor=modo_busca_ativo)
-                        if otimizar_dados_manual and res and res.get("sucesso"):
-                            mn_m = (res.get("micro") or {}).get("niveis") or {}
-                            if not mn_m.get("ok", True):
-                                idxs_m_ex = set()
-                                desc_m_ex = []
-                                for v_it in (mn_m.get("violacoes_graves") or []):
-                                    av_vm = av_valores.get(v_it["variavel"])
-                                    if av_vm is not None and abs(float(av_vm) - float(v_it["nivel"])) < 1e-6:
-                                        continue
-                                    idxs_m_ex.update(v_it.get("indices") or [])
-                                    desc_m_ex.append(f"{v_it['variavel']}={v_it['nivel_fmt']}")
-                                if idxs_m_ex:
-                                    df_san_m = df_base_man.drop(index=[i for i in idxs_m_ex if i in df_base_man.index]).copy()
-                                    if len(df_san_m) >= 3 * (len(vars_sel) + 1) and all(_normalizar_num_ptbr(df_san_m[vx]).dropna().nunique() >= 2 for vx in vars_sel if vx in df_san_m.columns):
-                                        res_sm = _construir_resultado_sisren(df_base=df_san_m, vars_x=vars_sel, col_y=col_vu, avaliando=av_valores, modo=st.session_state["modo_software"], sig_limite=9.9, vu_ref_mercado=vu_ref_m, modo_busca_valor=modo_busca_ativo)
-                                        if res_sm and res_sm.get("sucesso"):
-                                            res = res_sm
-                                            df_base_man = df_san_m
-                                            mot_m_ex = f"Delimitação de escala NBR ({', '.join(desc_m_ex[:4])})"
-                                            for id_xm in sorted(idxs_m_ex):
-                                                out_map_m[id_xm] = (0.0, mot_m_ex)
+                        diag_micro_m = None
                         df_usado_m = df_base_man.copy()
                         if otimizar_dados_manual and res and res.get("sucesso"):
+                            max_des_m = min(14, max(4, int(len(df_base_man) * 0.30)))
+                            # 1) Saneamento inicial caso a base já tenha nível isolado (fora do avaliando)
+                            mn_m = (res.get("micro") or {}).get("niveis") or {}
+                            if not mn_m.get("ok", True):
+                                san_m0 = _sanear_micronumerosidade_exaustivo(
+                                    df_base_full=df_trab, df_atual=df_base_man, comb=list(vars_sel),
+                                    col_y=col_vu, av_sub=dict(av_valores), modo_sw=st.session_state["modo_software"],
+                                    sig_limite=9.9, vu_ref_mercado=vu_ref_m, modo_busca_valor=modo_busca_ativo,
+                                    max_desab=max_des_m, outliers_atuais=out_map_m,
+                                    permitir_poda_pos=True, permitir_reabilitar_base=True,
+                                )
+                                diag_micro_m = san_m0
+                                if san_m0["melhor"]:
+                                    bm0 = san_m0["melhor"]
+                                    res = bm0["res"]
+                                    df_base_man = bm0["df_trab_usado"].copy()
+                                    df_usado_m = df_base_man.copy()
+                                    out_map_m = _formatar_mapa_desabilitados(bm0["outliers_desabilitados"])
+
+                            # 2) Poda DFBETA/Cook COM GUARDA ESTRITA DE MICRONUMEROSIDADE (nunca deixa 2 dados órfãos!)
                             sig_ini_m = float(res["vencedor"].get("max_sig_pct", 100.0))
                             vu_ini_m = float((res.get("avaliando_pred") or {}).get("vu_mediana") or 0.0)
                             desv_ini_m = abs(vu_ini_m - float(vu_ref_m)) / float(vu_ref_m) if (vu_ref_m and vu_ini_m > 0) else 0.0
-                            if sig_ini_m > 9.9 or float(res["vencedor"].get("r2_adj", 0.0)) < 0.85 or (modo_busca_ativo and desv_ini_m > 0.08):
-                                cands_m = _podar_dados_para_eficiencia(df_inicial=df_base_man, comb=list(vars_sel), col_y=col_vu, av_sub=dict(av_valores), modo_sw=st.session_state["modo_software"], res_inicial=res, max_desab=min(14, max(4, int(len(df_base_man) * 0.30))), sig_limite=9.9, max_testes_por_passo=8, vu_ref_mercado=vu_ref_m, modo_busca_valor=modo_busca_ativo, max_checkpoints_eval=3)
+                            at_n_ini, _, _ = _enquadramento_nbr(res, sig_limite=9.9)
+                            if sig_ini_m > 9.9 or float(res["vencedor"].get("r2_adj", 0.0)) < 0.85 or (modo_busca_ativo and desv_ini_m > 0.08) or not at_n_ini:
+                                cands_m = _podar_dados_para_eficiencia(
+                                    df_inicial=df_base_man, comb=list(vars_sel), col_y=col_vu,
+                                    av_sub=dict(av_valores), modo_sw=st.session_state["modo_software"],
+                                    res_inicial=res, max_desab=max_des_m, sig_limite=9.9,
+                                    max_testes_por_passo=8, vu_ref_mercado=vu_ref_m,
+                                    modo_busca_valor=modo_busca_ativo, max_checkpoints_eval=3,
+                                    manter_micro_niveis=True, permitir_excluir_nivel_bloco=True,
+                                    df_base_ref=df_trab,
+                                )
                                 if cands_m:
                                     cands_m.sort(key=lambda x: (x["atende_meta"], x["atende_norma"], x["score"]), reverse=True)
                                     mel_m = cands_m[0]
                                     sc_ini_m = _pontuar_modelo_nbr(res, n_dados_desab=len(out_map_m), sig_limite=9.9, vu_ref_mercado=vu_ref_m, modo_busca_valor=modo_busca_ativo)
-                                    if (mel_m["atende_meta"] and sig_ini_m > 9.9) or (mel_m["score"] > sc_ini_m + 3.0):
+                                    # Só substitui se mantiver conformidade NBR (ou se o inicial também já estava fora da norma)
+                                    aceita_mel = (
+                                        (mel_m["atende_norma"] and not at_n_ini)
+                                        or (mel_m["atende_norma"] and ((mel_m["atende_meta"] and sig_ini_m > 9.9) or (mel_m["score"] > sc_ini_m + 3.0)))
+                                        or (not at_n_ini and not mel_m["atende_norma"] and mel_m["score"] > sc_ini_m + 3.0)
+                                    )
+                                    if aceita_mel:
                                         res = mel_m["res"]
                                         df_usado_m = mel_m["df_trab_usado"].copy()
                                         out_map_m.update(_formatar_mapa_desabilitados(mel_m["outliers_desabilitados"]))
+
+                            # 3) Pós-verificação OBRIGATÓRIA após poda: se ainda restar violação de nível, esgota TODAS as saídas!
+                            mn_pos_m = (res.get("micro") or {}).get("niveis") or {}
+                            if not mn_pos_m.get("ok", True):
+                                san_mf = _sanear_micronumerosidade_exaustivo(
+                                    df_base_full=df_trab, df_atual=df_usado_m, comb=list(vars_sel),
+                                    col_y=col_vu, av_sub=dict(av_valores), modo_sw=st.session_state["modo_software"],
+                                    sig_limite=9.9, vu_ref_mercado=vu_ref_m, modo_busca_valor=modo_busca_ativo,
+                                    max_desab=max_des_m, outliers_atuais=out_map_m,
+                                    permitir_poda_pos=True, permitir_reabilitar_base=True,
+                                )
+                                diag_micro_m = san_mf
+                                if san_mf["melhor"]:
+                                    bmf = san_mf["melhor"]
+                                    res = bmf["res"]
+                                    df_usado_m = bmf["df_trab_usado"].copy()
+                                    out_map_m = _formatar_mapa_desabilitados(bmf["outliers_desabilitados"])
 
                     st.session_state["ultimo_resultado"] = res
                     st.session_state["ultimo_col_y"] = col_vu
@@ -11469,6 +12523,7 @@ elif st.session_state["etapa"] == 4:
                     st.session_state["calculo_salvo_drive"] = False
                     st.session_state["info_salvamento_drive"] = ""
                     st.session_state["outliers_desabilitados_map"] = out_map_m
+                    st.session_state["ultimo_diag_micro_exec"] = diag_micro_m
                     st.session_state["aderencia_web_res"] = None
                     st.session_state["etapa"] = 5
                     st.rerun()
@@ -11515,33 +12570,120 @@ elif st.session_state["etapa"] == 5:
         arb_tot_sup = v_tot_med * 1.15 if v_tot_med > 0 else float(av_p.get("arbitrio_sup") or 0.0)
 
         # Faixa Executiva no Topo (Sempre Visível!)
-        k1, k2, k3, k4, k5 = st.columns(5)
+        k1, k2, k3, k4, k5 = st.columns([1.34, 0.96, 0.96, 0.92, 0.82])
         k1.metric("💰 Valor Total Estimado", fmt_moeda_ptbr(v_tot_med) if v_tot_med > 0 else "—", f"{fmt_moeda_ptbr(vu_med)}/m²")
         k2.metric("🎯 Precisão (IC 80%)", f"{av_p.get('amplitude_ic80_pct', 0):.2f}%".replace(".", ","), av_p.get("grau_precisao", "—"))
         k3.metric("📐 Sig. Máx. Regressores", f"{val_pior_sig:.2f}%".replace(".", ","), f"Fund.: {diag['g_reg']}")
         k4.metric("📊 R² Ajustado / FIV", f"{venc['r2_adj']:.4f}", f"FIV: {diag['max_vif']:.2f}")
         k5.metric("📋 Amostra (n)", f"{res['micro']['n_valido']}", f"Fund.: {diag['g_dados']}")
 
-        # Alertas normativos imediatos com correção em 1 clique
+        # Alertas normativos imediatos com saneamento exaustivo (protegendo avaliando!) + ALERTA GARRAFAL
         mn_e5 = (res.get("micro") or {}).get("niveis") or {}
-        if mn_e5 and not mn_e5.get("ok", True):
-            st.error(f"🚨 **VIOLAÇÃO DE MICRONUMEROSIDADE POR NÍVEL (NBR A.2.1):** {mn_e5.get('resumo_str', '')}")
-            cm5_1, cm5_2 = st.columns(2)
-            idxs_iso_e5 = list(mn_e5.get("indices_isolados") or [])
-            if idxs_iso_e5 and cm5_1.button(f"✂️ Desabilitar {len(idxs_iso_e5)} dado(s) isolado(s) e Recalcular", type="primary", use_container_width=True, key="e5_btn_fix_micro_niveis"):
-                df_t_e5 = st.session_state["ultimo_df_trab"].drop(index=[i for i in idxs_iso_e5 if i in st.session_state["ultimo_df_trab"].index]).copy()
-                res_fix_mn = _construir_resultado_sisren(df_base=df_t_e5, vars_x=res["vars_ativas"], col_y=st.session_state["ultimo_col_y"], avaliando=st.session_state["av_valores_vars"], modo=modo_sw, sig_limite=9.9)
-                novo_map_mn = dict(out_map_e5)
-                for idx_im in idxs_iso_e5:
-                    novo_map_mn[idx_im] = (0.0, f"Micronumerosidade NBR A.2.1 ({mn_e5.get('resumo_str', '')[:60]})")
-                st.session_state["ultimo_resultado"] = res_fix_mn
-                st.session_state["ultimo_df_trab"] = df_t_e5
-                st.session_state["outliers_desabilitados_map"] = novo_map_mn
-                st.session_state["calculo_salvo_drive"] = False
-                st.rerun()
-            if cm5_2.button("🔧 Ajustar Escala na Etapa 3", use_container_width=True, key="e5_btn_go_e3_micro"):
+        diag_micro_e5 = st.session_state.get("ultimo_diag_micro_exec")
+        av_vals_e5_chk = st.session_state.get("av_valores_vars") or {}
+        df_base_e5_hab = st.session_state["df_pesquisa"].copy()
+        if "Habilitado" in df_base_e5_hab.columns and st.session_state.get("wiz_modo_ast_e4", "").startswith("🔒"):
+            df_base_e5_hab = df_base_e5_hab[_parse_bool_habilitado(df_base_e5_hab["Habilitado"])].copy()
+
+        def _acoes_garrafal_e5(vars_inv):
+            cg5_1, cg5_2 = st.columns(2)
+            if vars_inv and cg5_1.button(f"🔁 Esgotar Alternativas Sem {', '.join(vars_inv)}", type="primary", use_container_width=True, key="e5_btn_sem_var_inv"):
+                df_rb5 = df_base_e5_hab.copy()
+                vars_c_rb = [
+                    c for c in df_rb5.columns
+                    if c not in vars_inv
+                    and not any(k in c.upper() for k in IGNORA_COLUNAS_VAR)
+                    and _normalizar_num_ptbr(df_rb5[c]).notna().sum() >= 3
+                    and _normalizar_num_ptbr(df_rb5[c]).nunique() >= 2
+                ]
+                for c_n in vars_c_rb + [st.session_state["ultimo_col_y"]]:
+                    df_rb5[c_n] = _normalizar_num_ptbr(df_rb5[c_n])
+                mkt_rb = st.session_state.get("mercado_regional_res")
+                vu_rb = float(mkt_rb["vu_medio"]) if (mkt_rb and mkt_rb.get("sucesso") and mkt_rb.get("usou_web") and float(mkt_rb.get("vu_medio") or 0) > 0) else None
+                with st.spinner(f"Buscando melhor modelo NBR sem {', '.join(vars_inv)}..."):
+                    top_rb, diag_rb = otimizar_modelos_nbr(
+                        df_trab=df_rb5, vars_candidatas=vars_c_rb, col_y=st.session_state["ultimo_col_y"],
+                        dados_ia=st.session_state["dados_rascunho_ia"], meta=meta, modo_sw=modo_sw,
+                        min_vars=max(1, min(2, len(vars_c_rb))), max_vars=max(1, min(5, len(vars_c_rb))),
+                        permitir_desabilitar_dados=True, max_dados_desab=min(14, max(4, int(len(df_rb5) * 0.30))),
+                        sig_limite=9.9, exigir_var_terreno=(eh_casa_e5 and any(_eh_variavel_terreno(vx) for vx in vars_c_rb)),
+                        vu_ref_mercado=vu_rb, modo_busca_valor=(vu_rb is not None), tolerancia_alvo_pct=15.0,
+                    )
+                if top_rb:
+                    mrb = top_rb[0]
+                    st.session_state["vars_selecionadas"] = list(mrb["vars"])
+                    st.session_state["wiz_vars_manuais_sel"] = list(mrb["vars"])
+                    st.session_state["av_valores_vars"] = dict(mrb["av_valores"])
+                    st.session_state["ultimo_resultado"] = mrb["res"]
+                    st.session_state["ultimo_df_trab"] = mrb["df_trab_usado"].copy()
+                    st.session_state["outliers_desabilitados_map"] = _formatar_mapa_desabilitados(mrb["outliers_desabilitados"])
+                    st.session_state["ultimo_diag_micro_exec"] = None
+                    st.session_state["calculo_salvo_drive"] = False
+                    st.rerun()
+                else:
+                    st.error(f"🚨 {diag_rb.get('motivo_alerta', 'Base precisa de mais amostras na Etapa 3.')}")
+            if cg5_2.button("🌐 Ir para Etapa 3 (Adicionar Mais Dados)", use_container_width=True, key="e5_btn_garrafal_e3"):
                 st.session_state["etapa"] = 3
                 st.rerun()
+
+        if mn_e5 and not mn_e5.get("ok", True):
+            # Se já esgotou tentativas e provou impossibilidade, exibe imediatamente o ALERTA GARRAFAL!
+            if diag_micro_e5 and not diag_micro_e5.get("sucesso") and diag_micro_e5.get("motivo_impossibilidade"):
+                _renderizar_alerta_garrafal_micro(diag_micro_e5, key_prefix="e5_g", contexto_on_fix=_acoes_garrafal_e5)
+            else:
+                st.error(f"🚨 **VIOLAÇÃO DE MICRONUMEROSIDADE POR NÍVEL (NBR A.2.1):** {mn_e5.get('resumo_str', '')}")
+                # Mostra proteção explícita do índice do avaliando
+                idxs_excl_e5 = []
+                bloq_av_e5 = []
+                for v_it in (mn_e5.get("violacoes_graves") or []):
+                    av_v5 = av_vals_e5_chk.get(v_it["variavel"])
+                    if av_v5 is not None and abs(float(av_v5) - float(v_it["nivel"])) < 1e-6:
+                        bloq_av_e5.append(f"`{v_it['variavel']}` nível **{v_it['nivel_fmt']}**")
+                    else:
+                        idxs_excl_e5.extend(v_it.get("indices") or [])
+                idxs_excl_e5 = sorted(set(idxs_excl_e5))
+                if bloq_av_e5:
+                    st.warning(f"⚠️ **Protegido:** {', '.join(bloq_av_e5)} é o próprio índice do imóvel avaliando — não pode ser excluído!")
+
+                cm5_1, cm5_2 = st.columns(2)
+                lbl_btn_e5 = (
+                    f"✂️ Excluir {len(idxs_excl_e5)} dado(s) isolado(s) e Re-simular (Exaustivo)"
+                    if idxs_excl_e5
+                    else "🔬 Esgotar Possibilidades (Reabilitar / Re-simular)"
+                )
+                if cm5_1.button(lbl_btn_e5, type="primary", use_container_width=True, key="e5_btn_fix_micro_niveis"):
+                    mkt_f5 = st.session_state.get("mercado_regional_res")
+                    vu_f5 = float(mkt_f5["vu_medio"]) if (mkt_f5 and mkt_f5.get("sucesso") and mkt_f5.get("usou_web") and float(mkt_f5.get("vu_medio") or 0) > 0) else None
+                    with st.spinner("Esgotando possibilidades: reabilitação, exclusão em cascata (fora do avaliando), transformações e poda NBR..."):
+                        san_e5 = _sanear_micronumerosidade_exaustivo(
+                            df_base_full=df_base_e5_hab,
+                            df_atual=st.session_state["ultimo_df_trab"],
+                            comb=list(res["vars_ativas"]),
+                            col_y=st.session_state["ultimo_col_y"],
+                            av_sub=dict(av_vals_e5_chk),
+                            modo_sw=modo_sw,
+                            sig_limite=9.9,
+                            vu_ref_mercado=vu_f5,
+                            modo_busca_valor=(vu_f5 is not None),
+                            max_desab=min(14, max(4, int(len(df_base_e5_hab) * 0.30))),
+                            outliers_atuais=out_map_e5,
+                            permitir_poda_pos=True,
+                            permitir_reabilitar_base=True,
+                        )
+                    st.session_state["ultimo_diag_micro_exec"] = san_e5
+                    if san_e5["melhor"]:
+                        bm5 = san_e5["melhor"]
+                        st.session_state["ultimo_resultado"] = bm5["res"]
+                        st.session_state["ultimo_df_trab"] = bm5["df_trab_usado"].copy()
+                        st.session_state["outliers_desabilitados_map"] = _formatar_mapa_desabilitados(bm5["outliers_desabilitados"])
+                        st.session_state["calculo_salvo_drive"] = False
+                    st.rerun()
+                if cm5_2.button("🔧 Ajustar Escala na Etapa 3", use_container_width=True, key="e5_btn_go_e3_micro"):
+                    st.session_state["etapa"] = 3
+                    st.rerun()
+        elif diag_micro_e5 and diag_micro_e5.get("sucesso") and diag_micro_e5.get("melhor"):
+            est_ok_lbl = diag_micro_e5["melhor"].get("estrategia", "Saneamento NBR")
+            st.success(f"✅ **Micronumerosidade resolvida automaticamente:** {est_ok_lbl} — todos os índices agora atendem à ABNT NBR 14.653-2.")
 
         vars_fora_norma = [f"`{k}` ({float(v):.2f}%)" for k, v in pvals_dict.items() if float(v) > 29.9]
         if vars_fora_norma:
@@ -11562,6 +12704,7 @@ elif st.session_state["etapa"] == 5:
                     st.session_state["ultimo_resultado"] = mf["res"]
                     st.session_state["ultimo_df_trab"] = mf["df_trab_usado"].copy()
                     st.session_state["outliers_desabilitados_map"] = _formatar_mapa_desabilitados(mf["outliers_desabilitados"])
+                    st.session_state["ultimo_diag_micro_exec"] = None
                     st.session_state["calculo_salvo_drive"] = False
                     st.rerun()
                 else:
@@ -11600,6 +12743,19 @@ elif st.session_state["etapa"] == 5:
 
             if av_p.get("extrapolacoes"):
                 st.warning("⚠️ **Alerta de Extrapolação:** " + " · ".join(av_p["extrapolacoes"]))
+
+            # Auditoria Automática de Risco de Superavaliação / Subavaliação (5 gatilhos reais!)
+            aud_risco_e5 = _auditar_risco_superavaliacao(
+                df_base_full=st.session_state["df_pesquisa"],
+                df_modelo=st.session_state["ultimo_df_trab"],
+                res=res,
+                col_y=st.session_state["ultimo_col_y"],
+                meta=meta,
+                av_valores=av_vals_map,
+                mkt_web=st.session_state.get("mercado_regional_res"),
+                modo_busca_usado=st.session_state.get("modo_busca_valor", "mercado"),
+            )
+            _renderizar_auditoria_risco_valor(aud_risco_e5)
 
             info_escalas_e5 = detectar_indices_excluidos_escala(
                 st.session_state["ultimo_df_trab"], res["vars_ativas"], df_base_total=st.session_state["df_pesquisa"]
@@ -11642,7 +12798,7 @@ elif st.session_state["etapa"] == 5:
                                 meta=meta,
                                 fator_oferta_pct=8.0,
                                 usar_elasticidade_area=True,
-                                expoente_area=0.12,
+                                expoente_area=0.18,
                                 modo_profundo=True,
                                 setor_tabela_df=st.session_state.get("tabela_setor_urbano_df"),
                             )
@@ -11680,7 +12836,7 @@ elif st.session_state["etapa"] == 5:
                 else:
                     st.error(f"🚨 Discrepância crítica ({disc_pct:+.1f}%). Revise variáveis ou re-otimize abaixo.")
 
-                if abs(disc_pct) > 10.0 and vu_mkt > 0:
+                if abs(disc_pct) > 10.0 and vu_mkt > 0 and bool((mkt_web or {}).get("farol_seguro_como_alvo", False)):
                     if st.button(f"🎯 Re-otimizar (Busca de Valor) aproximando de {fmt_moeda_ptbr(v_mkt_tot)} dentro da NBR", type="primary" if abs(disc_pct) > 15 else "secondary", use_container_width=True, key="e5_btn_busca_valor_mkt"):
                         df_b5 = st.session_state["df_pesquisa"].copy()
                         if "Habilitado" in df_b5.columns and st.session_state.get("wiz_modo_ast_e4", "").startswith("🔒"):
@@ -11698,6 +12854,7 @@ elif st.session_state["etapa"] == 5:
                             st.session_state["ultimo_resultado"] = mel_bv["res"]
                             st.session_state["ultimo_df_trab"] = mel_bv["df_trab_usado"].copy()
                             st.session_state["outliers_desabilitados_map"] = _formatar_mapa_desabilitados(mel_bv["outliers_desabilitados"])
+                            st.session_state["ultimo_diag_micro_exec"] = None
                             st.session_state["calculo_salvo_drive"] = False
                             st.rerun()
                         else:
@@ -11733,6 +12890,19 @@ elif st.session_state["etapa"] == 5:
                     "🔴 <b>Vermelho:</b> abaixo de 10% ou abaixo do mínimo da ABNT NBR 14.653-2 (Anexo A, item A.2.1).",
                 )
                 st.dataframe(_estilizar_tabela_micro_st(df_micro_idx_e5), use_container_width=True, hide_index=True)
+
+            # Auditoria transparente: Base Original vs. Modelo Final (explica se dados nível 6 foram podados ou excluídos!)
+            aud_niveis_e5 = _auditar_niveis_base_vs_modelo(
+                df_base_e5_hab, st.session_state["ultimo_df_trab"], res["vars_ativas"], av_sub=av_vals_map
+            )
+            if aud_niveis_e5:
+                with st.expander("🔎 Auditoria: Base Original vs. Modelo Final (por que algum nível diminuiu ou foi excluído)", expanded=any(x["Desabilitados"] > 0 for x in aud_niveis_e5)):
+                    df_aud_nv = pd.DataFrame(aud_niveis_e5).drop(columns=["_var", "_nivel", "_eh_av"], errors="ignore")
+                    st.dataframe(df_aud_nv, use_container_width=True, hide_index=True)
+                    if diag_micro_e5 and diag_micro_e5.get("log_tentativas"):
+                        st.markdown("**Log das tentativas do saneador exaustivo:**")
+                        for lg_e5 in diag_micro_e5["log_tentativas"]:
+                            st.caption(f"• {lg_e5}")
 
             st.subheader("🚦 Significância Individual & Coeficientes")
             eq_rows = [
@@ -11792,6 +12962,7 @@ elif st.session_state["etapa"] == 5:
                     st.session_state["ultimo_resultado"] = _construir_resultado_sisren(df_base=df_full_re, vars_x=res["vars_ativas"], col_y=st.session_state["ultimo_col_y"], avaliando=st.session_state["av_valores_vars"], modo=modo_sw, sig_limite=9.9)
                     st.session_state["ultimo_df_trab"] = df_full_re.copy()
                     st.session_state["outliers_desabilitados_map"] = {}
+                    st.session_state["ultimo_diag_micro_exec"] = None
                     st.session_state["calculo_salvo_drive"] = False
                     st.rerun()
 
