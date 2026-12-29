@@ -143,6 +143,9 @@ COLUNAS_ID_SISREN = ["Endereço", "Complemento", "Bairro", "Informante", "Telefo
 PASTA_DRIVE_PADRAO = "AvaliaPro_Bases"
 PASTA_CALCULOS_LAUDOS = "Calculos_Laudos"
 PASTA_BASES_MESCLADAS = "_Bases_Mescladas"
+PASTA_FERRAMENTAS_DRIVE = "_Ferramentas"
+SUBPASTA_KML_IBGE = "KML_IBGE"
+SUBPASTA_PGV = "PGV"
 ARQ_TABELA_SETOR_DRIVE = "Tabela_Setor_Urbano_Bairros.xlsx"
 
 ESCALA_SETOR_URBANO_CRITERIOS = {
@@ -305,21 +308,21 @@ SINONIMOS_PLANILHA_MAE = {
     "Telefone": ["telefone", "fone", "contato", "whatsapp", "celular"],
     "Link_Anuncio": ["link_anuncio", "link", "url", "site"],
     "Tipologia": ["tipologia", "tipo_imovel", "tipo imóvel", "tipo"],
-    "Data_Coleta": ["data_coleta", "data", "data_pesquisa", "mes_ano"],
+    "Data_Coleta": ["data_coleta", "data_laudo", "data_vistoria", "data da vistoria", "data do laudo", "data", "data_pesquisa", "mes_ano"],
     "Latitude": ["latitude", "lat"],
     "Longitude": ["longitude", "lon", "lng", "long"],
     "Setor Urbano": ["setor urbano", "setor_urbano", "setor urb", "setor", "localizacao_setor"],
-    "Renda Censitária (IBGE)": ["renda censitária (ibge)", "renda censitaria", "renda cens", "renda ibge", "renda_media", "renda"],
-    "PGV Prefeitura": ["pgv prefeitura", "pgv", "valor venal", "planta generica"],
+    "Renda Censitária (IBGE)": ["renda censitária (ibge)", "renda_ibge", "renda_censitaria", "renda censitaria", "renda cens", "renda ibge", "renda_media", "renda do setor", "renda"],
+    "PGV Prefeitura": ["pgv prefeitura", "pgv_prefeitura", "pgv", "valor venal", "planta generica"],
     "Distância ao Polo (m)": ["distância ao polo (m)", "distancia ao polo", "dist_polo", "distancia polo"],
-    "Localização / Vocação": ["localização / vocação", "localizacao", "localização", "vocacao", "vocação"],
-    "Infraestrutura Urbana": ["infraestrutura urbana", "infraestrutura", "infra urbana"],
+    "Localização / Vocação": ["localização / vocação", "localizacao_vocacao", "localizacao", "localização", "vocacao", "vocação"],
+    "Infraestrutura Urbana": ["infraestrutura urbana", "infraestrutura_urbana", "infraestrutura", "infra urbana"],
     "Área Privativa (m²)": ["área privativa (m²)", "area privativa", "área privativa", "area priv", "area_privativa", "area util", "área útil"],
     "Área Total (m²)": ["área total (m²)", "area total", "área total", "area_total", "area construida", "área construída", "area_construida", "area"],
     "Área Terreno (m²)": ["área terreno (m²)", "area terreno", "área terreno", "area de te", "area de terreno", "area_terreno", "area lote", "área do terreno", "terreno"],
-    "Testada / Frente (m)": ["testada / frente (m)", "testada", "frente", "frente (m)"],
+    "Testada / Frente (m)": ["testada / frente (m)", "testada_frente", "testada", "frente", "frente (m)"],
     "Topografia": ["topografia", "relevo", "perfil terreno"],
-    "Situação na Quadra": ["situação na quadra", "situacao na quadra", "esquina", "situacao quadra"],
+    "Situação na Quadra": ["situação na quadra", "situacao_quadra", "situacao na quadra", "esquina", "situacao quadra"],
     "Relação Terreno/Construção": ["relação terreno/construção", "relacao terreno/construcao", "relacao terreno/construca", "relacao te", "relacao_terreno", "terreno/construcao", "terreno/construca", "indice terreno"],
     "Padrão de Acabamento": ["padrão de acabamento", "padrao de acabamento", "padrao acabamento", "padrão acabamento", "padrao ac", "padrao_acabamento", "padrao", "padrão", "acabamento"],
     "Estado de Conservação": ["estado de conservação", "estado de conservacao", "estado conservacao", "estado conservação", "estado co", "estado_conservacao", "conservacao", "conservação", "foc"],
@@ -346,10 +349,10 @@ SINONIMOS_PLANILHA_MAE = {
     "Itens de Lazer / Condomínio": ["itens de lazer / condominio", "itens_lazer", "descricao lazer", "equipamentos condominio"],
     "Infra Lazer": ["infra lazer", "infra_lazer", "lazer", "area de lazer", "área de lazer"],
     "Piscina / Área Gourmet": ["piscina / área gourmet", "piscina", "area gourmet", "área gourmet"],
-    "Posição Solar / Vista": ["posição solar / vista", "posicao solar", "vista", "insolacao", "insolação"],
+    "Posição Solar / Vista": ["posição solar / vista", "posicao_solar", "posicao solar", "insolacao", "insolação", "vista", "orientacao solar"],
     "Condomínio (R$/mês)": ["condomínio (r$/mês)", "condominio", "condomínio", "valor condominio"],
     "IPTU Anual (R$)": ["iptu anual (r$)", "iptu", "valor iptu"],
-    "Oferta/Transação": ["oferta/transação", "oferta/transacao", "tipo dado", "natureza", "evento", "transacao", "oferta"],
+    "Oferta/Transação": ["oferta/transação", "oferta/transacao", "oferta_transacao", "tipo dado", "natureza", "evento", "transacao", "oferta"],
     "Valor Total (R$)": ["valor total (r$)", "valor total", "valor_total", "preco", "preço", "valor"],
     "Valor Unitário (R$/m²)": ["valor unitário (r$/m²)", "valor unitario", "valor unit", "valor_unitario", "vu", "r$/m2", "r$/m²"],
     "Origem_Dado": ["origem_dado", "origem", "origem dado"],
@@ -923,8 +926,15 @@ def padronizar_para_planilha_mae(df_in, cidade_default="", tipologia_default="",
 
     rev_sorted = sorted(rev_map.items(), key=lambda kv: len(kv[0]), reverse=True)
     extras = []
+    _ignorar_aux = {
+        "regiao", "padrao_texto_laudo", "conservacao_texto_laudo",
+        "valor_compra_venda", "valor_financiado", "ano_construcao",
+        "relacao_terreno_construcao_aux", "renda_ibge_kml",
+    }
     for col_orig in df.columns:
         cn = _norm_colname(col_orig)
+        if cn in _ignorar_aux:
+            continue
         canon = rev_map.get(cn)
         if canon is None:
             # Substring controlada priorizando correspondência mais longa (evita 'estado' capturar 'estado conservacao')
@@ -978,6 +988,18 @@ def padronizar_para_planilha_mae(df_in, cidade_default="", tipologia_default="",
     soma_cd = np.where(v_cob.notna() | v_des.notna(), v_cob.fillna(0) + v_des.fillna(0), np.nan)
     soma_lp = np.where(v_liv.notna() | v_pre.notna(), v_liv.fillna(0) + v_pre.fillna(0), np.nan)
     df_out["Total Geral de Vagas"] = v_tot_g.fillna(pd.Series(soma_cd, index=df_out.index)).fillna(pd.Series(soma_lp, index=df_out.index))
+    v_tot_f = pd.to_numeric(df_out["Total Geral de Vagas"], errors="coerce")
+    for c_vg_sub in ("Vagas Cobertas", "Vagas Descobertas", "Vagas Livres", "Vagas Presas"):
+        s_vg = pd.to_numeric(df_out[c_vg_sub], errors="coerce")
+        df_out[c_vg_sub] = s_vg.where(~((v_tot_f == 0) & s_vg.isna()), 0.0)
+    v_cob_f = pd.to_numeric(df_out["Vagas Cobertas"], errors="coerce")
+    v_des_f = pd.to_numeric(df_out["Vagas Descobertas"], errors="coerce")
+    v_liv_f = pd.to_numeric(df_out["Vagas Livres"], errors="coerce")
+    v_pre_f = pd.to_numeric(df_out["Vagas Presas"], errors="coerce")
+    df_out["Vagas Descobertas"] = v_des_f.where(~(v_tot_f.notna() & v_cob_f.notna() & v_des_f.isna() & (v_tot_f >= v_cob_f)), (v_tot_f - v_cob_f).clip(lower=0))
+    df_out["Vagas Cobertas"] = v_cob_f.where(~(v_tot_f.notna() & v_des_f.notna() & v_cob_f.isna() & (v_tot_f >= v_des_f)), (v_tot_f - v_des_f).clip(lower=0))
+    df_out["Vagas Presas"] = v_pre_f.where(~(v_tot_f.notna() & v_liv_f.notna() & v_pre_f.isna() & (v_tot_f >= v_liv_f)), (v_tot_f - v_liv_f).clip(lower=0))
+    df_out["Vagas Livres"] = v_liv_f.where(~(v_tot_f.notna() & v_pre_f.notna() & v_liv_f.isna() & (v_tot_f >= v_pre_f)), (v_tot_f - v_pre_f).clip(lower=0))
 
     ar_terr = pd.to_numeric(df_out["Área Terreno (m²)"], errors="coerce")
     ar_const = pd.to_numeric(df_out["Área Total (m²)"], errors="coerce").fillna(pd.to_numeric(df_out["Área Privativa (m²)"], errors="coerce"))
@@ -2183,7 +2205,12 @@ def ler_planilha_mae(file_or_bytes, sheet_name=None):
         df[col_vu] = _normalizar_num_ptbr(df[col_vu])
 
     if col_vu:
-        df = df[df[col_vu].notna()].reset_index(drop=True)
+        if "Habilitado" in df.columns and "Endereço" in df.columns:
+            # Em Planilha-Mãe já padronizada, preserva linhas com Endereço preenchido (VU vazio fica em vermelho)
+            tem_end_m = df["Endereço"].fillna("").astype(str).str.strip().str.lower().isin(["", "nan", "none"]) == False
+            df = df[df[col_vu].notna() | tem_end_m].reset_index(drop=True)
+        else:
+            df = df[df[col_vu].notna()].reset_index(drop=True)
     df = padronizar_para_planilha_mae(df)
     df.attrs["vars_desabilitadas_ast"] = sorted(set(vars_desab_ast))
     return df, xls.sheet_names, aba
@@ -2557,6 +2584,195 @@ def _extrair_texto_pdf_completo(pdf_bytes, max_chars=35000):
         return ""
 
 
+def _dms_para_decimal(graus, minutos, segundos, hemi):
+    """Converte coordenadas DMS (ex.: 19°28'12,4\"S) para graus decimais."""
+    try:
+        dec = abs(float(graus)) + float(minutos) / 60.0 + float(segundos) / 3600.0
+        if str(hemi or "").upper().strip() in ("S", "W", "O"):
+            dec = -dec
+        return round(dec, 6)
+    except Exception:
+        return None
+
+
+def _extrair_lat_lon_texto(txt):
+    """Extrai (lat, lon) válidos no Brasil a partir do texto do laudo (decimal, vírgula ou DMS)."""
+    if not txt:
+        return None, None
+
+    def _br_ok(la, lo):
+        return la is not None and lo is not None and (-34.5 <= la <= 6.0) and (-74.5 <= lo <= -34.0)
+
+    # 1) Formato DMS (ex.: 19°28'12,4"S  42°32'10,2"O ou W)
+    m_dms = re.findall(
+        r"(\d{1,2})\s*[°º]\s*(\d{1,2})\s*['’′]\s*(\d{1,2}(?:[.,]\d+)?)\s*[\"”″]?\s*([NSLOEWnsloew])",
+        txt,
+    )
+    if len(m_dms) >= 2:
+        lat_d, lon_d = None, None
+        for g, mn, sg, hm in m_dms:
+            sg_f = float(sg.replace(",", "."))
+            val = _dms_para_decimal(g, mn, sg_f, hm)
+            hu = hm.upper()
+            if hu in ("N", "S") and lat_d is None:
+                lat_d = val
+            elif hu in ("W", "O", "E", "L") and lon_d is None:
+                lon_d = -abs(val) if hu in ("W", "O") else val
+        if _br_ok(lat_d, lon_d):
+            return lat_d, lon_d
+
+    # 2) Rótulos explícitos Latitude / Longitude (suporta vírgula ou ponto e sinal N/S/O/W)
+    m_la = re.search(
+        r"(?:latitude|lat\.?)\s*(?:\([SNsn]\))?\s*[:=\-]?\s*(-?\d{1,2}[.,]\d{3,8})\s*([SNsn])?",
+        txt,
+        flags=re.IGNORECASE,
+    )
+    m_lo = re.search(
+        r"(?:longitude|long\.?|lon\.?|lng\.?)\s*(?:\([WWOEwooe]\))?\s*[:=\-]?\s*(-?\d{1,2}[.,]\d{3,8})\s*([WOEwoe])?",
+        txt,
+        flags=re.IGNORECASE,
+    )
+    if m_la and m_lo:
+        try:
+            la = float(m_la.group(1).replace(",", "."))
+            lo = float(m_lo.group(1).replace(",", "."))
+            if (m_la.group(2) or "").upper() == "S" or la > 5.5:
+                la = -abs(la)
+            if (m_lo.group(2) or "").upper() in ("W", "O") or (lo > 0 and lo <= 74.5):
+                lo = -abs(lo)
+            if _br_ok(la, lo):
+                return round(la, 6), round(lo, 6)
+        except Exception:
+            pass
+
+    # 3) Par de coordenadas juntas (ex.: Coordenadas: -19,470123 / -42,536789 ou @-19.4701,-42.5367)
+    m_par = re.search(
+        r"(?:coord(?:enadas?)?(?:\s+geogr[áa]ficas?)?|geo(?:localiza[çc][ãa]o)?|gps|@)\s*[:=\-]?\s*(-\d{1,2}[.,]\d{3,8})\s*[,;/\s]+\s*(-\d{1,2}[.,]\d{3,8})",
+        txt,
+        flags=re.IGNORECASE,
+    )
+    if m_par:
+        try:
+            la = float(m_par.group(1).replace(",", "."))
+            lo = float(m_par.group(2).replace(",", "."))
+            if _br_ok(la, lo):
+                return round(la, 6), round(lo, 6)
+        except Exception:
+            pass
+
+    return None, None
+
+
+def _mapear_qualidade_1_5(texto):
+    """Mapeia termos textuais de Localização/Infraestrutura para escala 1–5."""
+    t = unicodedata.normalize("NFKD", str(texto or "")).encode("ascii", "ignore").decode("ascii").lower().strip()
+    if not t:
+        return None
+    m_n = re.search(r"\b([1-5])\b", t)
+    if m_n:
+        return int(m_n.group(1))
+    if any(k in t for k in ("otim", "excelent", "nobre", "alto padrao", "privilegiad")):
+        return 5
+    if any(k in t for k in ("muito boa", "medio alto", "medio-alto", "acima da media")):
+        return 4
+    if any(k in t for k in ("boa", "bom", "media", "normal", "regular", "satisfatori", "consolidada", "completa")):
+        return 3
+    if any(k in t for k in ("basica", "parcial", "deficiente", "medio baixo", "medio-baixo")):
+        return 2
+    if any(k in t for k in ("precaria", "ruim", "inexistente", "baixa")):
+        return 1
+    return None
+
+
+def aplicar_regras_zero_ausencia(dados_dict, txt_pdf=""):
+    """
+    Quando o imóvel confirmadamente não possui o item (ex.: sem suíte, sem varanda, sem elevador,
+    sem vaga presa/descoberta, imóvel novo), preenche numeral `0` em vez de deixar vazio.
+    NÃO inventa `0` para taxas/campos desconhecidos (ex.: Condomínio em Apto, Renda IBGE, IPTU).
+    """
+    d = dict(dados_dict) if isinstance(dados_dict, dict) else {}
+    txt_low = unicodedata.normalize("NFKD", str(txt_pdf or "")).encode("ascii", "ignore").decode("ascii").lower()
+
+    def _eh_vazio(v):
+        if v is None:
+            return True
+        if isinstance(v, float) and math.isnan(v):
+            return True
+        return str(v).strip().lower() in ("", "nan", "none", "null", "n/d")
+
+    # 1) Suítes -> 0 quando negado ou quando dormitórios/banheiros foram descritos sem suíte
+    if _eh_vazio(d.get("suites")):
+        if re.search(r"\b(?:sem\s+suites?|nao\s+possui\s+suites?|0\s+suites?|nenhuma\s+suite|suites?\s*[:\-]\s*(?:nao|nenhuma|-|0))\b", txt_low):
+            d["suites"] = 0
+        elif (not _eh_vazio(d.get("dormitorios"))) or (not _eh_vazio(d.get("banheiros"))):
+            if not re.search(r"\b[1-9]\s*suites?\b|\bsuites?\s*[:\-]\s*[1-9]\b", txt_low):
+                d["suites"] = 0
+
+    # 2) Vagas -> 0 quando negado, total == 0, ou complemento exato
+    if _eh_vazio(d.get("vagas")):
+        if re.search(r"\b(?:sem\s+vagas?(?:\s+de\s+garagem)?|sem\s+garagem|nao\s+possui\s+(?:vaga|garagem)|0\s+vagas?|vagas?\s*[:\-]\s*(?:nao|0|-))\b", txt_low):
+            d["vagas"] = 0
+
+    v_tot = _parse_float_seguro(d.get("vagas"))
+    if v_tot is not None and int(round(v_tot)) == 0:
+        for k_vs in ("vagas_cobertas", "vagas_descobertas", "vagas_livres", "vagas_presas"):
+            if _eh_vazio(d.get(k_vs)):
+                d[k_vs] = 0
+    elif v_tot is not None and v_tot > 0:
+        vt_i = int(round(v_tot))
+        vc = _parse_float_seguro(d.get("vagas_cobertas"))
+        vd = _parse_float_seguro(d.get("vagas_descobertas"))
+        vl = _parse_float_seguro(d.get("vagas_livres"))
+        vp = _parse_float_seguro(d.get("vagas_presas"))
+        if vc is not None and _eh_vazio(d.get("vagas_descobertas")) and int(round(vc)) <= vt_i:
+            d["vagas_descobertas"] = max(0, vt_i - int(round(vc)))
+        elif vd is not None and _eh_vazio(d.get("vagas_cobertas")) and int(round(vd)) <= vt_i:
+            d["vagas_cobertas"] = max(0, vt_i - int(round(vd)))
+        if vl is not None and _eh_vazio(d.get("vagas_presas")) and int(round(vl)) <= vt_i:
+            d["vagas_presas"] = max(0, vt_i - int(round(vl)))
+        elif vp is not None and _eh_vazio(d.get("vagas_livres")) and int(round(vp)) <= vt_i:
+            d["vagas_livres"] = max(0, vt_i - int(round(vp)))
+
+    # 3) Varanda / Elevador / Piscina / Lazer / Idade Aparente
+    if _eh_vazio(d.get("varanda")):
+        if re.search(r"\b(?:sem\s+varanda|nao\s+possui\s+varanda|varanda\s*[:\-]\s*(?:nao|0|-))\b", txt_low):
+            d["varanda"] = 0
+    if _eh_vazio(d.get("elevador")):
+        if re.search(r"\b(?:sem\s+elevador|nao\s+possui\s+elevador|elevador\s*[:\-]\s*(?:nao|0|inexistente))\b", txt_low):
+            d["elevador"] = 0
+        elif re.search(r"\b(?:com\s+elevador|possui\s+elevador|elevador\s*[:\-]\s*(?:sim|1)|elevadores?\s*[:\-]?\s*[1-9])\b", txt_low):
+            d["elevador"] = 1
+    if _eh_vazio(d.get("piscina_gourmet")):
+        if re.search(r"\b(?:sem\s+(?:piscina|area\s+gourmet|lazer)|nao\s+possui\s+(?:piscina|area\s+gourmet|lazer))\b", txt_low):
+            d["piscina_gourmet"] = 0
+        elif re.search(r"\b(?:piscina|area\s+gourmet|espaco\s+gourmet|churrasqueira\s+gourmet)\b", txt_low):
+            d["piscina_gourmet"] = 1
+    if _eh_vazio(d.get("infra_lazer")):
+        if re.search(r"\b(?:sem\s+(?:area\s+de\s+)?lazer|nao\s+possui\s+(?:area\s+de\s+)?lazer|lazer\s*[:\-]\s*(?:nao|inexistente|sem))\b", txt_low):
+            d["infra_lazer"] = 1
+    if _eh_vazio(d.get("idade_aparente")):
+        if re.search(r"\b(?:imovel\s+novo|a\s+estrear|recem\s+construid[oa]|em\s+construcao|idade\s+0)\b", txt_low):
+            d["idade_aparente"] = 0
+
+    # 4) Casa isolada (não condomínio): Andar=0, Elevador=0, Condomínio=0
+    tip_c = _canon_tipologia(d.get("tipologia")) if not _eh_vazio(d.get("tipologia")) else ""
+    te_low = str(d.get("tipo_empreendimento") or "").lower()
+    if tip_c == "Casa" and (not d.get("empreendimento")) and ("condom" not in te_low):
+        if _eh_vazio(d.get("andar")):
+            d["andar"] = 0
+        if _eh_vazio(d.get("elevador")):
+            d["elevador"] = 0
+        if _eh_vazio(d.get("condominio")):
+            d["condominio"] = 0.0
+
+    # 5) Em Apto com Condomínio == 0 vindo sem texto explícito de isenção -> None (célula vermelha!)
+    if tip_c == "Apto" and _parse_float_seguro(d.get("condominio")) == 0.0:
+        if not re.search(r"\b(?:condominio\s*[:\-]?\s*(?:r\$\s*)?0(?:[.,]00)?|isento\s+de\s+condominio|sem\s+condominio)\b", txt_low):
+            d["condominio"] = None
+
+    return d
+
+
 def _extrair_campos_deterministico_laudo(txt_pdf):
     """
     Parser determinístico de campos explicitamente descritos no texto do laudo CAIXA / SIOPI / ABNT.
@@ -2569,7 +2785,7 @@ def _extrair_campos_deterministico_laudo(txt_pdf):
     linhas_limpas = [re.sub(r"[ \t]+", " ", ln).strip() for ln in txt_pdf.splitlines()]
     txt = "\n".join(linhas_limpas)
 
-    # 1) TIPOLOGIA explícita no texto
+    # 1) TIPOLOGIA
     padroes_tip = [
         r"(?:tipologia|tipo\s+do\s+im[oó]vel|tipo\s+de\s+im[oó]vel|esp[eé]cie\s+do\s+im[oó]vel|natureza\s+do\s+im[oó]vel|subtipo)\s*[:\-]?\s*([^\n;|]{2,55})",
         r"(?:unidade\s+avalianda|im[oó]vel\s+avaliando)\s*[:\-]?\s*([^\n;|]{2,60})",
@@ -2591,7 +2807,47 @@ def _extrair_campos_deterministico_laudo(txt_pdf):
                 out["tipologia"] = "Comercial"
                 break
 
-    # 2) ÁREA PRIVATIVA / CONSTRUÍDA / PRINCIPAL (captura decimais exatos como 113,31)
+    # 2) DATA DO LAUDO / VISTORIA / COLETA
+    m_dt = re.search(
+        r"(?:data\s+(?:da\s+|do\s+)?(?:vistoria|laudo|emiss[ãa]o|refer[êe]ncia|avalia[çc][ãa]o|base)|vistoria\s+realizada\s+em|emitido\s+em)\s*[:\-]?\s*(\d{2}[/\.\-]\d{2}[/\.\-]\d{4}|\d{2}/\d{4})",
+        txt,
+        flags=re.IGNORECASE,
+    )
+    if m_dt:
+        out["data_coleta"] = m_dt.group(1).replace(".", "/").replace("-", "/")
+
+    # 3) GEOLOCALIZAÇÃO (LATITUDE / LONGITUDE — Decimal ou DMS)
+    la_ext, lo_ext = _extrair_lat_lon_texto(txt)
+    if la_ext is not None and lo_ext is not None:
+        out["latitude"] = la_ext
+        out["longitude"] = lo_ext
+
+    # 4) RENDA CENSITÁRIA (IBGE) & PGV & SETOR URBANO
+    m_rnd = re.search(
+        r"(?:renda\s+(?:censit[áa]ria(?:\s+ibge)?|ibge|m[ée]dia(?:\s+mensal|\s+do\s+setor|\s+ibge)?|nominal\s+m[ée]dia(?:\s+ibge)?|do\s+setor(?:\s+ibge)?)|rendimento\s+m[ée]dio(?:\s+mensal)?(?:\s+ibge)?)\s*(?:\([^)]{0,25}\))?\s*[:\-]?\s*(?:R\$\s*)?(\d{1,3}(?:\.\d{3})*[.,]\d{2}|\d{3,5})",
+        txt,
+        flags=re.IGNORECASE,
+    )
+    if m_rnd:
+        v_r = _parse_float_seguro(m_rnd.group(1))
+        if v_r is not None and 300.0 <= v_r <= 80000.0:
+            out["renda_ibge"] = round(v_r, 2)
+
+    m_pgv = re.search(
+        r"(?:pgv(?:\s+prefeitura|\s+municipal)?|valor\s+venal(?:\s+de\s+refer[êe]ncia|\s+iptu)?)\s*(?:\([^)]{0,20}\))?\s*[:\-]?\s*(?:R\$\s*)?(\d{1,3}(?:\.\d{3})*(?:[.,]\d{2})?)",
+        txt,
+        flags=re.IGNORECASE,
+    )
+    if m_pgv:
+        v_p = _parse_float_seguro(m_pgv.group(1))
+        if v_p is not None and v_p >= 100.0:
+            out["pgv_prefeitura"] = round(v_p, 2)
+
+    m_set = re.search(r"setor\s+urbano\s*[:\-]?\s*([1-5])\b", txt, flags=re.IGNORECASE)
+    if m_set:
+        out["setor_urbano"] = int(m_set.group(1))
+
+    # 5) ÁREA PRIVATIVA / CONSTRUÍDA / PRINCIPAL (captura decimais exatos como 113,31)
     padroes_area_priv = [
         r"(?:[áa]rea\s+privativa(?:\s+principal|\s+real|\s+coberta|\s+total)?)\s*(?:\(m[²2]\))?\s*[:\-]?\s*(\d{1,4}(?:\.\d{3})?[.,]\d{1,2}|\d{2,4})\s*(?:m[²2])?",
         r"(?:[áa]rea\s+(?:constru[ií]da|edificada|principal|averbada|util|[úu]til)(?:\s+total)?)\s*(?:\(m[²2]\))?\s*[:\-]?\s*(\d{1,4}(?:\.\d{3})?[.,]\d{1,2}|\d{2,4})\s*(?:m[²2])?",
@@ -2606,7 +2862,7 @@ def _extrair_campos_deterministico_laudo(txt_pdf):
                 out["area_total"] = round(v_a, 2)
                 break
 
-    # 3) ÁREA DO TERRENO
+    # 6) ÁREA DO TERRENO
     padroes_terr = [
         r"(?:[áa]rea\s+(?:do\s+)?(?:terreno|lote)(?:\s+total)?)\s*(?:\(m[²2]\))?\s*[:\-]?\s*(\d{1,5}(?:\.\d{3})?[.,]\d{1,2}|\d{2,5})\s*(?:m[²2])?",
     ]
@@ -2618,7 +2874,7 @@ def _extrair_campos_deterministico_laudo(txt_pdf):
                 out["area_terreno"] = round(v_t, 2)
                 break
 
-    # 4) PADRÃO DE ACABAMENTO literal
+    # 7) PADRÃO DE ACABAMENTO literal
     padroes_pad = [
         r"(?:padr[ãa]o\s+(?:de\s+)?(?:acabamento|construtivo|da\s+constru[çc][ãa]o|da\s+edifica[çc][ãa]o))\s*[:\-]?\s*([^\n;|]{2,35})",
         r"(?:acabamento\s+padr[ãa]o)\s*[:\-]?\s*([^\n;|]{2,35})",
@@ -2632,7 +2888,7 @@ def _extrair_campos_deterministico_laudo(txt_pdf):
                 out["padrao_texto_laudo"] = m.group(1).strip()
                 break
 
-    # 5) ESTADO DE CONSERVAÇÃO literal
+    # 8) ESTADO DE CONSERVAÇÃO literal
     padroes_cons = [
         r"(?:estado\s+(?:de\s+)?conserva[çc][ãa]o(?:\s+da\s+unidade|\s+geral)?)\s*[:\-]?\s*([^\n;|]{2,40})",
         r"(?:conserva[çc][ãa]o)\s*[:\-]\s*([^\n;|]{2,35})",
@@ -2646,33 +2902,52 @@ def _extrair_campos_deterministico_laudo(txt_pdf):
                 out["conservacao_texto_laudo"] = m.group(1).strip()
                 break
 
-    # 6) IDADE APARENTE
-    m_id = re.search(r"(?:idade\s+(?:aparente|real|estimada))\s*[:\-]?\s*(\d{1,2})\s*(?:anos?)?", txt, flags=re.IGNORECASE)
+    # 9) IDADE APARENTE (suporta 'Idade Aparente (anos): 12', 'Ano de Construção: 2016', etc.)
+    m_id = re.search(
+        r"(?:idade\s+(?:aparente|real|estimada)(?:\s*/\s*(?:aparente|real))?)\s*(?:\(\s*anos?\s*\))?\s*[:\-]?\s*(\d{1,3})\s*(?:anos?)?",
+        txt,
+        flags=re.IGNORECASE,
+    )
+    if not m_id:
+        m_id = re.search(r"\bidade\s*[:\-]\s*(\d{1,3})\s*(?:anos?)?\b", txt, flags=re.IGNORECASE)
     if m_id:
         v_id = _parse_float_seguro(m_id.group(1))
-        if v_id is not None and 0 <= v_id <= 99:
+        if v_id is not None and 0 <= v_id <= 120:
             out["idade_aparente"] = int(round(v_id))
+    else:
+        m_ano = re.search(r"ano\s+(?:de\s+)?constru[çc][ãa]o\s*[:\-]?\s*((?:19|20)\d{2})\b", txt, flags=re.IGNORECASE)
+        if m_ano:
+            ano_c = int(m_ano.group(1))
+            ano_ref = 2026
+            if out.get("data_coleta"):
+                m_ar = re.search(r"(20\d{2}|19\d{2})", out["data_coleta"])
+                if m_ar:
+                    ano_ref = int(m_ar.group(1))
+            if 1900 <= ano_c <= ano_ref:
+                out["idade_aparente"] = max(0, ano_ref - ano_c)
 
-    # 7) QUARTOS, SUÍTES, BANHEIROS
-    m_q = re.search(r"(?:dormit[óo]rios?|quartos?)\s*[:\-]?\s*(\d{1,2})\b", txt, flags=re.IGNORECASE)
+    # 10) QUARTOS, SUÍTES (inclui 0 / sem suíte!), BANHEIROS
+    m_q = re.search(r"(?:dormit[óo]rios?|quartos?)\s*(?:\([^)]{0,15}\))?\s*[:\-]?\s*(\d{1,2})\b", txt, flags=re.IGNORECASE)
     if not m_q:
         m_q = re.search(r"\b(\d{1,2})\s*(?:dormit[óo]rios?|quartos?)\b", txt, flags=re.IGNORECASE)
     if m_q:
         out["dormitorios"] = int(m_q.group(1))
 
-    m_su = re.search(r"(?:su[ií]tes?)\s*[:\-]?\s*(\d{1,2})\b", txt, flags=re.IGNORECASE)
+    m_su = re.search(r"(?:su[ií]tes?)\s*(?:\([^)]{0,15}\))?\s*[:\-]?\s*(\d{1,2})\b", txt, flags=re.IGNORECASE)
     if not m_su:
         m_su = re.search(r"\b(\d{1,2})\s*su[ií]tes?\b", txt, flags=re.IGNORECASE)
     if m_su:
         out["suites"] = int(m_su.group(1))
+    elif re.search(r"\b(?:sem\s+su[ií]tes?|n[ãa]o\s+possui\s+su[ií]tes?|su[ií]tes?\s*[:\-]\s*(?:n[ãa]o|nenhuma|-))\b", txt, flags=re.IGNORECASE):
+        out["suites"] = 0
 
-    m_bh = re.search(r"(?:banheiros?(?:\s+sociais?)?|bwc|wc)\s*[:\-]?\s*(\d{1,2})\b", txt, flags=re.IGNORECASE)
+    m_bh = re.search(r"(?:banheiros?(?:\s+sociais?)?|bwc|wc)\s*(?:\([^)]{0,15}\))?\s*[:\-]?\s*(\d{1,2})\b", txt, flags=re.IGNORECASE)
     if not m_bh:
         m_bh = re.search(r"\b(\d{1,2})\s*(?:banheiros?|bwc)\b", txt, flags=re.IGNORECASE)
     if m_bh:
         out["banheiros"] = int(m_bh.group(1))
 
-    # 8) VAGAS (Total, Cobertas, Descobertas, Livres, Presas)
+    # 11) VAGAS
     m_vc = re.search(r"(?:vagas?\s+cobertas?)\s*[:\-]?\s*(\d{1,2})\b|\b(\d{1,2})\s*vagas?\s+cobertas?\b", txt, flags=re.IGNORECASE)
     if m_vc:
         out["vagas_cobertas"] = int(m_vc.group(1) or m_vc.group(2))
@@ -2689,7 +2964,47 @@ def _extrair_campos_deterministico_laudo(txt_pdf):
     if m_vt:
         out["vagas"] = int(m_vt.group(1) or m_vt.group(2))
 
-    # 9) CEP & Empreendimento
+    # 12) PAVIMENTOS, ANDAR, BLOCOS, UNIDADES, CONDOMÍNIO, IPTU, PORTARIA, POSIÇÃO SOLAR, LOCALIZAÇÃO, INFRA
+    m_pav = re.search(r"(?:n[º°o]?\s*(?:de\s+)?pavimentos?|quantidade\s+de\s+pavimentos?)\s*[:\-]?\s*(\d{1,3})\b", txt, flags=re.IGNORECASE)
+    if m_pav:
+        out["pavimentos"] = int(m_pav.group(1))
+    m_and = re.search(r"(?:andar(?:\s+da\s+unidade)?|pavimento\s+da\s+unidade)\s*[:\-]?\s*(\d{1,2})\b", txt, flags=re.IGNORECASE)
+    if m_and:
+        out["andar"] = int(m_and.group(1))
+    m_bl = re.search(r"(?:qtd\.?|n[º°o]?|quantidade)?\s*(?:de\s+)?(?:blocos|torres)\s*[:\-]?\s*(\d{1,3})\b", txt, flags=re.IGNORECASE)
+    if m_bl:
+        out["qtd_blocos"] = int(m_bl.group(1))
+    m_tu = re.search(r"(?:total\s+de\s+unidades|n[º°o]?\s*(?:de\s+)?unidades(?:\s+do\s+empreendimento|\s+habitacionais)?)\s*[:\-]?\s*(\d{1,4})\b", txt, flags=re.IGNORECASE)
+    if m_tu:
+        out["total_unidades"] = int(m_tu.group(1))
+    m_cond = re.search(r"(?:valor\s+(?:do\s+)?)?(?:taxa\s+de\s+)?condom[ií]nio\s*(?:\([^)]{0,20}\))?\s*[:\-]?\s*(?:R\$\s*)?(\d{1,3}(?:\.\d{3})*[.,]\d{2})", txt, flags=re.IGNORECASE)
+    if m_cond:
+        vc_f = _parse_float_seguro(m_cond.group(1))
+        if vc_f is not None and 0 < vc_f <= 25000:
+            out["condominio"] = round(vc_f, 2)
+    m_iptu = re.search(r"(?:valor\s+(?:do\s+)?)?iptu(?:\s+anual)?\s*(?:\([^)]{0,20}\))?\s*[:\-]?\s*(?:R\$\s*)?(\d{1,3}(?:\.\d{3})*[.,]\d{2})", txt, flags=re.IGNORECASE)
+    if m_iptu:
+        vi_f = _parse_float_seguro(m_iptu.group(1))
+        if vi_f is not None and vi_f > 0:
+            out["iptu"] = round(vi_f, 2)
+    m_port = re.search(r"(?:portaria|seguran[çc]a(?:\s+do\s+condom[ií]nio)?)\s*[:\-]\s*([^\n;|]{3,45})", txt, flags=re.IGNORECASE)
+    if m_port:
+        out["portaria_seguranca"] = m_port.group(1).strip()
+    m_ps = re.search(r"(?:posi[çc][ãa]o\s+solar|orienta[çc][ãa]o\s+solar|insola[çc][ãa]o|face)\s*[:\-]\s*([^\n;|]{3,35})", txt, flags=re.IGNORECASE)
+    if m_ps:
+        out["posicao_solar"] = m_ps.group(1).strip()
+    m_loc = re.search(r"(?:localiza[çc][ãa]o(?:\s*/\s*voca[çc][ãa]o)?)\s*[:\-]\s*([^\n;|]{3,35})", txt, flags=re.IGNORECASE)
+    if m_loc:
+        lc_v = _mapear_qualidade_1_5(m_loc.group(1))
+        if lc_v is not None:
+            out["localizacao_vocacao"] = lc_v
+    m_inf = re.search(r"(?:infraestrutura(?:\s+urbana)?)\s*[:\-]\s*([^\n;|]{3,35})", txt, flags=re.IGNORECASE)
+    if m_inf:
+        if_v = _mapear_qualidade_1_5(m_inf.group(1))
+        if if_v is not None:
+            out["infraestrutura_urbana"] = if_v
+
+    # 13) CEP & Empreendimento & Valores
     m_cep = re.search(r"\b(\d{5}\-\d{3})\b", txt)
     if m_cep:
         out["cep"] = m_cep.group(1)
@@ -2699,7 +3014,27 @@ def _extrair_campos_deterministico_laudo(txt_pdf):
         if not re.match(r"^(?:r\$|\d+[.,]\d+)", val_emp.lower()):
             out["empreendimento"] = val_emp
 
-    # 10) Relação Terreno/Construção
+    m_vt_rs = re.search(
+        r"(?:valor\s+(?:de\s+avalia[çc][ãa]o|global|total|de\s+mercado|adotado))\s*(?:\([^)]{0,20}\))?\s*[:\-]?\s*R\$\s*(\d{1,3}(?:\.\d{3})*[.,]\d{2})",
+        txt,
+        flags=re.IGNORECASE,
+    )
+    if m_vt_rs:
+        v_t_ok = _parse_float_seguro(m_vt_rs.group(1))
+        if v_t_ok and v_t_ok >= 10000:
+            out["valor_total"] = round(v_t_ok, 2)
+
+    m_vu_rs = re.search(
+        r"(?:valor\s+unit[áa]rio(?:\s+adotado|\s+m[ée]dio)?)\s*(?:\([^)]{0,20}\))?\s*[:\-]?\s*R\$\s*(\d{1,3}(?:\.\d{3})*[.,]\d{2})",
+        txt,
+        flags=re.IGNORECASE,
+    )
+    if m_vu_rs:
+        v_u_ok = _parse_float_seguro(m_vu_rs.group(1))
+        if v_u_ok and 100 <= v_u_ok <= 100000:
+            out["valor_unitario"] = round(v_u_ok, 2)
+
+    # 14) Relação Terreno/Construção
     if out.get("area_terreno") and out.get("area_privativa") and out["area_privativa"] > 0:
         out["relacao_terreno_construcao"] = round(out["area_terreno"] / out["area_privativa"], 4)
 
@@ -2710,32 +3045,35 @@ def extrair_dados_laudo_texto_primeiro(api_key, pdf_bytes):
     """
     Extração de alta precisão para LAUDOS RASCUNHO e LAUDOS PRONTOS em PDF:
       - Lê ESTRITAMENTE a descrição textual do laudo (NUNCA analisa fotos do PDF!);
-      - Combina parser determinístico CAIXA/SIOPI com Gemini em modo SOMENTE TEXTO;
-      - Campos escritos literalmente no laudo (ex.: 113,31 m², Padrão 'Normal' -> 4, Tipologia 'Casa')
-        têm prioridade absoluta e impedem alucinações;
-      - Só recorre à leitura visual do PDF se o documento for imagem escaneada (< 80 caracteres de texto).
+      - Extrai TODOS os campos: básicos, unidade, idade aparente, suítes (com 0 quando ausente),
+        vagas detalhadas, geolocalização (Lat/Lon decimal/DMS), Data_Coleta, Renda IBGE,
+        condomínio/empreendimento, lazer, portaria, posição solar, localização/infraestrutura e valores;
+      - Combina parser determinístico CAIXA/SIOPI com Gemini em modo SOMENTE TEXTO.
     """
     from google.genai import types
 
-    txt_pdf = _extrair_texto_pdf_completo(pdf_bytes, max_chars=30000)
+    txt_pdf = _extrair_texto_pdf_completo(pdf_bytes, max_chars=35000)
     det = _extrair_campos_deterministico_laudo(txt_pdf)
     avisos = []
     dados_ia = {}
 
     prompt_laudo_txt = f"""
 Você é um Engenheiro de Avaliações (ABNT NBR 14.653-2 / CAIXA / SIOPI).
-Extraia os dados do imóvel abaixo **ESTRITAMENTE A PARTIR DO TEXTO DO LAUDO**.
+Extraia TODOS os dados do imóvel abaixo **ESTRITAMENTE A PARTIR DO TEXTO DO LAUDO** (IGNORE fotos).
 
 REGRAS CRÍTICAS (OBRIGATÓRIAS):
-1. NUNCA chute valores genéricos (como 100 m²) nem infira por fotos. Copie os números EXATOS do texto (ex.: `113.31` para `113,31 m²`).
-2. `tipologia`: use exatamente `"Casa"`, `"Apto"`, `"Lote"` ou `"Comercial"` conforme escrito no texto do laudo.
-3. `padrao_acabamento` (Escala CAIXA 1 a 7 — siga LITERALMENTE a palavra escrita no laudo):
-   - `1` = Mínimo | `2` = Baixo | `3` = Normal/Baixo | `4` = Normal (ou Médio) | `5` = Normal/Alto | `6` = Alto | `7` = Luxo.
-   - Se o texto disser "Normal", retorne `4` (NUNCA 6).
-4. `estado_conservacao` (Escala CAIXA 1 a 6 — siga LITERALMENTE o texto do laudo):
-   - `1` = Demolição | `2` = Ruim | `3` = Reparos Importantes | `4` = Reparos Simples / Regular | `5` = Bom / Ótimo | `6` = Novo / Reformado.
-5. Extraia também TODOS os detalhes de **Vagas** (total, cobertas, descobertas, livres, presas) e **Dados do Empreendimento / Condomínio** (nome, tipo, blocos/torres, total de unidades, pavimentos, andar, elevador, lazer, portaria, condomínio R$/mês, IPTU).
-6. Se um campo NÃO estiver escrito no texto do laudo, retorne `null` (não invente).
+1. Copie números EXATOS do texto (ex.: `113.31` para `113,31 m²`, `-19.470123` para Latitude). NUNCA chute `100 m²`.
+2. `endereco`: use o logradouro + número limpo (ex.: `"R DOS PORTUARIOS, 55"`). Coloque setor/quadra/lote/bloco/apto em `complemento` para evitar duplicatas!
+3. `tipologia`: `"Casa"`, `"Apto"`, `"Lote"` ou `"Comercial"` conforme escrito no texto.
+4. `padrao_acabamento` (1–7 CAIXA literal): `1`=Mínimo | `2`=Baixo | `3`=Normal/Baixo | `4`=Normal/Médio | `5`=Normal/Alto | `6`=Alto | `7`=Luxo.
+5. `estado_conservacao` (1–6 CAIXA literal): `1`=Demolição | `2`=Ruim | `3`=Reparos Imp. | `4`=Reparos Simples/Regular | `5`=Bom/Ótimo | `6`=Novo/Reformado.
+6. `localizacao_vocacao` e `infraestrutura_urbana` (1–5): `1`=Baixa/Precária | `2`=Médio-Baixa | `3`=Média/Boa | `4`=Médio-Alta | `5`=Ótima/Completa.
+7. `data_coleta`: data da vistoria/laudo/emissão no formato `DD/MM/AAAA` (ou `MM/AAAA`).
+8. `latitude` e `longitude`: em graus decimais negativos no Brasil (se o texto estiver em DMS `19°28'12"S`, converta para decimal `-19.47`).
+9. `renda_ibge`: se constar renda censitária/média IBGE no texto, extraia o número em R$.
+10. **REGRA DO NUMERAL `0`:** quando o texto confirmar que o imóvel **NÃO possui** um item (ex.: `"sem suíte"` -> `suites: 0`, `"2 quartos, 1 banheiro, sala"` sem suíte -> `suites: 0`, `"sem varanda"` -> `varanda: 0`, `"sem elevador"` -> `elevador: 0`, `"sem piscina"` -> `piscina_gourmet: 0`, `"imóvel novo"` -> `idade_aparente: 0`, `"sem vaga"` -> `vagas: 0`), retorne o numeral `0`.
+11. **REGRA DO `null`:** para dados realmente **não informados / ausentes** (ex.: taxa de `condominio` em apartamento não informada, `iptu` não citado, `renda_ibge` não citada, `latitude` não citada), retorne `null` (NUNCA retorne `0` para taxas desconhecidas!).
+12. `oferta_transacao`: `0`=Oferta | `1`=Transação/Laudo concluído (ou `null` se não souber).
 
 Retorne SOMENTE um bloco JSON válido delimitado por ```json e ```:
 ```json
@@ -2747,10 +3085,21 @@ Retorne SOMENTE um bloco JSON válido delimitado por ```json e ```:
   "uf": "",
   "cep": "",
   "regiao": "",
+  "data_coleta": "",
+  "latitude": null,
+  "longitude": null,
+  "setor_urbano": null,
+  "renda_ibge": null,
+  "pgv_prefeitura": null,
+  "localizacao_vocacao": null,
+  "infraestrutura_urbana": null,
   "tipologia": "Casa | Apto | Lote | Comercial",
   "area_privativa": null,
   "area_total": null,
   "area_terreno": null,
+  "testada_frente": null,
+  "topografia": null,
+  "situacao_quadra": null,
   "padrao_acabamento": null,
   "estado_conservacao": null,
   "idade_aparente": null,
@@ -2770,12 +3119,14 @@ Retorne SOMENTE um bloco JSON válido delimitado por ```json e ```:
   "pavimentos": null,
   "andar": null,
   "elevador": null,
+  "portaria_seguranca": "",
   "infra_lazer": null,
   "piscina_gourmet": null,
   "itens_lazer": "",
-  "portaria_seguranca": "",
+  "posicao_solar": "",
   "condominio": null,
   "iptu": null,
+  "oferta_transacao": null,
   "valor_total": null,
   "valor_unitario": null,
   "valor_compra_venda": null,
@@ -2841,12 +3192,26 @@ Retorne SOMENTE um bloco JSON válido delimitado por ```json e ```:
         d["estado_conservacao"] = det["estado_conservacao"]
 
     for k_det in (
-        "idade_aparente", "dormitorios", "suites", "banheiros",
-        "vagas", "vagas_cobertas", "vagas_descobertas", "vagas_livres", "vagas_presas",
-        "cep", "empreendimento",
+        "data_coleta", "latitude", "longitude", "setor_urbano", "renda_ibge", "pgv_prefeitura",
+        "localizacao_vocacao", "infraestrutura_urbana", "idade_aparente", "dormitorios", "suites",
+        "banheiros", "vagas", "vagas_cobertas", "vagas_descobertas", "vagas_livres", "vagas_presas",
+        "pavimentos", "andar", "qtd_blocos", "total_unidades", "condominio", "iptu",
+        "portaria_seguranca", "posicao_solar", "cep", "empreendimento", "valor_total", "valor_unitario",
     ):
-        if det.get(k_det) is not None and d.get(k_det) in (None, "", 0):
-            d[k_det] = det[k_det]
+        if k_det in det and det[k_det] is not None:
+            atual_v = d.get(k_det)
+            if atual_v in (None, "", "null", "None"):
+                d[k_det] = det[k_det]
+            elif k_det in ("idade_aparente", "suites") and atual_v == 0 and det[k_det] != 0:
+                d[k_det] = det[k_det]
+
+    end_raw_d = str(d.get("endereco") or "").strip()
+    if end_raw_d:
+        end_limpo_d, comp_extra_d = _separar_endereco_e_complemento_cadastral(end_raw_d)
+        if end_limpo_d:
+            d["endereco"] = end_limpo_d
+        if comp_extra_d and not str(d.get("complemento") or "").strip():
+            d["complemento"] = comp_extra_d
 
     ar_p_f = _parse_float_seguro(d.get("area_privativa") or d.get("area_total"))
     ar_t_f = _parse_float_seguro(d.get("area_terreno"))
@@ -2862,6 +3227,8 @@ Retorne SOMENTE um bloco JSON válido delimitado por ```json e ```:
             d["vagas"] = int(round((vc or 0) + (vd or 0)))
         elif vl is not None or vp is not None:
             d["vagas"] = int(round((vl or 0) + (vp or 0)))
+
+    d = aplicar_regras_zero_ausencia(d, txt_pdf=txt_pdf)
 
     idade_f = _parse_float_seguro(d.get("idade_aparente") or d.get("idade"))
     cons_f = _parse_float_seguro(d.get("estado_conservacao") or d.get("conservacao"))
@@ -2913,6 +3280,8 @@ def aplicar_dados_extraidos_em_meta(dados_ia, meta):
         ("tipo_empreendimento", "tipo_empreendimento"),
         ("portaria_seguranca", "portaria_seguranca"),
         ("itens_lazer", "itens_lazer"),
+        ("data_coleta", "data_coleta"),
+        ("posicao_solar", "posicao_solar"),
     ]:
         val = str(dados_ia.get(k_src) or "").strip()
         if val and val.lower() not in ("null", "none", "nan"):
@@ -2960,6 +3329,23 @@ def aplicar_dados_extraidos_em_meta(dados_ia, meta):
         v_f = _parse_float_seguro(dados_ia.get(k_src))
         if v_f is not None and v_f >= 0:
             meta[k_dst] = round(v_f, 2)
+
+    for k_src, k_dst in [
+        ("latitude", "latitude"),
+        ("longitude", "longitude"),
+        ("renda_ibge", "renda_ibge_kml"),
+        ("pgv_prefeitura", "pgv_prefeitura"),
+        ("setor_urbano", "setor_urbano"),
+        ("localizacao_vocacao", "localizacao_vocacao"),
+        ("infraestrutura_urbana", "infraestrutura_urbana"),
+        ("testada_frente", "testada_frente"),
+        ("topografia", "topografia"),
+        ("situacao_quadra", "situacao_quadra"),
+        ("oferta_transacao", "oferta_transacao"),
+    ]:
+        v_g = _parse_float_seguro(dados_ia.get(k_src))
+        if v_g is not None:
+            meta[k_dst] = v_g
 
     v_cv_i = _parse_float_seguro(dados_ia.get("valor_compra_venda"))
     if v_cv_i and v_cv_i > 0:
@@ -3018,7 +3404,23 @@ def montar_registro_avaliando_para_planilha_mae(meta, av_valores, vu_estimado=No
         "Infra Lazer": meta.get("infra_lazer") if meta.get("infra_lazer") is not None else np.nan,
         "Piscina / Área Gourmet": meta.get("piscina_gourmet") if meta.get("piscina_gourmet") is not None else np.nan,
         "Itens de Lazer / Condomínio": meta.get("itens_lazer", ""),
-        "Condomínio (R$/mês)": meta.get("condominio_valor") if meta.get("condominio_valor") else np.nan,
+        "Data_Coleta": meta.get("data_coleta", ""),
+        "Latitude": meta.get("latitude") if meta.get("latitude") is not None else np.nan,
+        "Longitude": meta.get("longitude") if meta.get("longitude") is not None else np.nan,
+        "Setor Urbano": meta.get("setor_urbano") if meta.get("setor_urbano") is not None else np.nan,
+        "Renda Censitária (IBGE)": meta.get("renda_ibge_kml") if meta.get("renda_ibge_kml") is not None else np.nan,
+        "PGV Prefeitura": meta.get("pgv_prefeitura") if meta.get("pgv_prefeitura") is not None else np.nan,
+        "Localização / Vocação": meta.get("localizacao_vocacao") if meta.get("localizacao_vocacao") is not None else np.nan,
+        "Infraestrutura Urbana": meta.get("infraestrutura_urbana") if meta.get("infraestrutura_urbana") is not None else np.nan,
+        "Testada / Frente (m)": meta.get("testada_frente") if meta.get("testada_frente") is not None else np.nan,
+        "Topografia": meta.get("topografia") if meta.get("topografia") is not None else np.nan,
+        "Situação na Quadra": meta.get("situacao_quadra") if meta.get("situacao_quadra") is not None else np.nan,
+        "Posição Solar / Vista": meta.get("posicao_solar") if meta.get("posicao_solar") else np.nan,
+        "Oferta/Transação": meta.get("oferta_transacao") if meta.get("oferta_transacao") is not None else np.nan,
+        "Condomínio (R$/mês)": (
+            0.0 if (meta.get("tipologia") == "Casa" and not meta.get("empreendimento"))
+            else (meta.get("condominio_valor") if meta.get("condominio_valor") else np.nan)
+        ),
         "IPTU Anual (R$)": meta.get("iptu_valor") if meta.get("iptu_valor") else np.nan,
         "Valor Total (R$)": v_tot_est,
     }
@@ -5967,25 +6369,194 @@ def gerar_excel_calculo_laudo(df_origem, res, col_y, meta, av_valores, eq_laudo,
     return buf.getvalue()
 
 
+def _separar_endereco_e_complemento_cadastral(endereco_str):
+    """
+    Separa sufixos cadastrais de matrícula/IPTU (ex.: ', setor 25, quadra 07, lote 200,')
+    do logradouro principal ('R DOS PORTUARIOS, 55') para padronizar e evitar duplicatas!
+    """
+    s = str(endereco_str or "").strip().strip(",;- ")
+    if not s or s.lower() in ("nan", "none"):
+        return "", ""
+    m = re.search(
+        r"[,;\-]\s*((?:setor|quadra|qd\.?|lote|lt\.?|gleba|inscri[çc][ãa]o|matr[ií]cula|bloco|bl\.?|torre)\b.*)$",
+        s,
+        flags=re.IGNORECASE,
+    )
+    if m:
+        base = s[: m.start()].strip().strip(",;- ")
+        comp = m.group(1).strip().strip(",;- ")
+        if len(base) >= 5:
+            return base, comp
+    return s, ""
+
+
+def _norm_endereco_canonico(endereco_str):
+    """Gera chave canônica (logradouro + número) para identificar duplicatas mesmo com grafias diferentes."""
+    base, _ = _separar_endereco_e_complemento_cadastral(endereco_str)
+    t = unicodedata.normalize("NFKD", str(base or "")).encode("ascii", "ignore").decode("ascii").lower().strip()
+    t = re.sub(r"\s+", " ", t)
+    if not t or t in ("nan", "none") or "em apura" in t:
+        return ""
+    t = re.sub(r"^(?:r\.?|r\s)\s*", "rua ", t)
+    t = re.sub(r"^(?:av\.?|av\s)\s*", "avenida ", t)
+    t = re.sub(r"^(?:al\.?|al\s)\s*", "alameda ", t)
+    t = re.sub(r"^(?:tv\.?|trav\.?)\s*", "travessa ", t)
+    t = re.sub(r"^(?:est\.?|estr\.?)\s*", "estrada ", t)
+    t = re.sub(r"^(?:rod\.?)\s*", "rodovia ", t)
+    t = re.sub(r"\bn[º°o\.]*\s*(\d+)", r"\1", t)
+    t = re.sub(r"[^a-z0-9\s]", " ", t)
+    t = re.sub(r"\s+", " ", t).strip()
+    return t
+
+
+def _norm_comp_dedup(comp_str):
+    """Normaliza complemento preservando número de apto/bloco (evita fundir Apto 101 com Apto 202 ou linha sem complemento)."""
+    t = unicodedata.normalize("NFKD", str(comp_str or "")).encode("ascii", "ignore").decode("ascii").lower().strip()
+    if not t or t in ("nan", "none", "casa", "apto", "apartamento", "lote", "comercial"):
+        return ""
+    if re.match(r"^(?:setor|quadra|qd|lote|lt|gleba)\b", t):
+        return ""
+    t = re.sub(r"[^a-z0-9]", "", t)
+    return t
+
+
+def _celula_vazia_valor(val):
+    """True somente para vazio/NaN/None (preserva numeral 0 e booleano False como preenchidos!)."""
+    if val is None:
+        return True
+    if isinstance(val, (bool, np.bool_)):
+        return False
+    if isinstance(val, (int, float, np.integer, np.floating)):
+        try:
+            return bool(np.isnan(float(val)))
+        except Exception:
+            return False
+    return str(val).strip().lower() in ("", "nan", "none", "null", "n/d")
+
+
+def _coalesce_grupo_linhas(df_grp):
+    """Funde 2+ linhas duplicadas do mesmo imóvel preservando TODAS as células preenchidas (zero perda de dados)."""
+    if len(df_grp) == 1:
+        return df_grp.iloc[0].copy()
+
+    cols_prefer_pos = {"Condomínio (R$/mês)", "IPTU Anual (R$)", "Valor Total (R$)", "Valor Unitário (R$/m²)"}
+    out = df_grp.iloc[-1].copy()
+
+    for col in df_grp.columns:
+        vals = df_grp[col].tolist()
+        if col == "Endereço":
+            cands_e = [str(v).strip() for v in vals if not _celula_vazia_valor(v)]
+            if cands_e:
+                limpos = [_separar_endereco_e_complemento_cadastral(e)[0] for e in cands_e]
+                out[col] = min(limpos, key=lambda x: len(x))
+            continue
+
+        nao_vazios = [v for v in vals if not _celula_vazia_valor(v)]
+        if not nao_vazios:
+            continue
+
+        if col in cols_prefer_pos:
+            positivos = [v for v in nao_vazios if (_parse_float_seguro(v) or 0) > 0]
+            out[col] = positivos[-1] if positivos else nao_vazios[-1]
+        elif col == "Rastreio_Detetive":
+            partes = []
+            for v in nao_vazios:
+                s = str(v).strip()
+                if s and s not in partes:
+                    partes.append(s)
+            out[col] = " | ".join(partes)
+        else:
+            out[col] = nao_vazios[-1]
+
+    if "Complemento" in df_grp.columns and _celula_vazia_valor(out.get("Complemento")):
+        for e in df_grp["Endereço"].tolist() if "Endereço" in df_grp.columns else []:
+            _, comp_e = _separar_endereco_e_complemento_cadastral(e)
+            if comp_e:
+                out["Complemento"] = comp_e
+                break
+
+    return out
+
+
+def deduplicar_dataframe_inteligente(df_in):
+    """
+    Remove duplicatas reais da Planilha-Mãe MESCLANDO informações das linhas repetidas:
+      - Normaliza 'R DOS PORTUARIOS, 55, setor 25, quadra 07, lote 200,' == 'R DOS PORTUARIOS, 55';
+      - Separa apartamentos distintos no mesmo prédio (Apto 101 != Apto 202 e != linha sem complemento);
+      - Nunca perde dados preenchidos: mantém a união mais completa das colunas!
+    """
+    if df_in is None or len(df_in) <= 1:
+        return df_in, 0
+
+    df = df_in.copy().reset_index(drop=True)
+    col_end = next((c for c in df.columns if "ENDERE" in c.upper()), None)
+    if not col_end:
+        return df, 0
+    col_comp = next((c for c in df.columns if "COMPLEMENTO" in c.upper()), None)
+    col_tip = next((c for c in df.columns if "TIPOLOGIA" in c.upper()), None)
+    col_vu = next((c for c in df.columns if "VALOR UNIT" in c.upper()), None)
+    col_ar = next((c for c in df.columns if "ÁREA PRIV" in c.upper() or "AREA PRIV" in c.upper() or "ÁREA TOTAL" in c.upper()), None)
+
+    grupos = {}
+    ordem_chaves = []
+    sem_end_rows = []
+
+    for idx, row in df.iterrows():
+        ek = _norm_endereco_canonico(row.get(col_end, ""))
+        if not ek:
+            sem_end_rows.append(idx)
+            continue
+        ck = _norm_comp_dedup(row.get(col_comp, "")) if col_comp else ""
+        tk = _canon_tipologia(row.get(col_tip, "")) if col_tip else ""
+        vu_v = _parse_float_seguro(row.get(col_vu)) if col_vu else None
+        ar_v = _parse_float_seguro(row.get(col_ar)) if col_ar else None
+
+        casou_key = None
+        for gk in grupos:
+            g_ek, g_ck, g_tk, g_vu, g_ar = gk
+            if g_ek != ek or g_tk != tk:
+                continue
+            # Trava segura: Apto 101 != Apto 202 e != linha sem complemento
+            if (g_ck or ck) and g_ck != ck:
+                continue
+            vu_ok = (g_vu is None) or (vu_v is None) or (g_vu <= 0) or (vu_v <= 0) or (abs(g_vu - vu_v) / max(g_vu, vu_v) <= 0.025)
+            ar_ok = (g_ar is None) or (ar_v is None) or (g_ar <= 0) or (ar_v <= 0) or (abs(g_ar - ar_v) <= 2.0)
+            if vu_ok and ar_ok:
+                casou_key = gk
+                break
+
+        if casou_key is not None:
+            grupos[casou_key].append(idx)
+        else:
+            nova_k = (ek, ck, tk, vu_v, ar_v)
+            grupos[nova_k] = [idx]
+            ordem_chaves.append(nova_k)
+
+    linhas_finais = []
+    for gk in ordem_chaves:
+        linhas_finais.append(_coalesce_grupo_linhas(df.loc[grupos[gk]]))
+    for idx_s in sem_end_rows:
+        linhas_finais.append(df.loc[idx_s])
+
+    df_out = pd.DataFrame(linhas_finais).reset_index(drop=True)
+    n_rem = len(df) - len(df_out)
+    return df_out, n_rem
+
+
 def mesclar_sem_duplicatas(df_existente, df_novos):
-    """Concatena novos dados na Planilha-Mãe evitando linhas duplicadas (mesmo Endereço + Valor Unitário)."""
+    """Concatena novos dados na Planilha-Mãe deduplicando de forma inteligente e sem perder dados preenchidos."""
     if df_existente is None or len(df_existente) == 0:
-        return df_novos.copy().reset_index(drop=True)
+        if df_novos is None or len(df_novos) == 0:
+            return pd.DataFrame()
+        df_d, _ = deduplicar_dataframe_inteligente(df_novos)
+        return df_d
     if df_novos is None or len(df_novos) == 0:
-        return df_existente.copy().reset_index(drop=True)
+        df_d, _ = deduplicar_dataframe_inteligente(df_existente)
+        return df_d
 
     df_comb = pd.concat([df_existente, df_novos], ignore_index=True)
-    col_end = next((c for c in df_comb.columns if "ENDERE" in c.upper()), None)
-    col_vu = next((c for c in df_comb.columns if "VALOR UNIT" in c.upper()), None)
-    if col_end and col_vu:
-        k_end = df_comb[col_end].astype(str).str.strip().str.lower()
-        k_vu = _normalizar_num_ptbr(df_comb[col_vu]).round(2).astype(str)
-        df_comb["_dedup_key"] = k_end + "||" + k_vu
-        # Mantém linhas sem endereço intactas, deduplica apenas quando endereço foi informado
-        tem_end = k_end.isin(["", "nan", "none"]) == False
-        dup_mask = tem_end & df_comb.duplicated(subset=["_dedup_key"], keep="last")
-        df_comb = df_comb[~dup_mask].drop(columns=["_dedup_key"]).reset_index(drop=True)
-    return df_comb
+    df_dedup, _ = deduplicar_dataframe_inteligente(df_comb)
+    return df_dedup
 
 
 def drive_salvar_bytes(service, folder_id, nome_arquivo, arquivo_bytes):
@@ -6007,12 +6578,48 @@ def drive_salvar_bytes(service, folder_id, nome_arquivo, arquivo_bytes):
     return criado["id"], "criada"
 
 
+def _coluna_nao_aplicavel_linha(h_txt, tipologia_row, tipo_emp_row, origem_row, elevador_row):
+    """Define colunas realmente não aplicáveis para uma dada linha (evita falso alerta vermelho)."""
+    if h_txt in ("Rastreio_Detetive", "Habilitado"):
+        return True
+    orig_l = str(origem_row or "").lower()
+    if h_txt in ("Link_Anuncio", "Telefone") and any(k in orig_l for k in ("laudo", "último cálculo", "ultimo calculo", "pdf sisren")):
+        return True
+    if h_txt == "Andar_Sem_Elevador" and _parse_float_seguro(elevador_row) == 1.0:
+        return True
+    if h_txt == "Andar_Com_Elevador" and _parse_float_seguro(elevador_row) == 0.0:
+        return True
+
+    tip = _canon_tipologia(tipologia_row) if str(tipologia_row or "").strip() else ""
+    if tip == "Apto":
+        if h_txt in ("Área Terreno (m²)", "Testada / Frente (m)", "Topografia", "Situação na Quadra", "Relação Terreno/Construção"):
+            return True
+    elif tip == "Casa":
+        te_l = str(tipo_emp_row or "").lower()
+        if ("condom" not in te_l) and h_txt in ("Empreendimento / Condomínio", "Qtd. Blocos / Torres", "Total de Unidades", "Portaria / Segurança", "Itens de Lazer / Condomínio"):
+            return True
+    elif tip == "Lote":
+        if h_txt in (
+            "Área Privativa (m²)", "Idade Aparente", "Nº de Pavimentos", "Andar", "Elevador",
+            "Andar_Sem_Elevador", "Andar_Com_Elevador", "Dormitórios", "Suítes", "Banheiros",
+            "Total Geral de Vagas", "Vagas Cobertas", "Vagas Descobertas", "Vagas Livres", "Vagas Presas",
+            "Varanda", "Empreendimento / Condomínio", "Qtd. Blocos / Torres", "Total de Unidades",
+            "Portaria / Segurança", "Infra Lazer", "Piscina / Área Gourmet", "Itens de Lazer / Condomínio",
+            "Condomínio (R$/mês)",
+        ):
+            return True
+    return False
+
+
 def estilizar_planilha_mae_openpyxl(wb):
     """
-    Aplica visual executivo agradável à Planilha-Mãe:
-      - Cabeçalhos agrupados por paleta de cores harmônica (Identificação, Geo/IBGE, Terreno, Qualidade, Conforto, Valores, Rastreio);
-      - Painel congelado, filtro automático, linhas zebradas suaves, bordas discretas;
-      - Formatação monetária (R$ #,##0.00), áreas (#,##0.00), destaque em Valor Unitário / Total e cores em Habilitado (Verde/Vermelho).
+    Aplica visual executivo à Planilha-Mãe:
+      - Cabeçalhos agrupados por paleta de cores harmônica;
+      - Painel congelado (C2), filtro automático, linhas zebradas suaves, bordas discretas;
+      - Formatação monetária (R$ #,##0.00), áreas (#,##0.00) e coordenadas (0.000000);
+      - Células de dados faltantes (aplicáveis à tipologia) pintadas em VERMELHO claro (#FECACA);
+        numeral `0` e booleano `False` contam como PREENCHIDOS!
+      - Campos realmente não aplicáveis à tipologia ficam em cinza suave (#F1F5F9).
     """
     from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
     from openpyxl.utils import get_column_letter
@@ -6062,14 +6669,18 @@ def estilizar_planilha_mae_openpyxl(wb):
     fill_hab_off = PatternFill(start_color="FEE2E2", end_color="FEE2E2", fill_type="solid")
     font_hab_off = Font(name="Calibri", size=10, bold=True, color="991B1B")
     fill_row_off = PatternFill(start_color="FFF1F2", end_color="FFF1F2", fill_type="solid")
+    fill_missing_red = PatternFill(start_color="FECACA", end_color="FECACA", fill_type="solid")
+    fill_na_gray = PatternFill(start_color="F1F5F9", end_color="F1F5F9", fill_type="solid")
 
     thin = Side(border_style="thin", color="CBD5E1")
+    thin_red = Side(border_style="thin", color="F87171")
     med_bottom = Side(border_style="medium", color="0F172A")
     border_hdr = Border(left=thin, right=thin, top=thin, bottom=med_bottom)
     border_cell = Border(left=thin, right=thin, top=thin, bottom=thin)
+    border_missing = Border(left=thin_red, right=thin_red, top=thin_red, bottom=thin_red)
 
     for ws in wb.worksheets:
-        if ws.max_row < 1 or ws.max_column < 1:
+        if ws.max_row < 1 or ws.max_column < 1 or ws.title == "Legenda_Cores":
             continue
 
         ws.views.sheetView[0].showGridLines = True
@@ -6077,13 +6688,23 @@ def estilizar_planilha_mae_openpyxl(wb):
         ws.auto_filter.ref = ws.dimensions
         ws.row_dimensions[1].height = 30
 
+        eh_planilha_mae = ws.title == "Planilha_Mae"
+
         headers = {}
-        col_hab_idx = None
+        col_hab_idx = col_tip_idx = col_te_idx = col_ori_idx = col_elev_idx = None
         for c_idx in range(1, ws.max_column + 1):
             h_txt = str(ws.cell(row=1, column=c_idx).value or "").strip()
             headers[c_idx] = h_txt
             if h_txt == "Habilitado":
                 col_hab_idx = c_idx
+            elif h_txt == "Tipologia":
+                col_tip_idx = c_idx
+            elif h_txt == "Tipo Empreendimento":
+                col_te_idx = c_idx
+            elif h_txt == "Origem_Dado":
+                col_ori_idx = c_idx
+            elif h_txt == "Elevador":
+                col_elev_idx = c_idx
             cor_hex = grupos_cores.get(h_txt, "1F4E78")
             cell_h = ws.cell(row=1, column=c_idx)
             cell_h.fill = PatternFill(start_color=cor_hex, end_color=cor_hex, fill_type="solid")
@@ -6101,11 +6722,17 @@ def estilizar_planilha_mae_openpyxl(wb):
                 elif str(v_hab or "").strip().lower() in ("false", "0", "nao", "não", "desabilitado"):
                     linha_desab = True
 
+            tip_row = ws.cell(row=r_idx, column=col_tip_idx).value if col_tip_idx else ""
+            te_row = ws.cell(row=r_idx, column=col_te_idx).value if col_te_idx else ""
+            ori_row = ws.cell(row=r_idx, column=col_ori_idx).value if col_ori_idx else ""
+            elev_row = ws.cell(row=r_idx, column=col_elev_idx).value if col_elev_idx else None
+
             fill_base = fill_row_off if linha_desab else (fill_zebra if r_idx % 2 == 1 else fill_white)
 
             for c_idx in range(1, ws.max_column + 1):
                 h_txt = headers[c_idx]
                 cell = ws.cell(row=r_idx, column=c_idx)
+                val_c = cell.value
                 cell.border = border_cell
                 cell.font = font_body
                 cell.fill = fill_base
@@ -6118,10 +6745,22 @@ def estilizar_planilha_mae_openpyxl(wb):
                     else:
                         cell.fill = fill_hab_ok
                         cell.font = font_hab_ok
-                elif h_txt in cols_moeda:
+                    continue
+
+                vazio_c = _celula_vazia_valor(val_c)
+                if eh_planilha_mae and not linha_desab and vazio_c:
+                    if _coluna_nao_aplicavel_linha(h_txt, tip_row, te_row, ori_row, elev_row):
+                        cell.fill = fill_na_gray
+                    else:
+                        cell.fill = fill_missing_red
+                        cell.border = border_missing
+                    cell.alignment = Alignment(horizontal="center", vertical="center")
+                    continue
+
+                if h_txt in cols_moeda:
                     cell.number_format = '"R$ "#,##0.00'
                     cell.alignment = Alignment(horizontal="right", vertical="center")
-                    if h_txt in cols_destaque_valor and not linha_desab:
+                    if h_txt in cols_destaque_valor and not linha_desab and not vazio_c:
                         cell.fill = fill_val_soft
                         cell.font = font_val_bold
                 elif h_txt in cols_area_dec:
@@ -6153,11 +6792,37 @@ def estilizar_planilha_mae_openpyxl(wb):
 
 
 def gerar_excel_planilha_mae_estilizado(df_para_salvar, sheet_name="Planilha_Mae"):
-    """Exporta a Planilha-Mãe em .xlsx já estilizada com cabeçalhos coloridos, filtros, zebra e moeda."""
+    """Exporta a Planilha-Mãe em .xlsx já estilizada com cores, células faltantes em vermelho e legenda."""
     buf = io.BytesIO()
     with pd.ExcelWriter(buf, engine="openpyxl") as writer:
         df_para_salvar.to_excel(writer, sheet_name=sheet_name[:31], index=False)
+        if sheet_name == "Planilha_Mae":
+            df_leg = pd.DataFrame([
+                ("Célula VERMELHA (vazia)", "Dado FALTANTE aplicável a este imóvel — precisa coletar ou completar."),
+                ("Numeral 0 (ex.: Suítes = 0)", "Imóvel NÃO possui este item (ex.: sem suíte, sem varanda, sem vaga presa). Conta como preenchido."),
+                ("Célula CINZA suave (vazia)", "Campo não se aplica à tipologia da linha (ex.: Terreno para Apto; Condomínio/Blocos para Casa isolada)."),
+                ("Coluna Habilitado = TRUE (Verde)", "Dado ativo para uso nos cálculos NBR 14.653-2."),
+                ("Coluna Habilitado = FALSE (Vermelho)", "Dado desabilitado (*) no SisReN/AvaliaPro."),
+                ("Valor Total / Unitário (Dourado)", "Principais variáveis de resultado financeiro."),
+            ], columns=["Cor / Marcação na Planilha", "Significado"])
+            df_leg.to_excel(writer, sheet_name="Legenda_Cores", index=False)
         estilizar_planilha_mae_openpyxl(writer.book)
+        if "Legenda_Cores" in writer.book.sheetnames:
+            from openpyxl.styles import Font, PatternFill, Alignment
+            ws_l = writer.book["Legenda_Cores"]
+            ws_l.row_dimensions[1].height = 24
+            for ci in (1, 2):
+                c = ws_l.cell(1, ci)
+                c.fill = PatternFill(start_color="1F4E78", end_color="1F4E78", fill_type="solid")
+                c.font = Font(name="Calibri", size=11, bold=True, color="FFFFFF")
+                c.alignment = Alignment(horizontal="center", vertical="center")
+            ws_l.cell(2, 1).fill = PatternFill(start_color="FECACA", end_color="FECACA", fill_type="solid")
+            ws_l.cell(4, 1).fill = PatternFill(start_color="F1F5F9", end_color="F1F5F9", fill_type="solid")
+            ws_l.cell(5, 1).fill = PatternFill(start_color="DCFCE7", end_color="DCFCE7", fill_type="solid")
+            ws_l.cell(6, 1).fill = PatternFill(start_color="FEE2E2", end_color="FEE2E2", fill_type="solid")
+            ws_l.cell(7, 1).fill = PatternFill(start_color="FFFBEB", end_color="FFFBEB", fill_type="solid")
+            ws_l.column_dimensions["A"].width = 36
+            ws_l.column_dimensions["B"].width = 88
     return buf.getvalue()
 
 
@@ -6212,10 +6877,267 @@ def drive_listar_todas_planilhas_mae_recursivo(service, max_depth=6):
     return sorted(encontradas, key=lambda x: x["caminho"])
 
 
+def drive_garantir_pasta_ferramentas(service):
+    """Garante `AvaliaPro_Bases/_Ferramentas/` com subpastas `KML_IBGE/` e `PGV/` para upload único."""
+    parent_drive_id = st.secrets.get("DRIVE_FOLDER_ID", None) if hasattr(st, "secrets") else None
+    root_id, _ = drive_garantir_pasta(service, PASTA_DRIVE_PADRAO, parent_id=parent_drive_id)
+    ferr_id, _ = drive_garantir_pasta(service, PASTA_FERRAMENTAS_DRIVE, parent_id=root_id)
+    kml_id, _ = drive_garantir_pasta(service, SUBPASTA_KML_IBGE, parent_id=ferr_id)
+    pgv_id, _ = drive_garantir_pasta(service, SUBPASTA_PGV, parent_id=ferr_id)
+    return ferr_id, kml_id, pgv_id
+
+
+def drive_listar_arquivos_ferramentas(service, subfolder_id, ext_filter=".kml"):
+    """Lista arquivos (.kml ou .xlsx) salvos permanentemente na pasta `_Ferramentas` do Drive."""
+    if service is None or not subfolder_id:
+        return []
+    q = f"'{subfolder_id}' in parents and trashed=false"
+    resp = service.files().list(
+        q=q,
+        fields="files(id, name, size, modifiedTime)",
+        orderBy="name",
+        pageSize=100,
+        supportsAllDrives=True,
+        includeItemsFromAllDrives=True,
+    ).execute()
+    ext_l = str(ext_filter or "").lower()
+    out = []
+    for it in resp.get("files", []):
+        nm = str(it.get("name") or "")
+        if (not ext_l) or nm.lower().endswith(ext_l):
+            out.append({
+                "id": it["id"],
+                "name": nm,
+                "size_kb": round(int(it.get("size") or 0) / 1024.0, 1),
+                "modifiedTime": str(it.get("modifiedTime") or "")[:10],
+            })
+    return out
+
+
+def drive_upload_ferramenta(service, subfolder_id, nome_arquivo, raw_bytes, mimetype="application/vnd.google-earth.kml+xml"):
+    """Faz upload ou atualização de um KML/PGV dentro de `_Ferramentas` (upload único)."""
+    media = MediaIoBaseUpload(io.BytesIO(raw_bytes), mimetype=mimetype, resumable=True)
+    q = f"'{subfolder_id}' in parents and name='{nome_arquivo}' and trashed=false"
+    existentes = service.files().list(q=q, fields="files(id)", supportsAllDrives=True, includeItemsFromAllDrives=True).execute().get("files", [])
+    if existentes:
+        fid = existentes[0]["id"]
+        service.files().update(fileId=fid, media_body=media, supportsAllDrives=True).execute()
+        return fid, "atualizado"
+    criado = service.files().create(
+        body={"name": nome_arquivo, "parents": [subfolder_id]},
+        media_body=media,
+        fields="id",
+        supportsAllDrives=True,
+    ).execute()
+    return criado["id"], "salvo"
+
+
+def drive_excluir_arquivo_ferramenta(service, file_id):
+    """Remove arquivo da pasta `_Ferramentas` (move para a lixeira do Drive)."""
+    service.files().update(fileId=file_id, body={"trashed": True}, supportsAllDrives=True).execute()
+
+
+def carregar_kmls_salvos_drive(service, forcar=False):
+    """Baixa e faz cache de todos os KMLs salvos em `AvaliaPro_Bases/_Ferramentas/KML_IBGE/`."""
+    if service is None:
+        return []
+    try:
+        _, kml_id, _ = drive_garantir_pasta_ferramentas(service)
+        arqs = drive_listar_arquivos_ferramentas(service, kml_id, ext_filter=".kml")
+        assinatura = tuple((a["id"], a["modifiedTime"], a["name"]) for a in arqs)
+        if (not forcar) and st.session_state.get("_kmls_ferr_sig") == assinatura and st.session_state.get("kmls_ferramentas_cache") is not None:
+            return st.session_state["kmls_ferramentas_cache"]
+
+        carregados = []
+        for a in arqs:
+            try:
+                buf = drive_baixar_bytes(service, a["id"])
+                buf.name = a["name"]
+                setores, fmt_k = carregar_kml_ibge(buf)
+                if setores:
+                    carregados.append({
+                        "id": a["id"],
+                        "name": a["name"],
+                        "setores": setores,
+                        "bbox": _calcular_bbox_kml(setores),
+                        "fmt": fmt_k,
+                    })
+            except Exception:
+                continue
+        st.session_state["kmls_ferramentas_cache"] = carregados
+        st.session_state["_kmls_ferr_sig"] = assinatura
+        return carregados
+    except Exception:
+        return []
+
+
+def carregar_pgvs_salvos_drive(service, forcar=False):
+    """Baixa e faz cache de todas as planilhas PGV (.xlsx) salvas em `_Ferramentas/PGV/`."""
+    if service is None:
+        return []
+    try:
+        _, _, pgv_id = drive_garantir_pasta_ferramentas(service)
+        arqs = drive_listar_arquivos_ferramentas(service, pgv_id, ext_filter=".xlsx")
+        assinatura = tuple((a["id"], a["modifiedTime"], a["name"]) for a in arqs)
+        if (not forcar) and st.session_state.get("_pgvs_ferr_sig") == assinatura and st.session_state.get("pgvs_ferramentas_cache") is not None:
+            return st.session_state["pgvs_ferramentas_cache"]
+
+        carregados = []
+        for a in arqs:
+            try:
+                buf = drive_baixar_bytes(service, a["id"])
+                df_p = carregar_pgv_rio(buf)
+                if df_p is not None and len(df_p) > 0:
+                    carregados.append({"id": a["id"], "name": a["name"], "df": df_p})
+            except Exception:
+                continue
+        st.session_state["pgvs_ferramentas_cache"] = carregados
+        st.session_state["_pgvs_ferr_sig"] = assinatura
+        return carregados
+    except Exception:
+        return []
+
+
+def _match_kml_por_cidade(nome_kml, cidade_hint):
+    cn = _norm_cidade_setor(cidade_hint)
+    if not cn:
+        return False
+    kn = _norm_cmp_texto(os.path.splitext(nome_kml)[0]).replace("_", " ")
+    if cn in kn:
+        return True
+    if cn == "belo horizonte" and re.search(r"\b(?:bh|rmbh)\b", kn):
+        return True
+    if cn == "rio de janeiro" and re.search(r"\b(?:rj|rmrj)\b", kn):
+        return True
+    return False
+
+
+def consultar_renda_em_kmls(lat, lon, lista_kmls, cidade_hint=""):
+    """Procura (lat, lon) nos KMLs salvos (priorizando cidade e depois checando todas as bboxes)."""
+    if not lista_kmls or lat is None or lon is None:
+        return None, ""
+    la, lo = float(lat), float(lon)
+    ordenados = sorted(lista_kmls, key=lambda k: 0 if _match_kml_por_cidade(k["name"], cidade_hint) else 1)
+    for k_item in ordenados:
+        if k_item.get("bbox") is not None and not _ponto_no_bbox(la, lo, k_item["bbox"], margem=0.08):
+            continue
+        hit = consultar_ponto_kml(la, lo, k_item["setores"])
+        if hit and hit.get("renda_media") is not None:
+            return round(float(hit["renda_media"]), 2), k_item["name"]
+    return None, ""
+
+
+def enriquecer_df_com_ferramentas_kml(
+    df_in,
+    service_drv=None,
+    cidade_padrao="",
+    auto_geocodificar=True,
+    kmls_extras=None,
+    df_pgv_extra=None,
+    polo_lat=None,
+    polo_lon=None,
+    sobrescrever_renda=False,
+    callback_progresso=None,
+    callback_status=None,
+):
+    """Cruza DataFrame com os KMLs do IBGE e planilhas PGV salvos em `AvaliaPro_Bases/_Ferramentas/`."""
+    if df_in is None or len(df_in) == 0:
+        return df_in, {"geo_rua": 0, "geo_bai": 0, "renda_ok": 0, "pgv_ok": 0, "n_kmls": 0, "n_pgvs": 0}
+
+    df_e = df_in.copy()
+    lista_kmls = list(kmls_extras or [])
+    if service_drv is not None:
+        lista_kmls.extend(carregar_kmls_salvos_drive(service_drv))
+    lista_pgvs = []
+    if df_pgv_extra is not None and len(df_pgv_extra) > 0:
+        lista_pgvs.append({"name": "PGV_Local", "df": df_pgv_extra})
+    if service_drv is not None:
+        lista_pgvs.extend(carregar_pgvs_salvos_drive(service_drv))
+
+    if callback_status and lista_kmls:
+        callback_status(f"🗺️ Consultando {len(lista_kmls)} KML(s) IBGE da pasta `_Ferramentas`...")
+
+    cache_geo = {}
+    n_geo_rua = n_geo_bai = n_renda_ok = n_pgv_ok = 0
+    total_r = max(1, len(df_e))
+
+    for pos_r, (idx_r, row) in enumerate(df_e.iterrows()):
+        cid_r = str(row.get("Cidade") or cidade_padrao or "").strip()
+        bbox_r = None
+        for km in lista_kmls:
+            if _match_kml_por_cidade(km["name"], cid_r):
+                bbox_r = km.get("bbox")
+                break
+
+        lat = pd.to_numeric(pd.Series([row.get("Latitude")]), errors="coerce").iloc[0]
+        lon = pd.to_numeric(pd.Series([row.get("Longitude")]), errors="coerce").iloc[0]
+
+        if (pd.isna(lat) or pd.isna(lon)) and auto_geocodificar:
+            g_lat, g_lon, g_prec = geocodificar_endereco_gratuito(
+                endereco=row.get("Endereço", ""),
+                bairro=row.get("Bairro", ""),
+                cidade=cid_r,
+                uf=row.get("UF", ""),
+                bbox_kml=bbox_r,
+                cache_geo=cache_geo,
+            )
+            if g_lat is not None and g_lon is not None:
+                lat, lon = g_lat, g_lon
+                df_e.at[idx_r, "Latitude"] = lat
+                df_e.at[idx_r, "Longitude"] = lon
+                if g_prec in ("Exata/Rua", "Rua"):
+                    n_geo_rua += 1
+                else:
+                    n_geo_bai += 1
+                if "Rastreio_Detetive" in df_e.columns:
+                    df_e.at[idx_r, "Rastreio_Detetive"] = _append_rastreio(
+                        df_e.at[idx_r, "Rastreio_Detetive"], f"Geo OSM ({g_prec})"
+                    )
+
+        if lista_kmls and pd.notna(lat) and pd.notna(lon):
+            renda_atual = pd.to_numeric(pd.Series([row.get("Renda Censitária (IBGE)")]), errors="coerce").iloc[0]
+            if sobrescrever_renda or pd.isna(renda_atual) or float(renda_atual) <= 0:
+                r_val, r_kml_nm = consultar_renda_em_kmls(float(lat), float(lon), lista_kmls, cidade_hint=cid_r)
+                if r_val is not None:
+                    df_e.at[idx_r, "Renda Censitária (IBGE)"] = r_val
+                    n_renda_ok += 1
+                    if "Rastreio_Detetive" in df_e.columns:
+                        df_e.at[idx_r, "Rastreio_Detetive"] = _append_rastreio(
+                            df_e.at[idx_r, "Rastreio_Detetive"], f"Renda IBGE ({r_kml_nm})"
+                        )
+
+        if lista_pgvs and str(row.get("Endereço") or "").strip():
+            pgv_atual = pd.to_numeric(pd.Series([row.get("PGV Prefeitura")]), errors="coerce").iloc[0]
+            if pd.isna(pgv_atual) or float(pgv_atual) <= 0:
+                for p_item in lista_pgvs:
+                    p_hit = consultar_pgv(p_item["df"], str(row.get("Endereço", "")), str(row.get("Bairro", "")))
+                    if p_hit and p_hit.get("valor"):
+                        df_e.at[idx_r, "PGV Prefeitura"] = p_hit["valor"]
+                        n_pgv_ok += 1
+                        break
+
+        if polo_lat is not None and polo_lon is not None and pd.notna(lat) and pd.notna(lon):
+            df_e.at[idx_r, "Distância ao Polo (m)"] = distancia_haversine_m(float(lat), float(lon), float(polo_lat), float(polo_lon))
+
+        if callback_progresso:
+            callback_progresso((pos_r + 1) / total_r)
+
+    return df_e, {
+        "geo_rua": n_geo_rua,
+        "geo_bai": n_geo_bai,
+        "renda_ok": n_renda_ok,
+        "pgv_ok": n_pgv_ok,
+        "n_kmls": len(lista_kmls),
+        "n_pgvs": len(lista_pgvs),
+    }
+
+
 def drive_reestilizar_planilhas_existentes(
     service,
     lista_arquivos,
     padronizar_esquema=True,
+    limpar_duplicatas=True,
+    cruzar_kml_ferramentas=False,
     callback_progresso=None,
     callback_status=None,
 ):
@@ -6239,8 +7161,17 @@ def drive_reestilizar_planilhas_existentes(
                 xlsx_novo = gerar_excel_planilha_mae_estilizado(df_lido, sheet_name="Tabela_Setor_Urbano")
             else:
                 df_lido, _, _ = ler_planilha_mae(buf_orig)
+                n_dup_rem = 0
+                n_rnd_add = 0
                 if padronizar_esquema and len(df_lido) > 0:
                     df_lido = padronizar_para_planilha_mae(df_lido)
+                if limpar_duplicatas and len(df_lido) > 1:
+                    df_lido, n_dup_rem = deduplicar_dataframe_inteligente(df_lido)
+                if cruzar_kml_ferramentas and len(df_lido) > 0:
+                    df_lido, st_km = enriquecer_df_com_ferramentas_kml(
+                        df_lido, service_drv=service, auto_geocodificar=True, sobrescrever_renda=False
+                    )
+                    n_rnd_add = st_km["renda_ok"]
                 xlsx_novo = gerar_excel_planilha_mae_estilizado(df_lido, sheet_name="Planilha_Mae")
 
             media = MediaIoBaseUpload(
@@ -6253,7 +7184,11 @@ def drive_reestilizar_planilhas_existentes(
             relatorio.append({
                 "Planilha no Drive": arq["caminho"],
                 "Amostras": len(df_lido),
-                "Status": "✅ Visual atualizado no Drive",
+                "Status": (
+                    "✅ Atualizada"
+                    + (f" · -{n_dup_rem} dup." if n_dup_rem > 0 else "")
+                    + (f" · +{n_rnd_add} Renda IBGE" if n_rnd_add > 0 else "")
+                ),
             })
         except Exception as exc_f:
             relatorio.append({
@@ -6514,6 +7449,19 @@ def _meta_avaliando_padrao():
         "iptu_valor": 0.0,
         "valor_compra_venda": 0.0,
         "valor_financiado": 0.0,
+        "data_coleta": "",
+        "latitude": None,
+        "longitude": None,
+        "renda_ibge_kml": None,
+        "pgv_prefeitura": None,
+        "setor_urbano": None,
+        "localizacao_vocacao": None,
+        "infraestrutura_urbana": None,
+        "testada_frente": None,
+        "topografia": None,
+        "situacao_quadra": None,
+        "posicao_solar": "",
+        "oferta_transacao": None,
         "obs_equacao": "",
     }
 
@@ -6573,6 +7521,10 @@ def inicializar_estado():
         "ultimo_zip_alimentar_bytes": None,
         "drive_planilhas_mae_lista": None,
         "ultimo_log_reestilizar": None,
+        "kmls_ferramentas_cache": None,
+        "_kmls_ferr_sig": None,
+        "pgvs_ferramentas_cache": None,
+        "_pgvs_ferr_sig": None,
         "base_mesclada_cidades": [],
         "drive_cidades_cache": None,
         "modo_busca_valor": "mercado",
@@ -6931,6 +7883,22 @@ elif st.session_state["etapa"] == 2:
                     st.session_state["avisos_rascunho_ia"] = avisos_rasc
                     st.session_state["modo_avaliando"] = "rascunho"
                     aplicar_dados_extraidos_em_meta(dados_ia, meta)
+                    # Consulta automática de Renda IBGE nos KMLs salvos em _Ferramentas (se Drive conectado e renda ausente)
+                    srv_e2, _ = obter_servico_drive()
+                    if srv_e2 is not None and meta.get("renda_ibge_kml") is None:
+                        kmls_e2 = carregar_kmls_salvos_drive(srv_e2)
+                        if kmls_e2:
+                            la_e2, lo_e2 = meta.get("latitude"), meta.get("longitude")
+                            if la_e2 is None or lo_e2 is None:
+                                la_e2, lo_e2, _ = geocodificar_endereco_gratuito(meta.get("endereco", ""), meta.get("bairro", ""), meta.get("cidade", ""), meta.get("uf", ""))
+                                if la_e2 is not None and lo_e2 is not None:
+                                    meta["latitude"], meta["longitude"] = la_e2, lo_e2
+                            if la_e2 is not None and lo_e2 is not None:
+                                r_e2, km_e2 = consultar_renda_em_kmls(la_e2, lo_e2, kmls_e2, cidade_hint=meta.get("cidade", ""))
+                                if r_e2 is not None:
+                                    meta["renda_ibge_kml"] = r_e2
+                                    avisos_rasc.append(f"Renda Censitária (IBGE) preenchida automaticamente via `_Ferramentas/{km_e2}`: **{fmt_moeda_ptbr(r_e2)}**.")
+                                    st.session_state["avisos_rascunho_ia"] = avisos_rasc
                 st.rerun()
 
         if st.session_state.get("dados_rascunho_ia"):
@@ -7291,6 +8259,23 @@ elif st.session_state["etapa"] == 3:
                 srv_ts, _ = obter_servico_drive()
                 if srv_ts is not None:
                     drive_salvar_tabela_setor(srv_ts, tab_s_upd)
+
+        # Consulta automática de Renda Censitária (IBGE) + Lat/Lon + PGV via `_Ferramentas`
+        srv_km_i, _ = obter_servico_drive()
+        if n_rec > 0 and srv_km_i is not None:
+            try:
+                kmls_chk_i = carregar_kmls_salvos_drive(srv_km_i)
+                pgvs_chk_i = carregar_pgvs_salvos_drive(srv_km_i)
+                if kmls_chk_i or pgvs_chk_i:
+                    df_pad, _ = enriquecer_df_com_ferramentas_kml(
+                        df_pad,
+                        service_drv=srv_km_i,
+                        cidade_padrao=cidade_atual,
+                        auto_geocodificar=True,
+                        sobrescrever_renda=False,
+                    )
+            except Exception:
+                pass
 
         if "Somar" in modo_integracao:
             st.session_state["usar_planilha_mae"] = True
@@ -7844,67 +8829,89 @@ elif st.session_state["etapa"] == 3:
                     st.success(f"✅ {st.session_state['ultimo_log_conservacao']}")
 
             with sp_kml:
+                kmls_drv_salvos = carregar_kmls_salvos_drive(service_drv) if service_drv is not None else []
+                pgvs_drv_salvos = carregar_pgvs_salvos_drive(service_drv) if service_drv is not None else []
+                if kmls_drv_salvos or pgvs_drv_salvos:
+                    nomes_km = ", ".join(f"`{k['name']}` ({len(k['setores'])} set.)" for k in kmls_drv_salvos)
+                    nomes_pg = ", ".join(f"`{p['name']}`" for p in pgvs_drv_salvos)
+                    st.success(
+                        f"🧰 **Pasta `_Ferramentas` ativa no Drive:** "
+                        + (f"KML(s): {nomes_km}" if kmls_drv_salvos else "")
+                        + (" · " if (kmls_drv_salvos and pgvs_drv_salvos) else "")
+                        + (f"PGV(s): {nomes_pg}" if pgvs_drv_salvos else "")
+                        + " — não precisa subir de novo!"
+                    )
+                else:
+                    st.info(
+                        f"💡 Suba seu KML do IBGE uma única vez aqui (ou na tela **Alimentar Planilhas → 🧰 Pasta _Ferramentas**) "
+                        f"marcando **Salvar em `{PASTA_DRIVE_PADRAO}/{PASTA_FERRAMENTAS_DRIVE}`** para o robô consultar sempre!"
+                    )
+
                 auto_geo_kml = st.checkbox("📍 Buscar Latitude e Longitude automaticamente pelo endereço (gratuito — OSM)", value=True, key="wiz_auto_geo_kml")
                 ck1, ck2 = st.columns(2)
-                arq_kml = ck1.file_uploader("KML do IBGE da cidade (.kml)", type=["kml"], key="wiz_kml", help="Preenche automaticamente a Renda Censitária (IBGE) para cada amostra e para o avaliando.")
-                arq_pgv = ck2.file_uploader("Planilha PGV Municipal (.xlsx — opcional)", type=["xlsx"], key="wiz_pgv")
+                arq_kml = ck1.file_uploader("Novo KML do IBGE (.kml — opcional se já estiver em _Ferramentas)", type=["kml"], key="wiz_kml")
+                arq_pgv = ck2.file_uploader("Nova Planilha PGV Municipal (.xlsx — opcional)", type=["xlsx"], key="wiz_pgv")
+                salvar_ferr_e3 = st.checkbox(
+                    f"💾 Salvar arquivos enviados acima em `{PASTA_DRIVE_PADRAO}/{PASTA_FERRAMENTAS_DRIVE}/` para reutilizar sempre",
+                    value=(service_drv is not None),
+                    disabled=(service_drv is None),
+                    key="wiz_chk_salvar_ferr_e3",
+                )
                 cp1, cp2 = st.columns(2)
                 polo_lat = cp1.number_input("Latitude Polo (opcional)", value=-19.932000, format="%.6f", key="wiz_plat")
                 polo_lon = cp2.number_input("Longitude Polo (opcional)", value=-43.938000, format="%.6f", key="wiz_plon")
-                if st.button("⚡ Geocodificar e Cruzar KML / PGV / Polo", type="primary", use_container_width=True):
-                    df_e = df_atual.copy()
-                    setores, bbox_kml, fmt_kml = None, None, ""
-                    if arq_kml:
-                        setores, fmt_kml = carregar_kml_ibge(arq_kml)
-                        bbox_kml = _calcular_bbox_kml(setores)
-                    df_pgv = carregar_pgv_rio(arq_pgv) if arq_pgv else None
-                    prog_geo = st.progress(0.0)
-                    cache_geo, n_geo_rua, n_geo_bai, n_renda_ok = {}, 0, 0, 0
-                    lats_out, lons_out, rendas, pgvs, dists = [], [], [], [], []
-                    for pos_r, (idx_r, row) in enumerate(df_e.iterrows()):
-                        lat = pd.to_numeric(row.get("Latitude"), errors="coerce")
-                        lon = pd.to_numeric(row.get("Longitude"), errors="coerce")
-                        if (pd.isna(lat) or pd.isna(lon)) and auto_geo_kml:
-                            g_lat, g_lon, g_prec = geocodificar_endereco_gratuito(row.get("Endereço", ""), row.get("Bairro", ""), row.get("Cidade", "") or cidade_atual, row.get("UF", ""), bbox_kml=bbox_kml, cache_geo=cache_geo)
-                            if g_lat is not None and g_lon is not None:
-                                lat, lon = g_lat, g_lon
-                                if g_prec in ("Exata/Rua", "Rua"):
-                                    n_geo_rua += 1
-                                else:
-                                    n_geo_bai += 1
-                        lats_out.append(lat); lons_out.append(lon)
-                        if setores and pd.notna(lat) and pd.notna(lon):
-                            s_hit = consultar_ponto_kml(float(lat), float(lon), setores)
-                            if s_hit and s_hit.get("renda_media") is not None:
-                                rendas.append(s_hit["renda_media"]); n_renda_ok += 1
-                            else:
-                                rendas.append(row.get("Renda Censitária (IBGE)"))
-                        else:
-                            rendas.append(row.get("Renda Censitária (IBGE)"))
-                        if df_pgv is not None and str(row.get("Endereço", "")).strip():
-                            p_hit = consultar_pgv(df_pgv, str(row.get("Endereço", "")), str(row.get("Bairro", "")))
-                            pgvs.append(p_hit["valor"] if p_hit else row.get("PGV Prefeitura"))
-                        else:
-                            pgvs.append(row.get("PGV Prefeitura"))
-                        dists.append(distancia_haversine_m(float(lat), float(lon), polo_lat, polo_lon) if (pd.notna(lat) and pd.notna(lon)) else row.get("Distância ao Polo (m)"))
-                        prog_geo.progress((pos_r + 1) / max(1, len(df_e)))
 
-                    df_e["Latitude"] = lats_out; df_e["Longitude"] = lons_out
-                    if setores:
-                        df_e["Renda Censitária (IBGE)"] = rendas
-                    if df_pgv is not None:
-                        df_e["PGV Prefeitura"] = pgvs
-                    df_e["Distância ao Polo (m)"] = dists
-                    renda_av_msg = ""
-                    if setores and (meta.get("endereco") or meta.get("bairro")):
-                        av_lat, av_lon, av_prec = geocodificar_endereco_gratuito(meta.get("endereco", ""), meta.get("bairro", ""), cidade_atual, bbox_kml=bbox_kml, cache_geo=cache_geo)
-                        if av_lat is not None and av_lon is not None:
-                            s_av = consultar_ponto_kml(float(av_lat), float(av_lon), setores)
-                            if s_av and s_av.get("renda_media") is not None:
-                                meta["renda_ibge_kml"] = round(float(s_av["renda_media"]), 2)
-                                renda_av_msg = f"Avaliando ({av_prec}) → Renda IBGE = **{fmt_moeda_ptbr(meta['renda_ibge_kml'])}**"
+                if st.button("⚡ Geocodificar e Cruzar com KML / PGV (_Ferramentas + Extras)", type="primary", use_container_width=True):
+                    kmls_ex = []
+                    df_pgv_ex = None
+                    if arq_kml:
+                        raw_kml_b = arq_kml.read()
+                        set_ex, fmt_ex = carregar_kml_ibge(io.BytesIO(raw_kml_b))
+                        if set_ex:
+                            kmls_ex.append({"id": "local", "name": arq_kml.name, "setores": set_ex, "bbox": _calcular_bbox_kml(set_ex), "fmt": fmt_ex})
+                        if salvar_ferr_e3 and service_drv is not None:
+                            _, kml_fid, _ = drive_garantir_pasta_ferramentas(service_drv)
+                            drive_upload_ferramenta(service_drv, kml_fid, arq_kml.name, raw_kml_b, mimetype="application/vnd.google-earth.kml+xml")
+                            st.session_state["_kmls_ferr_sig"] = None
+                    if arq_pgv:
+                        raw_pgv_b = arq_pgv.read()
+                        df_pgv_ex = carregar_pgv_rio(io.BytesIO(raw_pgv_b))
+                        if salvar_ferr_e3 and service_drv is not None:
+                            _, _, pgv_fid = drive_garantir_pasta_ferramentas(service_drv)
+                            drive_upload_ferramenta(service_drv, pgv_fid, arq_pgv.name, raw_pgv_b, mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+                            st.session_state["_pgvs_ferr_sig"] = None
+
+                    prog_geo = st.progress(0.0)
+                    with st.status("🗺️ Geocodificando e cruzando com os KMLs do IBGE...", expanded=True) as st_geo:
+                        df_e, st_km = enriquecer_df_com_ferramentas_kml(
+                            df_atual,
+                            service_drv=service_drv,
+                            cidade_padrao=cidade_atual,
+                            auto_geocodificar=auto_geo_kml,
+                            kmls_extras=kmls_ex,
+                            df_pgv_extra=df_pgv_ex,
+                            polo_lat=polo_lat,
+                            polo_lon=polo_lon,
+                            callback_progresso=lambda p: prog_geo.progress(min(1.0, p)),
+                            callback_status=lambda m: st.write(m),
+                        )
+                        renda_av_msg = ""
+                        todos_kmls = list(kmls_ex) + (carregar_kmls_salvos_drive(service_drv) if service_drv is not None else [])
+                        if todos_kmls and (meta.get("endereco") or meta.get("bairro")):
+                            av_lat, av_lon, av_prec = geocodificar_endereco_gratuito(meta.get("endereco", ""), meta.get("bairro", ""), cidade_atual)
+                            if av_lat is not None and av_lon is not None:
+                                r_av, km_av = consultar_renda_em_kmls(av_lat, av_lon, todos_kmls, cidade_hint=cidade_atual)
+                                if r_av is not None:
+                                    meta["renda_ibge_kml"] = r_av
+                                    renda_av_msg = f"Avaliando ({av_prec} · `{km_av}`) → Renda IBGE = **{fmt_moeda_ptbr(r_av)}**"
+                        st_geo.update(label=f"✅ Concluído: +{st_km['geo_rua'] + st_km['geo_bai']} coords · {st_km['renda_ok']} Rendas IBGE", state="complete", expanded=False)
+
                     st.session_state["df_pesquisa"] = padronizar_para_planilha_mae(df_e)
-                    st.session_state["ultimo_log_kml"] = {"n_total": len(df_e), "geo_rua": n_geo_rua, "geo_bai": n_geo_bai, "tem_kml": bool(setores), "n_setores": len(setores) if setores else 0, "renda_ok": n_renda_ok, "renda_av_msg": renda_av_msg}
+                    st.session_state["ultimo_log_kml"] = {
+                        "n_total": len(df_e), "geo_rua": st_km["geo_rua"], "geo_bai": st_km["geo_bai"],
+                        "tem_kml": st_km["n_kmls"] > 0, "n_setores": st_km["n_kmls"],
+                        "renda_ok": st_km["renda_ok"], "renda_av_msg": renda_av_msg,
+                    }
                     st.rerun()
 
                 log_kml = st.session_state.get("ultimo_log_kml")
@@ -8672,7 +9679,13 @@ elif st.session_state["etapa"] == 5:
                                     df_feed = df_feed[df_feed["Cidade"].apply(_norm_cidade_setor) == cid_alvo_n].copy()
                                 if av_p and meta.get("endereco"):
                                     linha_av = montar_registro_avaliando_para_planilha_mae(meta, st.session_state["av_valores_vars"], vu_estimado=vu_med, col_y=st.session_state["ultimo_col_y"])
-                                    df_feed = mesclar_sem_duplicatas(df_feed, pd.DataFrame([linha_av]))
+                                    df_av_one = pd.DataFrame([linha_av])
+                                    try:
+                                        if carregar_kmls_salvos_drive(service_save):
+                                            df_av_one, _ = enriquecer_df_com_ferramentas_kml(df_av_one, service_drv=service_save, cidade_padrao=meta.get("cidade") or "", auto_geocodificar=True, sobrescrever_renda=False)
+                                    except Exception:
+                                        pass
+                                    df_feed = mesclar_sem_duplicatas(df_feed, df_av_one)
                                 nm_mae, _, tot_mae, ac_mae = drive_alimentar_planilha_mae(service_save, meta.get("cidade") or "Geral", meta["tipologia"], df_feed, origem_tag="Último Cálculo", regiao=meta.get("regiao") or "", bairro=meta.get("bairro") or "")
                                 msg_mae_fin = f"  \n• Planilha-Mãe atualizada: `{PASTA_DRIVE_PADRAO}/{nome_cid_drv}/{nm_mae}` ({ac_mae} — **{tot_mae}** amostras)"
                             st.session_state["calculo_salvo_drive"] = True
@@ -9004,9 +10017,10 @@ elif st.session_state["etapa"] == "alimentar":
     else:
         st.success(f"☁️ **Google Drive conectado:** `{st.session_state.get('drive_email', 'Conta Google')}` — destino automático em `{PASTA_DRIVE_PADRAO}/<Cidade>/<Tipologia>/`.")
 
-    tab_al_pdfs, tab_al_visual = st.tabs([
-        "📄 1. Subir Laudos PDF e Distribuir nas Planilhas-Mãe",
-        "🎨 2. Atualizar Visual das Planilhas-Mãe Já Criadas (Drive e PC)",
+    tab_al_pdfs, tab_al_visual, tab_al_ferr = st.tabs([
+        "📄 1. Subir Laudos PDF e Distribuir",
+        "🎨 2. Atualizar Planilhas Existentes (Visual + Duplicatas)",
+        "🧰 3. Pasta _Ferramentas (KML IBGE & PGV)",
     ])
 
     # ------------------------------------------------------------------
@@ -9025,11 +10039,18 @@ elif st.session_state["etapa"] == "alimentar":
             key="al_up_pdfs_lote",
         )
 
-        ca1, ca2, ca3 = st.columns(3)
-        al_pad_setor = ca1.checkbox("🗺️ Padronizar Setor Urbano por Bairro", value=True, key="al_chk_setor")
-        al_pad_cons = ca2.checkbox("🔧 Garantir Conservação 1–6 CAIXA", value=True, key="al_chk_cons")
-        al_gravar_drv = ca3.checkbox(
-            "☁️ Salvar direto nas pastas do Drive",
+        ca1, ca2, ca3, ca4 = st.columns(4)
+        al_pad_setor = ca1.checkbox("🗺️ Setor Urbano por Bairro", value=True, key="al_chk_setor")
+        al_pad_cons = ca2.checkbox("🔧 Conservação 1–6 CAIXA", value=True, key="al_chk_cons")
+        al_usar_kml = ca3.checkbox(
+            "📍 Renda IBGE (_Ferramentas)",
+            value=(service_al is not None),
+            disabled=(service_al is None),
+            key="al_chk_kml_ferr",
+            help="Consulta os KMLs salvos uma única vez em AvaliaPro_Bases/_Ferramentas/KML_IBGE/ para preencher Renda IBGE e Lat/Lon automaticamente!",
+        )
+        al_gravar_drv = ca4.checkbox(
+            "☁️ Salvar direto no Drive",
             value=(service_al is not None),
             disabled=(service_al is None),
             key="al_chk_drv",
@@ -9146,6 +10167,19 @@ elif st.session_state["etapa"] == "alimentar":
                                     tratar_niveis_isolados="nenhum",
                                 )
 
+                            if al_usar_kml and service_al is not None:
+                                df_g, st_km_al = enriquecer_df_com_ferramentas_kml(
+                                    df_g,
+                                    service_drv=service_al,
+                                    cidade_padrao=cid_g,
+                                    auto_geocodificar=True,
+                                    callback_status=lambda m: st.write(m),
+                                )
+                                if st_km_al["renda_ok"] > 0:
+                                    st.write(f"📍 `{cid_g}/{tip_g}`: **+{st_km_al['renda_ok']} Renda(s) IBGE** preenchida(s) via `_Ferramentas/KML_IBGE/`.")
+
+                            df_g, _ = deduplicar_dataframe_inteligente(df_g)
+
                             slug_c = _sanitizar_nome_arquivo(cid_g, "Geral")
                             if eh_capital_brasil(cid_g) and bai_g:
                                 nome_arq_g = f"Planilha_Mae_{slug_c}_{_sanitizar_nome_arquivo(bai_g, 'Bairro')}_{tip_g}.xlsx"
@@ -9252,11 +10286,10 @@ elif st.session_state["etapa"] == "alimentar":
                         default=opcoes_cam,
                         key="al_sel_reestilizar",
                     )
-                    pad_esquema_al = st.checkbox(
-                        "Garantir todas as 50 colunas canônicas da Planilha-Mãe Padrão (sem apagar dados ou colunas extras)",
-                        value=True,
-                        key="al_chk_pad_esq",
-                    )
+                    ck_a1, ck_a2, ck_a3 = st.columns(3)
+                    pad_esquema_al = ck_a1.checkbox("Padronizar 60 colunas + células vermelhas faltantes", value=True, key="al_chk_pad_esq")
+                    limpar_dups_al = ck_a2.checkbox("🧹 Remover & mesclar duplicatas (ex.: mesmo endereço)", value=True, key="al_chk_limpar_dups")
+                    cruzar_kml_al = ck_a3.checkbox("📍 Completar Lat/Lon & Renda IBGE (_Ferramentas)", value=True, key="al_chk_kml_reest")
                     if st.button(
                         f"🎨 Atualizar Visual de {len(sel_cams)} Planilha(s) no Google Drive Agora",
                         type="primary",
@@ -9271,6 +10304,8 @@ elif st.session_state["etapa"] == "alimentar":
                                 service_al,
                                 alvos_r,
                                 padronizar_esquema=pad_esquema_al,
+                                limpar_duplicatas=limpar_dups_al,
+                                cruzar_kml_ferramentas=cruzar_kml_al,
                                 callback_progresso=lambda p: prog_r.progress(min(1.0, p)),
                                 callback_status=lambda m: st.write(m),
                             )
@@ -9293,6 +10328,7 @@ elif st.session_state["etapa"] == "alimentar":
             if len(up_pc_mae) == 1:
                 arq_u = up_pc_mae[0]
                 df_pc, _, _ = ler_planilha_mae(arq_u)
+                df_pc, _ = deduplicar_dataframe_inteligente(df_pc)
                 xlsx_pc = gerar_excel_planilha_mae_estilizado(df_pc, sheet_name="Planilha_Mae")
                 nome_pc = os.path.splitext(arq_u.name)[0] + "_Estilizada.xlsx"
                 st.download_button(
@@ -9308,6 +10344,7 @@ elif st.session_state["etapa"] == "alimentar":
                 with zipfile.ZipFile(z_pc, "w", zipfile.ZIP_DEFLATED) as zf_pc:
                     for arq_u in up_pc_mae:
                         df_pc, _, _ = ler_planilha_mae(arq_u)
+                        df_pc, _ = deduplicar_dataframe_inteligente(df_pc)
                         zf_pc.writestr(arq_u.name, gerar_excel_planilha_mae_estilizado(df_pc, sheet_name="Planilha_Mae"))
                 st.download_button(
                     f"⬇️ Baixar {len(up_pc_mae)} Planilhas-Mãe Estilizadas (.zip)",
@@ -9317,6 +10354,80 @@ elif st.session_state["etapa"] == "alimentar":
                     type="primary",
                     use_container_width=True,
                 )
+
+    # ------------------------------------------------------------------
+    # ABA 3: PASTA CENTRAL `_Ferramentas` NO DRIVE (UPLOAD ÚNICO DE KML & PGV)
+    # ------------------------------------------------------------------
+    with tab_al_ferr:
+        balao_guia(
+            "🧰 Suba seus KMLs e PGVs UMA ÚNICA VEZ!",
+            f"Todos os arquivos enviados aqui ficam guardados permanentemente em <code>{PASTA_DRIVE_PADRAO}/{PASTA_FERRAMENTAS_DRIVE}/</code> no Google Drive "
+            "(separados das pastas de cidades). Sempre que você subir laudos PDF, importar dados ou atualizar planilhas antigas, o robô consulta esses KMLs automaticamente para preencher <b>Renda Censitária (IBGE)</b>!",
+            tipo="ok",
+        )
+        if service_al is None:
+            st.warning("Conecte seu Google Drive acima para criar e gerenciar a pasta `_Ferramentas`.")
+        else:
+            _, kml_fid_t, pgv_fid_t = drive_garantir_pasta_ferramentas(service_al)
+            cf1, cf2 = st.columns(2)
+
+            with cf1:
+                st.markdown(f"##### 🗺️ Arquivos KML do IBGE (`{PASTA_FERRAMENTAS_DRIVE}/{SUBPASTA_KML_IBGE}/`)")
+                ups_kml = st.file_uploader(
+                    "Suba um ou mais arquivos .kml (ex.: BH.kml, Ipatinga.kml, Santana.kml):",
+                    type=["kml"],
+                    accept_multiple_files=True,
+                    key="ferr_up_kmls",
+                )
+                if ups_kml and st.button(f"☁️ Salvar {len(ups_kml)} KML(s) em _Ferramentas", type="primary", use_container_width=True, key="ferr_btn_up_kml"):
+                    with st.spinner("Salvando KML(s) permanentemente na pasta _Ferramentas..."):
+                        for uk in ups_kml:
+                            drive_upload_ferramenta(service_al, kml_fid_t, uk.name, uk.read(), mimetype="application/vnd.google-earth.kml+xml")
+                        st.session_state["_kmls_ferr_sig"] = None
+                        st.session_state["kmls_ferramentas_cache"] = None
+                    st.success("✅ KML(s) salvos! O robô passará a consultá-los automaticamente.")
+                    st.rerun()
+
+                arqs_kml_salvos = drive_listar_arquivos_ferramentas(service_al, kml_fid_t, ext_filter=".kml")
+                if arqs_kml_salvos:
+                    st.dataframe(pd.DataFrame([
+                        {"Arquivo KML": a["name"], "Tamanho (KB)": a["size_kb"], "Atualizado": a["modifiedTime"]}
+                        for a in arqs_kml_salvos
+                    ]), use_container_width=True, hide_index=True)
+                    kml_del_nm = st.selectbox("Remover KML salvo (opcional):", options=["—"] + [a["name"] for a in arqs_kml_salvos], key="ferr_del_kml_sel")
+                    if kml_del_nm != "—" and st.button(f"🗑️ Mover `{kml_del_nm}` para lixeira", key="ferr_del_kml_btn"):
+                        alvo_k = next(a for a in arqs_kml_salvos if a["name"] == kml_del_nm)
+                        drive_excluir_arquivo_ferramenta(service_al, alvo_k["id"])
+                        st.session_state["_kmls_ferr_sig"] = None
+                        st.rerun()
+                else:
+                    st.caption("Nenhum KML salvo ainda nesta pasta.")
+
+            with cf2:
+                st.markdown(f"##### 📑 Planilhas PGV Municipais (`{PASTA_FERRAMENTAS_DRIVE}/{SUBPASTA_PGV}/`)")
+                ups_pgv = st.file_uploader(
+                    "Suba planilhas PGV (.xlsx — opcional):",
+                    type=["xlsx"],
+                    accept_multiple_files=True,
+                    key="ferr_up_pgvs",
+                )
+                if ups_pgv and st.button(f"☁️ Salvar {len(ups_pgv)} PGV(s) em _Ferramentas", type="primary", use_container_width=True, key="ferr_btn_up_pgv"):
+                    with st.spinner("Salvando PGV(s) na pasta _Ferramentas..."):
+                        for upg in ups_pgv:
+                            drive_upload_ferramenta(service_al, pgv_fid_t, upg.name, upg.read(), mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+                        st.session_state["_pgvs_ferr_sig"] = None
+                        st.session_state["pgvs_ferramentas_cache"] = None
+                    st.success("✅ PGV(s) salvas! O robô passará a consultá-las automaticamente.")
+                    st.rerun()
+
+                arqs_pgv_salvos = drive_listar_arquivos_ferramentas(service_al, pgv_fid_t, ext_filter=".xlsx")
+                if arqs_pgv_salvos:
+                    st.dataframe(pd.DataFrame([
+                        {"Arquivo PGV": a["name"], "Tamanho (KB)": a["size_kb"], "Atualizado": a["modifiedTime"]}
+                        for a in arqs_pgv_salvos
+                    ]), use_container_width=True, hide_index=True)
+                else:
+                    st.caption("Nenhuma planilha PGV salva ainda nesta pasta.")
 
     st.divider()
     if st.button("⬅️ Voltar ao Início", use_container_width=True, key="al_btn_voltar_home"):
