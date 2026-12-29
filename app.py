@@ -3,6 +3,7 @@ app.py — AvaliaPro v2.0 • Fluxo Guiado NBR 14.653 (SisReN / SisDEA)
 Interface passo a passo intuitiva para Engenharia de Avaliações (CAIXA).
 """
 import io
+import math
 import os
 import time
 import itertools
@@ -3173,6 +3174,483 @@ def _sanitizar_nome_arquivo(texto, fallback="Calculo_Avaliando"):
     return t[:110] if t else fallback
 
 
+ESCALA_CONSERV_1_4_PADRAO = {
+    1: ("Pequenos Reparos", 3),   # -> 3 (Reparos Importantes)
+    2: ("Regular", 4),            # -> 4 (Reparos Simples)
+    3: ("Bom", 5),                # -> 5 (Bom)
+    4: ("Novo", 6),               # -> 6 (Novo / Reformado)
+}
+
+
+def minimo_micronumerosidade_nivel_nbr(n_amostras):
+    """
+    ABNT NBR 14.653-2 (Anexo A, item A.2.1 — Micronumerosidade por característica/nível):
+      - n <= 30        -> mínimo 3 dados por característica/nível
+      - 30 < n <= 100  -> mínimo 10% de n (arredondado para cima, sempre >= 3)
+      - n > 100        -> mínimo 10 dados por característica/nível
+    """
+    n = int(n_amostras or 0)
+    if n <= 30:
+        return 3
+    if n <= 100:
+        return max(3, int(math.ceil(0.10 * n)))
+    return 10
+
+
+def _eh_variavel_qualitativa_micro(nome_var, serie_num=None):
+    """
+    Identifica variáveis sujeitas à verificação de micronumerosidade por característica/nível
+    (Dicotômicas e Códigos Alocados — ex.: Estado de Conservação, Padrão, Setor Urbano, etc.).
+    """
+    tipo = _tipo_variavel_sisren_dea(nome_var)
+    if tipo in ("Dicotômica (0/1)", "Código Alocado"):
+        return True, tipo
+    # Também verifica variáveis inteiras discretas de poucos níveis (ex.: Dormitórios, Vagas, Suítes) apenas para classes isoladas
+    up = str(nome_var or "").upper()
+    if any(k in up for k in ("DORMIT", "QUARTO", "SUIT", "SUÍT", "BANHEIR", "VAGA", "PAVIMENT")):
+        return True, "Discreta"
+    return False, "Quantitativa"
+
+
+def verificar_micronumerosidade_niveis(df_clean, vars_x):
+    """
+    Verifica a micronumerosidade por nível/classe (ABNT NBR 14.653-2, Anexo A, item A.2.1)
+    para todas as variáveis qualitativas (Códigos Alocados e Dicotômicas) presentes em `vars_x`.
+    Retorna dicionário detalhado com `ok`, `min_nbr`, `violacoes`, `indices_isolados` e `resumo_str`.
+    """
+    n = len(df_clean) if df_clean is not None else 0
+    if n == 0 or not vars_x:
+        return {
+            "ok": True,
+            "ok_estrito_nbr": True,
+            "min_nbr": 3,
+            "violacoes": [],
+            "violacoes_graves": [],
+            "indices_isolados": [],
+            "resumo_str": "",
+        }
+
+    min_nbr = minimo_micronumerosidade_nivel_nbr(n)
+    violacoes = []
+    violacoes_graves = []
+    indices_iso = set()
+
+    for v in vars_x:
+        if v not in df_clean.columns:
+            continue
+        eh_qual, tipo_v = _eh_variavel_qualitativa_micro(v, df_clean[v])
+        if not eh_qual:
+            continue
+        # Para variáveis discretas quantitativas (Dormitórios/Vagas), aplica apenas o piso mínimo de 3 em nível isolado;
+        # Para Códigos Alocados e Dicotômicas (Conservação, Padrão, Setor, Elevador, Oferta, etc.), aplica a regra completa NBR A.2.1!
+        min_var = min_nbr if tipo_v in ("Dicotômica (0/1)", "Código Alocado") else 3
+
+        s_vals = pd.to_numeric(df_clean[v], errors="coerce").dropna()
+        if len(s_vals) == 0:
+            continue
+        # Agrupa por valor numérico arredondado (códigos inteiros ou 2 casas)
+        s_grp = s_vals.round(2)
+        vc = s_grp.value_counts().sort_index()
+        for nivel_val, qtd in vc.items():
+            qtd_i = int(qtd)
+            if qtd_i < min_var:
+                niv_fmt = str(int(round(nivel_val))) if abs(float(nivel_val) - round(float(nivel_val))) < 1e-6 else f"{float(nivel_val):.2f}"
+                idxs_niv = df_clean.index[s_grp.reindex(df_clean.index) == nivel_val].tolist()
+                item_v = {
+                    "variavel": v,
+                    "tipo": tipo_v,
+                    "nivel": float(nivel_val),
+                    "nivel_fmt": niv_fmt,
+                    "qtd": qtd_i,
+                    "minimo_nbr": min_var,
+                    "grave": (qtd_i < 3) or (tipo_v in ("Dicotômica (0/1)", "Código Alocado")),
+                    "indices": idxs_niv,
+                }
+                violacoes.append(item_v)
+                if item_v["grave"]:
+                    violacoes_graves.append(item_v)
+                    indices_iso.update(idxs_niv)
+
+    partes_txt = [
+        f"`{it['variavel']}` nível **{it['nivel_fmt']}**: {it['qtd']} dado(s) (mín. NBR: {it['minimo_nbr']})"
+        for it in violacoes
+    ]
+    return {
+        "ok": len(violacoes_graves) == 0,
+        "ok_estrito_nbr": len(violacoes) == 0,
+        "min_nbr": min_nbr,
+        "violacoes": violacoes,
+        "violacoes_graves": violacoes_graves,
+        "indices_isolados": sorted(indices_iso),
+        "resumo_str": " · ".join(partes_txt),
+    }
+
+
+def diagnosticar_escala_conservacao(df_in):
+    """
+    Diagnostica a coluna `Estado de Conservação` na base ativa:
+      1) Detecta se a base está na escala antiga 1–4 (1 Pequenos Reparos, 2 Regular, 3 Bom, 4 Novo)
+         ou misturada (maioria em 1–4 + alguns dados novos em 5–6);
+      2) Verifica micronumerosidade por nível segundo NBR 14.653-2 (A.2.1);
+      3) Retorna tabela de frequências para exibição clara ao usuário.
+    """
+    res_vazio = {
+        "tem_coluna": False,
+        "n_preenchidos": 0,
+        "n_vazios": 0,
+        "escala_suspeita_1_4": False,
+        "escala_misturada": False,
+        "motivo_escala": "",
+        "micro_ok": True,
+        "min_nbr": 3,
+        "niveis_violados": [],
+        "tabela_freq": [],
+    }
+    if df_in is None or len(df_in) == 0 or "Estado de Conservação" not in df_in.columns:
+        return res_vazio
+
+    s_c = _normalizar_num_ptbr(df_in["Estado de Conservação"])
+    s_valid = s_c.dropna().round().astype(int)
+    n_tot = len(df_in)
+    n_pre = len(s_valid)
+    n_vaz = n_tot - n_pre
+    if n_pre == 0:
+        res_vazio.update({"tem_coluna": True, "n_vazios": n_vaz})
+        return res_vazio
+
+    min_nbr = minimo_micronumerosidade_nivel_nbr(n_pre)
+    vc = s_valid.value_counts().sort_index()
+    pct_1_4 = float((s_valid <= 4).mean())
+    pct_1_3 = float((s_valid <= 3).mean())
+    max_v = int(s_valid.max())
+    med_v = float(s_valid.median())
+    n_5_6 = int((s_valid >= 5).sum())
+
+    escala_1_4 = False
+    escala_misturada = False
+    motivo = ""
+    if max_v <= 4 and med_v <= 3.0 and n_pre >= 4:
+        escala_1_4 = True
+        motivo = (
+            f"Todos os {n_pre} dados de `Estado de Conservação` estão entre **1 e {max_v}** (mediana = {med_v:g}). "
+            "Isso indica **escala antiga 1–4** (`1` Pequenos Reparos, `2` Regular, `3` Bom, `4` Novo) fora do padrão oficial CAIXA 1–6."
+        )
+    elif pct_1_4 >= 0.78 and pct_1_3 >= 0.55 and n_5_6 > 0 and n_pre >= 6:
+        escala_1_4 = True
+        escala_misturada = True
+        motivo = (
+            f"**Escala misturada detectada:** {int((s_valid <= 4).sum())} dados ({pct_1_4*100:.0f}%) estão em **1–4** (mediana = {med_v:g}, típico da escala antiga 1–4), "
+            f"enquanto **{n_5_6} dado(s)** estão em **5–6** (escala CAIXA 1–6). Essa mistura distorce o modelo e causa violação de micronumerosidade!"
+        )
+
+    tab_freq = []
+    niveis_viol = []
+    for nota, qtd in vc.items():
+        qtd_i = int(qtd)
+        desc_caixa = ESCALAS_CAIXA_DESC["CONSERV"].get(int(nota), "Fora da escala")
+        desc_1_4 = ESCALA_CONSERV_1_4_PADRAO.get(int(nota), ("—", None))[0]
+        ok_m = qtd_i >= min_nbr
+        if not ok_m:
+            niveis_viol.append((int(nota), qtd_i))
+        tab_freq.append({
+            "Nota Atual": int(nota),
+            "Qtd. Dados": qtd_i,
+            "Significado Padrão CAIXA (1–6)": desc_caixa,
+            "Se Escala Antiga (1–4)": desc_1_4,
+            "Micronumerosidade (NBR A.2.1)": "✅ OK" if ok_m else f"🔴 Abaixo do mín. ({min_nbr})",
+        })
+
+    return {
+        "tem_coluna": True,
+        "n_preenchidos": n_pre,
+        "n_vazios": n_vaz,
+        "escala_suspeita_1_4": escala_1_4,
+        "escala_misturada": escala_misturada,
+        "motivo_escala": motivo,
+        "micro_ok": len(niveis_viol) == 0,
+        "min_nbr": min_nbr,
+        "niveis_violados": niveis_viol,
+        "tabela_freq": tab_freq,
+    }
+
+
+def converter_escala_conservacao_1_4_para_1_6(df_in, mapa_conv=None, proteger_origens_1_6=True):
+    """
+    Converte `Estado de Conservação` da escala antiga 1–4 para o padrão oficial CAIXA 1–6.
+    Por padrão: 1 (Pequenos Reparos)->3, 2 (Regular)->4, 3 (Bom)->5, 4 (Novo)->6.
+    Quando `proteger_origens_1_6=True`, preserva linhas já vindas de IA/Web/Laudos/Último Cálculo
+    ou que já possuam nota 5 ou 6 para nunca converter duas vezes.
+    """
+    if df_in is None or len(df_in) == 0 or "Estado de Conservação" not in df_in.columns:
+        return df_in, 0
+
+    mapa = mapa_conv or {1: 3, 2: 4, 3: 5, 4: 6}
+    df = df_in.copy()
+    n_conv = 0
+    origens_ja_1_6 = ("busca automática", "modo detetive", "último cálculo", "ultimo calculo", "revisão", "revisao", "conservação ia", "conservacao ia")
+
+    for idx, row in df.iterrows():
+        v_num = pd.to_numeric(_normalizar_num_ptbr(pd.Series([row.get("Estado de Conservação")])), errors="coerce").iloc[0]
+        if pd.isna(v_num):
+            continue
+        v_int = int(round(float(v_num)))
+        if v_int not in mapa:
+            continue
+        if proteger_origens_1_6:
+            orig_s = str(row.get("Origem_Dado") or "").lower()
+            rast_s = str(row.get("Rastreio_Detetive") or "").lower()
+            if any(k in orig_s for k in origens_ja_1_6) or "conservação convertida" in rast_s or "conservação estimada" in rast_s:
+                continue
+        novo_v = int(mapa[v_int])
+        if novo_v != v_int:
+            df.at[idx, "Estado de Conservação"] = float(novo_v)
+            n_conv += 1
+            if "Rastreio_Detetive" in df.columns:
+                df.at[idx, "Rastreio_Detetive"] = _append_rastreio(
+                    df.at[idx, "Rastreio_Detetive"], f"Conservação convertida 1–4→1–6 ({v_int}→{novo_v})"
+                )
+    return df, n_conv
+
+
+def estimar_estado_conservacao_base(
+    df_in,
+    api_key="",
+    cidade_padrao="",
+    tipologia_padrao="",
+    usar_ia=True,
+    converter_1_4_antes=True,
+    mapa_1_4=None,
+    tratar_niveis_isolados="reagrupar",  # "reagrupar" | "desabilitar" | "nenhum"
+    reestimar_todos_com_ia=False,
+):
+    """
+    Padroniza e estima `Estado de Conservação` para o padrão oficial CAIXA (1 a 6):
+      1) Se detectada escala 1–4 (ou solicitado), converte 1–4 → 1–6 sem duplicar linhas já em 1–6;
+      2) Estima lacunas (ou recalibra toda a base quando `reestimar_todos_com_ia=True`) usando:
+         - Gemini + Google Search (se api_key disponível e usar_ia=True) analisando endereço, bairro, idade, padrão e VU relativo;
+         - Fallback determinístico baseado em Idade Aparente + posição relativa do Valor Unitário dentro do mesmo Padrão/Bairro;
+      3) Opcionalmente resolve violações de micronumerosidade por nível (ex.: 1 único dado com nota 6),
+         reagrupando para o nível vizinho com mais dados ou desabilitando (`Habilitado = False`).
+    """
+    if df_in is None or len(df_in) == 0:
+        return df_in, {"convertidos": 0, "estimados_ia": 0, "estimados_local": 0, "isolados_tratados": 0, "msg": "Base vazia."}
+
+    df = df_in.copy()
+    if "Estado de Conservação" not in df.columns:
+        df["Estado de Conservação"] = np.nan
+
+    n_conv = 0
+    diag_ini = diagnosticar_escala_conservacao(df)
+    if converter_1_4_antes and diag_ini["escala_suspeita_1_4"]:
+        df, n_conv = converter_escala_conservacao_1_4_para_1_6(df, mapa_conv=mapa_1_4, proteger_origens_1_6=True)
+
+    # Identifica linhas para estimar via IA (vazias, fora de 1..6, ou todas se reestimar_todos_com_ia=True)
+    s_c = _normalizar_num_ptbr(df["Estado de Conservação"])
+    idxs_alvo = []
+    for idx in df.index:
+        v_cur = s_c.loc[idx]
+        if reestimar_todos_com_ia or pd.isna(v_cur) or float(v_cur) < 1 or float(v_cur) > 6:
+            idxs_alvo.append(idx)
+
+    n_ia = 0
+    if usar_ia and api_key and idxs_alvo:
+        # Calcula mediana de VU da base para contextualizar a IA sobre imóveis reformados/novos vs. antigos
+        vu_ser = _normalizar_num_ptbr(df["Valor Unitário (R$/m²)"]) if "Valor Unitário (R$/m²)" in df.columns else pd.Series(dtype=float)
+        vu_med_base = float(vu_ser.median()) if len(vu_ser.dropna()) > 0 else 0.0
+
+        lote_tam = 10
+        for start in range(0, min(len(idxs_alvo), 60), lote_tam):
+            lote_ids = idxs_alvo[start : start + lote_tam]
+            itens_p = []
+            for lid in lote_ids:
+                r = df.loc[lid]
+                itens_p.append({
+                    "linha_id": int(lid),
+                    "endereco": str(r.get("Endereço", "")),
+                    "bairro": str(r.get("Bairro", "")),
+                    "cidade": str(r.get("Cidade", "") or cidade_padrao),
+                    "tipologia": str(r.get("Tipologia", "") or tipologia_padrao),
+                    "idade_aparente": None if pd.isna(r.get("Idade Aparente")) else float(r.get("Idade Aparente")),
+                    "padrao_acabamento": None if pd.isna(r.get("Padrão de Acabamento")) else float(r.get("Padrão de Acabamento")),
+                    "area_total": None if pd.isna(r.get("Área Total (m²)")) else float(r.get("Área Total (m²)")),
+                    "valor_unitario": None if pd.isna(r.get("Valor Unitário (R$/m²)")) else float(r.get("Valor Unitário (R$/m²)")),
+                    "nota_anterior": None if pd.isna(s_c.loc[lid]) else float(s_c.loc[lid]),
+                })
+
+            prompt_c = f"""
+Você é um Engenheiro de Avaliações (ABNT NBR 14.653-2 / CAIXA / Ross-Heidecke).
+Estime ou recalibre o **Estado de Conservação** dos imóveis abaixo estritamente na **Escala Oficial CAIXA de 1 a 6**:
+- `1` = Demolição
+- `2` = Ruim
+- `3` = Reparos Importantes
+- `4` = Reparos Simples (Regular)
+- `5` = Bom
+- `6` = Novo / Reformado (USO RESTRITO: só atribua 6 se o imóvel for realmente novo ou totalmente reformado; se `idade_aparente >= 3` sem evidência de reforma total, use no máximo 5).
+
+Mediana geral do Valor Unitário desta base: R$ {vu_med_base:,.2f}/m².
+Se `nota_anterior` já estiver coerente com a escala 1–6 (4, 5 ou 6 coerente com padrão/idade/VU), preserve ou ajuste finamente. Evite criar níveis extremos isolados (como apenas 1 imóvel com nota 1 ou 6) sem forte evidência.
+
+Retorne SOMENTE um bloco JSON válido delimitado por ```json e ```:
+```json
+{{
+  "resultados": [
+    {{"linha_id": 0, "conservacao": 5, "motivo": "Bom estado compatível com padrão e R$/m²"}}
+  ]
+}}
+```
+
+IMÓVEIS:
+{json.dumps(itens_p, ensure_ascii=False, indent=2)}
+"""
+            try:
+                resp, _, _, _ = _chamar_gemini_inteligente(
+                    api_key=api_key,
+                    contents=prompt_c,
+                    tipo_tarefa="rapido",
+                    usar_web=True,
+                    temperature=0.1,
+                )
+                d_c = _extrair_json_bloco(getattr(resp, "text", "") or "")
+                for it in (d_c.get("resultados") or []):
+                    lid = it.get("linha_id")
+                    val_c = _parse_float_seguro(it.get("conservacao"))
+                    if lid is not None and lid in df.index and val_c is not None:
+                        c_int = max(1, min(6, int(round(val_c))))
+                        # Trava de idade >= 3 anos não recebe 6 (Novo) sem reforma
+                        id_r = _parse_float_seguro(df.at[lid, "Idade Aparente"]) if "Idade Aparente" in df.columns else None
+                        if id_r is not None and id_r >= 3 and c_int >= 6:
+                            c_int = 5
+                        df.at[lid, "Estado de Conservação"] = float(c_int)
+                        n_ia += 1
+                        if "Rastreio_Detetive" in df.columns:
+                            mot = str(it.get("motivo") or "Estimado via IA (1–6 CAIXA)").strip()[:60]
+                            df.at[lid, "Rastreio_Detetive"] = _append_rastreio(
+                                df.at[lid, "Rastreio_Detetive"], f"Conservação IA={c_int} ({mot})"
+                            )
+            except Exception:
+                pass
+
+    # Fallback determinístico local para qualquer célula ainda vazia ou fora de 1..6
+    s_c2 = _normalizar_num_ptbr(df["Estado de Conservação"])
+    vu_all = _normalizar_num_ptbr(df["Valor Unitário (R$/m²)"]) if "Valor Unitário (R$/m²)" in df.columns else pd.Series(np.nan, index=df.index)
+    pad_all = _normalizar_num_ptbr(df["Padrão de Acabamento"]) if "Padrão de Acabamento" in df.columns else pd.Series(np.nan, index=df.index)
+    n_local = 0
+    for idx in df.index:
+        v_cur = s_c2.loc[idx]
+        if pd.notna(v_cur) and 1 <= float(v_cur) <= 6:
+            continue
+        id_r = _parse_float_seguro(df.at[idx, "Idade Aparente"]) if "Idade Aparente" in df.columns else None
+        est_c = None
+        mot_l = ""
+        if id_r is not None:
+            if id_r <= 1:
+                est_c = 6
+            elif id_r <= 10:
+                est_c = 5
+            elif id_r <= 25:
+                est_c = 4
+            else:
+                est_c = 3
+            mot_l = f"Idade aparente ({int(round(id_r))}a)"
+        else:
+            # Estima pelo quantil do Valor Unitário dentro do mesmo Padrão (ou base inteira)
+            p_v = pad_all.loc[idx]
+            vu_v = vu_all.loc[idx]
+            if pd.notna(vu_v):
+                sub_vu = vu_all[pad_all == p_v].dropna() if pd.notna(p_v) else vu_all.dropna()
+                if len(sub_vu) < 4:
+                    sub_vu = vu_all.dropna()
+                if len(sub_vu) >= 3:
+                    q25, q75 = float(sub_vu.quantile(0.25)), float(sub_vu.quantile(0.75))
+                    if vu_v < q25:
+                        est_c = 4
+                    elif vu_v <= q75:
+                        est_c = 5
+                    else:
+                        est_c = 5
+                    mot_l = "Posição relativa R$/m²"
+        if est_c is None:
+            est_c = 5
+            mot_l = "Padrão mercado (Bom)"
+        df.at[idx, "Estado de Conservação"] = float(est_c)
+        n_local += 1
+        if "Rastreio_Detetive" in df.columns:
+            df.at[idx, "Rastreio_Detetive"] = _append_rastreio(
+                df.at[idx, "Rastreio_Detetive"], f"Conservação estimada={est_c} ({mot_l})"
+            )
+
+    # Passo 3: Tratar níveis isolados (violação de micronumerosidade NBR A.2.1 — ex.: 1 único dado com nota 6)
+    n_iso_tratados = 0
+    if tratar_niveis_isolados in ("reagrupar", "desabilitar"):
+        s_cf = _normalizar_num_ptbr(df["Estado de Conservação"])
+        # Considera apenas linhas habilitadas ao medir micronumerosidade
+        mask_hab = _parse_bool_habilitado(df["Habilitado"]) if "Habilitado" in df.columns else pd.Series(True, index=df.index)
+        df_h = df[mask_hab & s_cf.notna()]
+        min_nbr_c = minimo_micronumerosidade_nivel_nbr(len(df_h))
+        vc = s_cf.loc[df_h.index].round().astype(int).value_counts()
+
+        if tratar_niveis_isolados == "reagrupar" and len(vc) >= 2:
+            # Reagrupa níveis abaixo do mínimo para o nível vizinho existente mais próximo (preferindo um nível já válido)
+            for _ in range(4):
+                s_cf = _normalizar_num_ptbr(df["Estado de Conservação"])
+                df_h = df[mask_hab & s_cf.notna()]
+                min_nbr_c = minimo_micronumerosidade_nivel_nbr(len(df_h))
+                vc = s_cf.loc[df_h.index].round().astype(int).value_counts()
+                niveis_baixos = [int(nv) for nv, q in vc.items() if int(q) < min_nbr_c]
+                if not niveis_baixos or len(vc) <= 2:
+                    break
+                # Pega o nível com menos dados primeiro (ex.: 1 único dado 6)
+                nv_alvo = min(niveis_baixos, key=lambda x: int(vc[x]))
+                outros_nvs = [int(x) for x in vc.index if int(x) != nv_alvo]
+                if not outros_nvs:
+                    break
+                # Escolhe vizinho mais próximo (desempate pelo de maior frequência)
+                nv_dest = min(outros_nvs, key=lambda x: (abs(x - nv_alvo), -int(vc[x])))
+                idxs_mv = df.index[mask_hab & (s_cf.round() == nv_alvo)].tolist()
+                for id_m in idxs_mv:
+                    df.at[id_m, "Estado de Conservação"] = float(nv_dest)
+                    n_iso_tratados += 1
+                    if "Rastreio_Detetive" in df.columns:
+                        df.at[id_m, "Rastreio_Detetive"] = _append_rastreio(
+                            df.at[id_m, "Rastreio_Detetive"],
+                            f"Conservação reagrupada p/ micronumerosidade NBR ({nv_alvo}→{nv_dest})",
+                        )
+        elif tratar_niveis_isolados == "desabilitar":
+            if "Habilitado" not in df.columns:
+                df["Habilitado"] = True
+            for nv, q in vc.items():
+                if int(q) < min_nbr_c:
+                    idxs_des = df.index[mask_hab & (s_cf.round() == int(nv))].tolist()
+                    for id_d in idxs_des:
+                        df.at[id_d, "Habilitado"] = False
+                        n_iso_tratados += 1
+                        if "Rastreio_Detetive" in df.columns:
+                            df.at[id_d, "Rastreio_Detetive"] = _append_rastreio(
+                                df.at[id_d, "Rastreio_Detetive"],
+                                f"Desabilitado (*) p/ micronumerosidade NBR (Conservação={int(nv)}, n={int(q)}<{min_nbr_c})",
+                            )
+
+    partes_m = []
+    if n_conv > 0:
+        partes_m.append(f"**{n_conv}** convertido(s) de 1–4 → 1–6 CAIXA")
+    if n_ia > 0:
+        partes_m.append(f"**{n_ia}** estimado(s)/calibrado(s) pela IA")
+    if n_local > 0:
+        partes_m.append(f"**{n_local}** estimado(s) por idade/mercado local")
+    if n_iso_tratados > 0:
+        acao_i = "reagrupado(s) p/ nível vizinho" if tratar_niveis_isolados == "reagrupar" else "desabilitado(s) (`*`)"
+        partes_m.append(f"**{n_iso_tratados}** dado(s) de nível isolado {acao_i} (micronumerosidade NBR)")
+
+    msg_final = "Estado de Conservação ajustado: " + (" · ".join(partes_m) if partes_m else "nenhuma alteração necessária.") + "."
+    return df, {
+        "convertidos": n_conv,
+        "estimados_ia": n_ia,
+        "estimados_local": n_local,
+        "isolados_tratados": n_iso_tratados,
+        "msg": msg_final,
+    }
+
+
 def _tipo_variavel_sisren_dea(nome_var):
     """Classifica a variável para orientar o cadastro no SisReN / SisDEA."""
     up = str(nome_var or "").upper()
@@ -3462,6 +3940,7 @@ def _construir_resultado_sisren(
 
     df_clean = df_num.dropna(subset=vars_x + [col_y]).copy()
     n_val = len(df_clean)
+    micro_niveis = verificar_micronumerosidade_niveis(df_clean, vars_x)
     micro = {
         "n_valido": n_val,
         "k": k,
@@ -3469,6 +3948,7 @@ def _construir_resultado_sisren(
         "n_min_g2": n_min_g2,
         "n_min_g3": n_min_g3,
         "var_gargalo": var_gargalo if n_nulos_max > 0 else "",
+        "niveis": micro_niveis,
     }
     if n_val < n_min_g1:
         return {"sucesso": False, "erro": "MICRONUMEROSIDADE", "micro": micro}
@@ -3632,6 +4112,8 @@ def _construir_resultado_sisren(
             "durbin_watson": dw_val,
             "resid_stud": resid_stud,
             "moran": None,
+            "micro_niveis_ok": bool(micro_niveis["ok"]),
+            "micro_niveis": micro_niveis,
         },
         "avaliando_pred": av_pred,
         "defesa_texto": defesa,
@@ -3721,6 +4203,13 @@ def _pontuar_modelo_nbr(res, n_dados_desab=0, sig_limite=9.9, vu_ref_mercado=Non
     if bp_p is not None and bp_p > 0.05:
         score += 4.0
 
+    # 7. Micronumerosidade por característica/nível (NBR 14.653-2, Anexo A, item A.2.1)
+    mn_info = (res.get("micro") or {}).get("niveis") or {}
+    if mn_info and not mn_info.get("ok", True):
+        score -= 95.0 + 25.0 * len(mn_info.get("violacoes_graves") or [])
+    elif mn_info and not mn_info.get("ok_estrito_nbr", True):
+        score -= 18.0 * len(mn_info.get("violacoes") or [])
+
     score += min(k, 5) * 1.5
     score -= n_dados_desab * 0.10
     score -= n_extrap * 3.0
@@ -3743,6 +4232,9 @@ def _enquadramento_nbr(res, sig_limite=9.9):
         motivos.append(f"Multicolinearidade severa (FIV = {fiv_max:.2f} ≥ 10)")
     if n_val < 3 * (k + 1):
         motivos.append(f"Micronumerosidade insuficiente (n={n_val} < {3 * (k + 1)})")
+    mn_info = (res.get("micro") or {}).get("niveis") or {}
+    if mn_info and not mn_info.get("ok", True):
+        motivos.append(f"Micronumerosidade por nível violada (NBR A.2.1): {mn_info.get('resumo_str', '')}")
     atende_norma = len(motivos) == 0
     atende_meta = atende_norma and (sig_max <= sig_limite)
     return atende_norma, atende_meta, motivos
@@ -4235,6 +4727,49 @@ def otimizar_modelos_nbr(
                     "atende_norma": at_norma,
                     "atende_meta": at_meta,
                 })
+
+                # Se violou micronumerosidade por nível (ex.: 1 único dado com Conservação 6) e pode desabilitar dados,
+                # testa automaticamente desabilitar os dados desses níveis isolados!
+                mn_c = (res_c.get("micro") or {}).get("niveis") or {}
+                idxs_iso_c = list(mn_c.get("indices_isolados") or [])
+                if (
+                    permitir_desabilitar_dados
+                    and not mn_c.get("ok", True)
+                    and 0 < len(idxs_iso_c) <= min(max_dados_desab, max(2, int(len(df_trab) * 0.20)))
+                ):
+                    df_san = df_trab.drop(index=[i for i in idxs_iso_c if i in df_trab.index]).copy()
+                    if len(df_san) >= 3 * (len(comb) + 1):
+                        res_san = _construir_resultado_sisren(
+                            df_base=df_san,
+                            vars_x=comb,
+                            col_y=col_y,
+                            avaliando=av_sub,
+                            modo=modo_sw,
+                            sig_limite=sig_limite,
+                            vu_ref_mercado=vu_ref_mercado,
+                            modo_busca_valor=modo_busca_valor,
+                        )
+                        if res_san and res_san.get("sucesso"):
+                            at_n_s, at_m_s, _ = _enquadramento_nbr(res_san, sig_limite=sig_limite)
+                            sc_s = _pontuar_modelo_nbr(
+                                res_san,
+                                n_dados_desab=len(idxs_iso_c),
+                                sig_limite=sig_limite,
+                                vu_ref_mercado=vu_ref_mercado,
+                                modo_busca_valor=modo_busca_valor,
+                            )
+                            mot_iso = f"Micronumerosidade NBR A.2.1 ({mn_c.get('resumo_str', 'nível isolado')[:70]})"
+                            rem_iso = [(idx_i, 0.0, mot_iso) for idx_i in idxs_iso_c]
+                            resultados.append({
+                                "score": sc_s,
+                                "vars": list(comb),
+                                "av_valores": dict(av_sub),
+                                "res": res_san,
+                                "df_trab_usado": df_san,
+                                "outliers_desabilitados": rem_iso,
+                                "atende_norma": at_n_s,
+                                "atende_meta": at_m_s,
+                            })
         except Exception:
             pass
         feito += 1
@@ -4268,21 +4803,27 @@ def otimizar_modelos_nbr(
 
         novos_podados = []
         for item in top_fase1:
-            cands_p = _podar_dados_para_eficiencia(
-                df_inicial=item["df_trab_usado"],
-                comb=item["vars"],
-                col_y=col_y,
-                av_sub=item["av_valores"],
-                modo_sw=modo_sw,
-                res_inicial=item["res"],
-                max_desab=max_dados_desab,
-                sig_limite=sig_limite,
-                max_testes_por_passo=6,
-                vu_ref_mercado=vu_ref_mercado,
-                modo_busca_valor=modo_busca_valor,
-                max_checkpoints_eval=2,
-            )
-            novos_podados.extend(cands_p)
+            rem_ja = list(item.get("outliers_desabilitados") or [])
+            lim_rest = max(0, int(max_dados_desab) - len(rem_ja))
+            if lim_rest > 0:
+                cands_p = _podar_dados_para_eficiencia(
+                    df_inicial=item["df_trab_usado"],
+                    comb=item["vars"],
+                    col_y=col_y,
+                    av_sub=item["av_valores"],
+                    modo_sw=modo_sw,
+                    res_inicial=item["res"],
+                    max_desab=lim_rest,
+                    sig_limite=sig_limite,
+                    max_testes_por_passo=6,
+                    vu_ref_mercado=vu_ref_mercado,
+                    modo_busca_valor=modo_busca_valor,
+                    max_checkpoints_eval=2,
+                )
+                for cp_it in cands_p:
+                    if rem_ja:
+                        cp_it["outliers_desabilitados"] = rem_ja + list(cp_it["outliers_desabilitados"])
+                novos_podados.extend(cands_p)
             feito += 1
             if callback_progresso:
                 callback_progresso(min(1.0, feito / max(1, total_etapas)))
@@ -5004,6 +5545,7 @@ def inicializar_estado():
         "mapa_setor_cidades": {},
         "ultimo_log_setor_bairro": None,
         "ultimo_log_kml": None,
+        "ultimo_log_conservacao": None,
         "base_mesclada_cidades": [],
         "drive_cidades_cache": None,
         "modo_busca_valor": "mercado",
@@ -5057,6 +5599,7 @@ def resetar_novo_calculo():
     st.session_state["mapa_setor_cidades"] = {}
     st.session_state["ultimo_log_setor_bairro"] = None
     st.session_state["ultimo_log_kml"] = None
+    st.session_state["ultimo_log_conservacao"] = None
     st.session_state["avaliando_meta"].pop("renda_ibge_kml", None)
     st.session_state["base_mesclada_cidades"] = []
     st.session_state["modo_busca_valor"] = "mercado"
@@ -6625,6 +7168,137 @@ elif st.session_state["etapa"] == 3:
                     st.rerun()
 
     # ==================================================================
+    # GESTOR DE ESTADO DE CONSERVAÇÃO (ESCALA OFICIAL 1–6 CAIXA + MICRONUMEROSIDADE)
+    # ==================================================================
+    if st.session_state["df_pesquisa"] is not None:
+        diag_cons_e3 = diagnosticar_escala_conservacao(st.session_state["df_pesquisa"])
+        if diag_cons_e3["tem_coluna"]:
+            alerta_cons = (
+                diag_cons_e3["escala_suspeita_1_4"]
+                or (not diag_cons_e3["micro_ok"])
+                or diag_cons_e3["n_vazios"] > 0
+            )
+            exp_cons_open = (
+                diag_cons_e3["escala_suspeita_1_4"]
+                or (not diag_cons_e3["micro_ok"])
+                or bool(st.session_state.get("ultimo_log_conservacao"))
+            )
+            if diag_cons_e3["escala_suspeita_1_4"]:
+                tit_cons = "🔧 Estado de Conservação — 🚨 Escala fora do padrão (1–4) detectada na base!"
+            elif not diag_cons_e3["micro_ok"]:
+                tit_cons = f"🔧 Estado de Conservação — ⚠️ Violação de micronumerosidade ({len(diag_cons_e3['niveis_violados'])} nível(is) isolado(s))!"
+            else:
+                tit_cons = "🔧 Estado de Conservação (Escala Oficial 1–6 CAIXA • Micronumerosidade OK)"
+
+            with st.expander(tit_cons, expanded=exp_cons_open):
+                if diag_cons_e3["escala_suspeita_1_4"]:
+                    st.error(f"🚨 {diag_cons_e3['motivo_escala']}")
+                if not diag_cons_e3["micro_ok"]:
+                    viol_txt_c = " · ".join([f"Nota **{nv}**: apenas **{q}** dado(s)" for nv, q in diag_cons_e3["niveis_violados"]])
+                    st.warning(
+                        f"⚠️ **Micronumerosidade por nível (ABNT NBR 14.653-2, Anexo A, item A.2.1):** "
+                        f"{viol_txt_c} (mínimo normativo para esta base: **{diag_cons_e3['min_nbr']}** dados por nível)."
+                    )
+                if diag_cons_e3["n_vazios"] > 0:
+                    st.info(f"ℹ️ Há **{diag_cons_e3['n_vazios']} amostra(s)** com `Estado de Conservação` vazio.")
+
+                if diag_cons_e3["tabela_freq"]:
+                    st.dataframe(pd.DataFrame(diag_cons_e3["tabela_freq"]), use_container_width=True, hide_index=True)
+
+                st.markdown("**1. Conversão de Escala Antiga (`1` Pequenos Reparos, `2` Regular, `3` Bom, `4` Novo → Padrão CAIXA `1–6`):**")
+                mc1, mc2, mc3, mc4 = st.columns(4)
+                map_c1 = mc1.number_input("1 (Peq. Reparos) →", min_value=1, max_value=6, value=3, step=1, key="e3_map_c1")
+                map_c2 = mc2.number_input("2 (Regular) →", min_value=1, max_value=6, value=4, step=1, key="e3_map_c2")
+                map_c3 = mc3.number_input("3 (Bom) →", min_value=1, max_value=6, value=5, step=1, key="e3_map_c3")
+                map_c4 = mc4.number_input("4 (Novo) →", min_value=1, max_value=6, value=6, step=1, key="e3_map_c4")
+                mapa_1_4_ui = {1: int(map_c1), 2: int(map_c2), 3: int(map_c3), 4: int(map_c4)}
+
+                c_op_c1, c_op_c2 = st.columns([1.4, 1.4])
+                acao_iso_lbl = c_op_c1.selectbox(
+                    "Se sobrar nível isolado fora da micronumerosidade (ex.: 1 único dado nota 6):",
+                    options=[
+                        "🔄 Reagrupar nível isolado para o nível vizinho (ex.: 6 → 5)",
+                        "✂️ Desabilitar (*) linhas de níveis isolados",
+                        "⏸️ Apenas avisar (não alterar níveis isolados)",
+                    ],
+                    index=0,
+                    key="e3_acao_iso_conserv",
+                )
+                acao_iso_cod = "reagrupar" if "Reagrupar" in acao_iso_lbl else ("desabilitar" if "Desabilitar" in acao_iso_lbl else "nenhum")
+                reest_all_ia = c_op_c2.checkbox(
+                    "🤖 Recalibrar TODA a base com IA (além das lacunas) para o padrão 1–6 CAIXA",
+                    value=False,
+                    key="e3_chk_reest_cons_all",
+                )
+
+                bc1, bc2 = st.columns(2)
+                if bc1.button(
+                    "🔄 Converter 1–4 → 1–6 e Ajustar Micronumerosidade Agora",
+                    type="primary" if diag_cons_e3["escala_suspeita_1_4"] else "secondary",
+                    use_container_width=True,
+                    key="e3_btn_conv_conserv",
+                ):
+                    df_c_out, log_c = estimar_estado_conservacao_base(
+                        st.session_state["df_pesquisa"],
+                        api_key="",
+                        cidade_padrao=cidade_atual,
+                        tipologia_padrao=tip_atual,
+                        usar_ia=False,
+                        converter_1_4_antes=True,
+                        mapa_1_4=mapa_1_4_ui,
+                        tratar_niveis_isolados=acao_iso_cod,
+                        reestimar_todos_com_ia=False,
+                    )
+                    # Se o usuário clicou explícito em Converter mesmo quando já havia alguns 5/6, garante a conversão
+                    if log_c["convertidos"] == 0 and diag_cons_e3["escala_suspeita_1_4"]:
+                        df_c_out, n_cv2 = converter_escala_conservacao_1_4_para_1_6(df_c_out, mapa_conv=mapa_1_4_ui, proteger_origens_1_6=True)
+                        log_c["convertidos"] += n_cv2
+                    st.session_state["df_pesquisa"] = df_c_out
+                    st.session_state["ultimo_log_conservacao"] = log_c["msg"]
+                    if service_drv is not None and not st.session_state.get("base_mesclada_cidades") and cidade_atual:
+                        try:
+                            drive_alimentar_planilha_mae(
+                                service_drv, cidade_atual, tip_atual, df_c_out,
+                                origem_tag="Ajuste Conservação 1-6", regiao=regiao_atual, bairro=bairro_atual
+                            )
+                        except Exception:
+                            pass
+                    st.rerun()
+
+                if bc2.button(
+                    "🤖 Estimar / Padronizar Conservação (1–6 CAIXA) com IA + Mercado",
+                    type="primary" if (not diag_cons_e3["escala_suspeita_1_4"] and alerta_cons) else "secondary",
+                    use_container_width=True,
+                    key="e3_btn_est_conserv_ia",
+                ):
+                    with st.spinner("Padronizando e estimando Estado de Conservação na escala oficial 1–6 CAIXA..."):
+                        df_c_out, log_c = estimar_estado_conservacao_base(
+                            st.session_state["df_pesquisa"],
+                            api_key=api_key,
+                            cidade_padrao=cidade_atual,
+                            tipologia_padrao=tip_atual,
+                            usar_ia=bool(api_key),
+                            converter_1_4_antes=True,
+                            mapa_1_4=mapa_1_4_ui,
+                            tratar_niveis_isolados=acao_iso_cod,
+                            reestimar_todos_com_ia=reest_all_ia,
+                        )
+                    st.session_state["df_pesquisa"] = df_c_out
+                    st.session_state["ultimo_log_conservacao"] = log_c["msg"]
+                    if service_drv is not None and not st.session_state.get("base_mesclada_cidades") and cidade_atual:
+                        try:
+                            drive_alimentar_planilha_mae(
+                                service_drv, cidade_atual, tip_atual, df_c_out,
+                                origem_tag="Conservação IA 1-6", regiao=regiao_atual, bairro=bairro_atual
+                            )
+                        except Exception:
+                            pass
+                    st.rerun()
+
+                if st.session_state.get("ultimo_log_conservacao"):
+                    st.success(f"✅ {st.session_state['ultimo_log_conservacao']}")
+
+    # ==================================================================
     # PRÉVIA EDITÁVEL DA BASE ATUAL
     # ==================================================================
     if st.session_state["df_pesquisa"] is not None:
@@ -7194,14 +7868,60 @@ elif st.session_state["etapa"] == 4:
                 "Inclua **`Área Terreno (m²)`** ou **`Relação Terreno/Construção`** no modelo."
             )
 
-        # Termômetro de Micronumerosidade ao vivo
+        # Alerta imediato na Etapa 4 se Estado de Conservação estiver na escala antiga 1–4
+        diag_cons_e4 = diagnosticar_escala_conservacao(df_trab)
+        if diag_cons_e4["escala_suspeita_1_4"]:
+            st.error(
+                f"🚨 **Estado de Conservação fora do padrão 1–6 CAIXA:** {diag_cons_e4['motivo_escala']} "
+                "Volte na **Etapa 3 → 🔧 Estado de Conservação** para converter 1–4 → 1–6 e estimar os dados antes de rodar."
+            )
+
+        # Termômetro de Micronumerosidade ao vivo (Global + Por Nível/Classe NBR 14.653-2, Anexo A, item A.2.1)
         if vars_sel:
-            n_comp = int(df_trab[vars_sel + [col_vu]].dropna().shape[0])
+            df_comp_e4 = df_trab.dropna(subset=vars_sel + [col_vu])
+            n_comp = int(len(df_comp_e4))
             n_min = 3 * (len(vars_sel) + 1)
-            if n_comp >= n_min:
-                st.success(f"✅ **Micronumerosidade OK:** {n_comp} amostras completas para {len(vars_sel)} variável(is) (mínimo NBR: {n_min}).")
-            else:
-                st.error(f"🚫 **Atenção à Micronumerosidade:** {n_comp} amostras completas para {len(vars_sel)} variáveis (mínimo NBR: {n_min}). Reduza variáveis ou complete dados na Etapa 3.")
+            mn_e4 = verificar_micronumerosidade_niveis(df_comp_e4, vars_sel)
+
+            if n_comp >= n_min and mn_e4["ok"]:
+                st.success(
+                    f"✅ **Micronumerosidade OK (Global e por Nível — NBR 14.653-2):** "
+                    f"{n_comp} amostras completas para {len(vars_sel)} variável(is) (mín. global: {n_min} · mín. por nível qualitativo: {mn_e4['min_nbr']})."
+                )
+            elif n_comp < n_min:
+                st.error(
+                    f"🚫 **Atenção à Micronumerosidade Global:** {n_comp} amostras completas para {len(vars_sel)} variáveis "
+                    f"(mínimo NBR: {n_min}). Reduza variáveis ou complete dados na Etapa 3."
+                )
+            if not mn_e4["ok"]:
+                st.error(
+                    f"🚨 **VIOLAÇÃO DE MICRONUMEROSIDADE POR NÍVEL (NBR 14.653-2, Anexo A, item A.2.1):**  \n"
+                    f"{mn_e4['resumo_str']}.  \n"
+                    "Ter apenas 1 ou 2 dados em um nível de variável qualitativa/código alocado (ex.: 1 único dado com Conservação 6) "
+                    "viola a norma e distorce a regressão!"
+                )
+                cm_fix1, cm_fix2 = st.columns(2)
+                if cm_fix1.button(
+                    f"✂️ Desabilitar (*) {len(mn_e4['indices_isolados'])} dado(s) de nível isolado na base",
+                    type="primary",
+                    use_container_width=True,
+                    key="e4_btn_desab_isolados",
+                ):
+                    df_p_up = st.session_state["df_pesquisa"].copy()
+                    if "Habilitado" not in df_p_up.columns:
+                        df_p_up["Habilitado"] = True
+                    for idx_iso in mn_e4["indices_isolados"]:
+                        if idx_iso in df_p_up.index:
+                            df_p_up.at[idx_iso, "Habilitado"] = False
+                            if "Rastreio_Detetive" in df_p_up.columns:
+                                df_p_up.at[idx_iso, "Rastreio_Detetive"] = _append_rastreio(
+                                    df_p_up.at[idx_iso, "Rastreio_Detetive"], "Desabilitado (*) — nível isolado (NBR A.2.1)"
+                                )
+                    st.session_state["df_pesquisa"] = df_p_up
+                    st.rerun()
+                if cm_fix2.button("🔧 Ajustar / Reagrupar Escala na Etapa 3", use_container_width=True, key="e4_btn_go_e3_micro"):
+                    st.session_state["etapa"] = 3
+                    st.rerun()
 
         # Valores do Avaliando para cada variável escolhida
         st.subheader("🎯 Valores do Imóvel Avaliando nas Variáveis Escolhidas")
@@ -7416,6 +8136,49 @@ elif st.session_state["etapa"] == 5:
                 st.session_state["calculo_salvo_drive"] = False
                 st.session_state["info_salvamento_drive"] = ""
                 st.session_state["aderencia_web_res"] = None
+                st.rerun()
+
+        # Alerta / Bloqueio normativo de Micronumerosidade por Nível (ABNT NBR 14.653-2, Anexo A, item A.2.1)
+        mn_e5 = (res.get("micro") or {}).get("niveis") or {}
+        if mn_e5 and not mn_e5.get("ok", True):
+            st.error(
+                f"🚨 **VIOLAÇÃO DE MICRONUMEROSIDADE POR NÍVEL (ABNT NBR 14.653-2, Anexo A, item A.2.1):**  \n"
+                f"{mn_e5.get('resumo_str', '')}.  \n"
+                "Níveis isolados em variáveis qualitativas/códigos alocados invalidam a regressão na auditoria CAIXA."
+            )
+            cm5_1, cm5_2 = st.columns(2)
+            idxs_iso_e5 = list(mn_e5.get("indices_isolados") or [])
+            if idxs_iso_e5 and cm5_1.button(
+                f"✂️ Desabilitar {len(idxs_iso_e5)} dado(s) isolado(s) e Recalcular",
+                type="primary",
+                use_container_width=True,
+                key="e5_btn_fix_micro_niveis",
+            ):
+                df_t_e5 = st.session_state["ultimo_df_trab"].drop(
+                    index=[i for i in idxs_iso_e5 if i in st.session_state["ultimo_df_trab"].index]
+                ).copy()
+                with st.spinner("Recalculando sem os dados de níveis isolados..."):
+                    res_fix_mn = _construir_resultado_sisren(
+                        df_base=df_t_e5,
+                        vars_x=res["vars_ativas"],
+                        col_y=st.session_state["ultimo_col_y"],
+                        avaliando=st.session_state["av_valores_vars"],
+                        modo=modo_sw,
+                        sig_limite=9.9,
+                    )
+                novo_map_mn = dict(out_map_e5)
+                mot_mn_e5 = f"Micronumerosidade NBR A.2.1 ({mn_e5.get('resumo_str', 'nível isolado')[:70]})"
+                for idx_im in idxs_iso_e5:
+                    novo_map_mn[idx_im] = (0.0, mot_mn_e5)
+                st.session_state["ultimo_resultado"] = res_fix_mn
+                st.session_state["ultimo_df_trab"] = df_t_e5
+                st.session_state["outliers_desabilitados_map"] = novo_map_mn
+                st.session_state["calculo_salvo_drive"] = False
+                st.session_state["info_salvamento_drive"] = ""
+                st.session_state["aderencia_web_res"] = None
+                st.rerun()
+            if cm5_2.button("🔧 Ajustar Escala / Dados na Etapa 3", use_container_width=True, key="e5_btn_go_e3_micro"):
+                st.session_state["etapa"] = 3
                 st.rerun()
 
         # Diagnóstico normativo ABNT NBR 14.653-2 (Bloqueio visual para Sig > 29,9% + Otimização dirigida de dados/variáveis)
