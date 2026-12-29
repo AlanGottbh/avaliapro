@@ -3,6 +3,7 @@ app.py — AvaliaPro v2.0 • Fluxo Guiado NBR 14.653 (SisReN / SisDEA)
 Interface passo a passo intuitiva para Engenharia de Avaliações (CAIXA).
 """
 import io
+import zipfile
 import math
 import os
 import time
@@ -50,25 +51,54 @@ st.set_page_config(
     layout="wide",
 )
 
-# --- CSS limpo e moderno ---
+# --- CSS limpo e moderno (AvaliaPro UI Redesenhada) ---
 st.markdown(
     """
     <style>
-    .block-container { padding-top: 3.2rem; padding-bottom: 2.5rem; max-width: 1200px; }
-    .stMetric { border: 1px solid rgba(148, 163, 184, 0.35); border-radius: 10px; padding: 10px 14px; }
-    .hero-box {
-        border: 1px solid rgba(148, 163, 184, 0.35);
-        border-radius: 14px;
-        padding: 2rem;
-        text-align: center;
-        margin-top: 1rem;
-        margin-bottom: 1.5rem;
+    .block-container { padding-top: 2.6rem; padding-bottom: 2.5rem; max-width: 1220px; }
+    .stMetric {
+        border: 1px solid rgba(148, 163, 184, 0.30);
+        border-radius: 12px;
+        padding: 12px 16px;
+        background: rgba(148, 163, 184, 0.04);
     }
+    .hero-box {
+        border: 1px solid rgba(31, 78, 120, 0.28);
+        background: linear-gradient(135deg, rgba(31, 78, 120, 0.09), rgba(15, 107, 122, 0.04));
+        border-radius: 16px;
+        padding: 1.7rem 2rem;
+        text-align: center;
+        margin-top: 0.3rem;
+        margin-bottom: 1.3rem;
+    }
+    .nav-card {
+        border: 1px solid rgba(148, 163, 184, 0.32);
+        border-radius: 14px;
+        padding: 1.15rem 1.25rem;
+        min-height: 142px;
+        margin-bottom: 0.65rem;
+        background: rgba(148, 163, 184, 0.03);
+    }
+    .nav-card h4 { margin: 0 0 0.4rem 0; font-size: 1.06rem; }
+    .nav-card p { margin: 0; font-size: 0.89rem; opacity: 0.86; line-height: 1.45; }
+    .balao-guia {
+        border-radius: 12px;
+        padding: 0.72rem 1rem;
+        margin: 0.25rem 0 0.85rem 0;
+        font-size: 0.88rem;
+        line-height: 1.46;
+        border-left: 4px solid #1F4E78;
+        background: rgba(31, 78, 120, 0.08);
+    }
+    .balao-guia.dica { border-left-color: #0F6B7A; background: rgba(15, 107, 122, 0.08); }
+    .balao-guia.alerta { border-left-color: #D97706; background: rgba(217, 119, 6, 0.10); }
+    .balao-guia.ok { border-left-color: #16A34A; background: rgba(22, 163, 74, 0.09); }
+    .balao-titulo { font-weight: 700; margin-bottom: 0.12rem; display: block; }
     .step-pill {
         display: inline-block;
-        padding: 6px 12px;
+        padding: 6px 13px;
         border-radius: 20px;
-        font-size: 0.85rem;
+        font-size: 0.84rem;
         font-weight: 600;
         margin-right: 6px;
         margin-bottom: 6px;
@@ -80,13 +110,30 @@ st.markdown(
         border-color: #1F4E78;
     }
     .step-done {
-        background-color: rgba(34, 197, 94, 0.18);
+        background-color: rgba(34, 197, 94, 0.16);
         border-color: rgba(34, 197, 94, 0.55);
+    }
+    .stTabs [data-baseweb="tab-list"] { gap: 6px; }
+    .stTabs [data-baseweb="tab"] {
+        border-radius: 10px 10px 0 0;
+        padding: 8px 15px;
+        font-weight: 600;
     }
     </style>
     """,
     unsafe_allow_html=True,
 )
+
+
+def balao_guia(titulo, texto, tipo="info", sempre_mostrar=False):
+    """Exibe um balão limpo de explicação rápida para guiar o avaliador sem poluir a tela."""
+    if not sempre_mostrar and not st.session_state.get("mostrar_baloes_ajuda", True):
+        return
+    cls = tipo if tipo in ("info", "dica", "alerta", "ok") else "info"
+    st.markdown(
+        f'<div class="balao-guia {cls}"><span class="balao-titulo">{titulo}</span>{texto}</div>',
+        unsafe_allow_html=True,
+    )
 
 
 # ==============================================================================
@@ -163,7 +210,7 @@ IGNORA_COLUNAS_VAR = (
     "HABILITADO", "STATUS", "ID", "DADO", "ENDERE", "COMPLEMENTO", "BAIRRO", "INFORMANTE", "TELEFONE",
     "FONE", "CONTATO", "LINK", "ORIGEM", "FONTE", "OBSERVA", "ARQUIVO", "CIDADE",
     "UF", "CEP", "TIPOLOGIA", "LATITUDE", "LONGITUDE", "VALOR TOTAL", "VALOR UNIT",
-    "DATA", "CD_SETOR", "RASTREIO",
+    "DATA", "CD_SETOR", "RASTREIO", "EMPREENDIMENTO", "TIPO EMPREEND", "ITENS DE LAZER", "PORTARIA",
 )
 
 # Planilha-Mãe Padrão Universal (SisReN + SisDEA Web + Variáveis Fixas e Coringas CAIXA/NBR)
@@ -208,15 +255,25 @@ COLUNAS_PLANILHA_MAE_PADRAO = [
     "Elevador",
     "Andar_Sem_Elevador",
     "Andar_Com_Elevador",
-    # Programa de Necessidades e Variáveis Coringas
+    # Programa de Necessidades da Unidade & Vagas Detalhadas
     "Dormitórios",
     "Suítes",
     "Banheiros",
     "Total Geral de Vagas",
     "Vagas Cobertas",
+    "Vagas Descobertas",
+    "Vagas Livres",
+    "Vagas Presas",
     "Varanda",
+    # Dados do Empreendimento e Condomínio
+    "Empreendimento / Condomínio",
+    "Tipo Empreendimento",
+    "Qtd. Blocos / Torres",
+    "Total de Unidades",
+    "Portaria / Segurança",
     "Infra Lazer",
     "Piscina / Área Gourmet",
+    "Itens de Lazer / Condomínio",
     "Posição Solar / Vista",
     "Condomínio (R$/mês)",
     "IPTU Anual (R$)",
@@ -230,7 +287,9 @@ COLUNAS_PLANILHA_MAE_PADRAO = [
 
 COLUNAS_TEXTO_MAE = {
     "Endereço", "Complemento", "Bairro", "Cidade", "UF", "CEP",
-    "Informante", "Telefone", "Link_Anuncio", "Tipologia", "Data_Coleta", "Origem_Dado", "Rastreio_Detetive",
+    "Informante", "Telefone", "Link_Anuncio", "Tipologia", "Data_Coleta",
+    "Empreendimento / Condomínio", "Tipo Empreendimento", "Portaria / Segurança",
+    "Itens de Lazer / Condomínio", "Origem_Dado", "Rastreio_Detetive",
 }
 
 # Mapeamento inteligente de sinônimos (Excel antigo, SisReN, SisDEA Web, Gemini IA) -> Coluna Canônica
@@ -273,9 +332,18 @@ SINONIMOS_PLANILHA_MAE = {
     "Dormitórios": ["dormitórios", "dormitorios", "dormitor", "quartos", "qtd quartos", "dorms"],
     "Suítes": ["suítes", "suites", "qtd suites"],
     "Banheiros": ["banheiros", "banhos", "wc", "bwc"],
-    "Total Geral de Vagas": ["total geral de vagas", "vagas", "total_vagas", "garagem", "vagas garagem"],
-    "Vagas Cobertas": ["vagas cobertas", "vagas_cobertas"],
+    "Total Geral de Vagas": ["total geral de vagas", "vagas", "total_vagas", "garagem", "vagas garagem", "vagas_total"],
+    "Vagas Cobertas": ["vagas cobertas", "vagas_cobertas", "vaga coberta"],
+    "Vagas Descobertas": ["vagas descobertas", "vagas_descobertas", "vaga descoberta"],
+    "Vagas Livres": ["vagas livres", "vagas_livres", "vaga livre"],
+    "Vagas Presas": ["vagas presas", "vagas_presas", "vaga presa", "vagas em linha"],
     "Varanda": ["varanda", "sacada", "varanda gourmet"],
+    "Empreendimento / Condomínio": ["empreendimento / condominio", "empreendimento", "nome condominio", "nome_condominio", "nome_empreendimento", "edificio", "residencial"],
+    "Tipo Empreendimento": ["tipo empreendimento", "tipo_empreendimento", "regime condominio", "enquadramento"],
+    "Qtd. Blocos / Torres": ["qtd. blocos / torres", "qtd_blocos", "blocos", "torres", "numero de blocos", "numero de torres"],
+    "Total de Unidades": ["total de unidades", "total_unidades", "qtd unidades", "unidades condominio", "numero de unidades"],
+    "Portaria / Segurança": ["portaria / seguranca", "portaria", "seguranca", "portaria_seguranca"],
+    "Itens de Lazer / Condomínio": ["itens de lazer / condominio", "itens_lazer", "descricao lazer", "equipamentos condominio"],
     "Infra Lazer": ["infra lazer", "infra_lazer", "lazer", "area de lazer", "área de lazer"],
     "Piscina / Área Gourmet": ["piscina / área gourmet", "piscina", "area gourmet", "área gourmet"],
     "Posição Solar / Vista": ["posição solar / vista", "posicao solar", "vista", "insolacao", "insolação"],
@@ -902,6 +970,15 @@ def padronizar_para_planilha_mae(df_in, cidade_default="", tipologia_default="",
     df_out["Valor Unitário (R$/m²)"] = vu.fillna((vt / area_ref.replace(0, np.nan)).round(2))
     df_out["Valor Total (R$)"] = vt.fillna((df_out["Valor Unitário (R$/m²)"] * area_ref).round(2))
 
+    v_tot_g = pd.to_numeric(df_out["Total Geral de Vagas"], errors="coerce")
+    v_cob = pd.to_numeric(df_out["Vagas Cobertas"], errors="coerce")
+    v_des = pd.to_numeric(df_out["Vagas Descobertas"], errors="coerce")
+    v_liv = pd.to_numeric(df_out["Vagas Livres"], errors="coerce")
+    v_pre = pd.to_numeric(df_out["Vagas Presas"], errors="coerce")
+    soma_cd = np.where(v_cob.notna() | v_des.notna(), v_cob.fillna(0) + v_des.fillna(0), np.nan)
+    soma_lp = np.where(v_liv.notna() | v_pre.notna(), v_liv.fillna(0) + v_pre.fillna(0), np.nan)
+    df_out["Total Geral de Vagas"] = v_tot_g.fillna(pd.Series(soma_cd, index=df_out.index)).fillna(pd.Series(soma_lp, index=df_out.index))
+
     ar_terr = pd.to_numeric(df_out["Área Terreno (m²)"], errors="coerce")
     ar_const = pd.to_numeric(df_out["Área Total (m²)"], errors="coerce").fillna(pd.to_numeric(df_out["Área Privativa (m²)"], errors="coerce"))
     rel_tc = pd.to_numeric(df_out["Relação Terreno/Construção"], errors="coerce")
@@ -927,12 +1004,9 @@ def padronizar_para_planilha_mae(df_in, cidade_default="", tipologia_default="",
 
 
 def gerar_template_planilha_mae_bytes():
-    """Gera um Excel modelo vazio já com todas as colunas da Planilha-Mãe Padrão Universal."""
+    """Gera um Excel modelo vazio já com todas as colunas e visual colorido da Planilha-Mãe Padrão Universal."""
     df_vazio = pd.DataFrame(columns=COLUNAS_PLANILHA_MAE_PADRAO)
-    buf = io.BytesIO()
-    with pd.ExcelWriter(buf, engine="openpyxl") as writer:
-        df_vazio.to_excel(writer, sheet_name="Planilha_Mae_Padrao", index=False)
-    return buf.getvalue()
+    return gerar_excel_planilha_mae_estilizado(df_vazio, sheet_name="Planilha_Mae_Padrao")
 
 
 def buscar_novos_dados_web(
@@ -2410,85 +2484,564 @@ def _parse_float_seguro(val):
         return None
 
 
-def _enriquecer_extracao_pdf_rascunho(dados_ia, pdf_bytes=None):
+def _mapear_padrao_texto_caixa(texto):
+    """Mapeia descrição textual do Padrão de Acabamento (escala CAIXA 1–7) verificando compostos antes de simples."""
+    t = unicodedata.normalize("NFKD", str(texto or "")).encode("ascii", "ignore").decode("ascii").lower().strip()
+    t = re.sub(r"\s+", " ", t)
+    if not t:
+        return None
+    if re.search(r"\b(?:normal\s*[/\-a]\s*alto|medio\s*[/\-a]\s*alto|normal\s+alto|medio\s+alto|alto\s*[/\-]\s*normal)\b", t):
+        return 5
+    if re.search(r"\b(?:normal\s*[/\-a]\s*baixo|medio\s*[/\-a]\s*baixo|normal\s+baixo|baixo\s*[/\-]\s*normal)\b", t):
+        return 3
+    if re.search(r"\b(?:luxo|altissimo|especial)\b", t):
+        return 7
+    if re.search(r"\b(?:minimo|popular|muito\s+baixo)\b", t):
+        return 1
+    if re.search(r"\b(?:alto|superior)\b", t):
+        return 6
+    if re.search(r"\b(?:normal|medio|padrao\s+medio|intermediario)\b", t):
+        return 4
+    if re.search(r"\b(?:baixo|economico|simples)\b", t):
+        return 2
+    m_num = re.search(r"\b([1-7])\b", t)
+    if m_num:
+        return int(m_num.group(1))
+    return None
+
+
+def _mapear_conservacao_texto_caixa(texto):
+    """Mapeia descrição textual do Estado de Conservação para escala oficial CAIXA 1–6."""
+    t = unicodedata.normalize("NFKD", str(texto or "")).encode("ascii", "ignore").decode("ascii").lower().strip()
+    t = re.sub(r"\s+", " ", t)
+    if not t:
+        return None
+    if re.search(r"\b(?:demolic|ruina)\b", t):
+        return 1
+    if re.search(r"\b(?:ruim|precari|pessim)\b", t):
+        return 2
+    if re.search(r"\b(?:reparos?\s+important|necessita\s+reparos?\s+important|recuperacao\s+pesada)\b", t):
+        return 3
+    if re.search(r"\b(?:reparos?\s+simples|pequenos?\s+reparos?|regular)\b", t):
+        return 4
+    if re.search(r"\b(?:novo|nova|recem\s+reformad|totalmente\s+reformad|reformad[oa]\s+recent)\b", t):
+        return 6
+    if re.search(r"\b(?:bom|boa|otim[oa]|muito\s+bom|conservad[oa])\b", t):
+        return 5
+    m_num = re.search(r"\b([1-6])\b", t)
+    if m_num:
+        return int(m_num.group(1))
+    return None
+
+
+def _extrair_texto_pdf_completo(pdf_bytes, max_chars=35000):
+    """Extrai texto puro do PDF (somente descrição textual, ignorando completamente fotos embutidas)."""
+    if not pdf_bytes:
+        return ""
+    try:
+        from pypdf import PdfReader
+        reader = PdfReader(io.BytesIO(pdf_bytes))
+        partes = []
+        for idx, page in enumerate(reader.pages):
+            txt_p = ""
+            try:
+                txt_p = page.extract_text(extraction_mode="layout") or ""
+            except Exception:
+                txt_p = ""
+            if len(txt_p.strip()) < 30:
+                txt_p = page.extract_text() or ""
+            if txt_p.strip():
+                partes.append(f"--- Página {idx + 1} ---\n{txt_p.strip()}")
+        return "\n".join(partes)[:max_chars]
+    except Exception:
+        return ""
+
+
+def _extrair_campos_deterministico_laudo(txt_pdf):
     """
-    Reforça a leitura do rascunho PDF com regex determinístico para áreas (ex.: 113,72 m²)
-    e aplica trava técnica CAIXA/Ross-Heidecke: imóvel com idade >= 3 anos não recebe Conservação 6 (Novo)
-    a menos que conste explicitamente reforma total recente.
+    Parser determinístico de campos explicitamente descritos no texto do laudo CAIXA / SIOPI / ABNT.
+    Nunca analisa fotos: lê exatamente o que está escrito na descrição textual do documento.
     """
-    d = dict(dados_ia) if isinstance(dados_ia, dict) else {}
+    out = {}
+    if not txt_pdf or len(txt_pdf.strip()) < 20:
+        return out
+
+    linhas_limpas = [re.sub(r"[ \t]+", " ", ln).strip() for ln in txt_pdf.splitlines()]
+    txt = "\n".join(linhas_limpas)
+
+    # 1) TIPOLOGIA explícita no texto
+    padroes_tip = [
+        r"(?:tipologia|tipo\s+do\s+im[oó]vel|tipo\s+de\s+im[oó]vel|esp[eé]cie\s+do\s+im[oó]vel|natureza\s+do\s+im[oó]vel|subtipo)\s*[:\-]?\s*([^\n;|]{2,55})",
+        r"(?:unidade\s+avalianda|im[oó]vel\s+avaliando)\s*[:\-]?\s*([^\n;|]{2,60})",
+    ]
+    for pat in padroes_tip:
+        m = re.search(pat, txt, flags=re.IGNORECASE)
+        if m:
+            trecho_t = unicodedata.normalize("NFKD", m.group(1)).encode("ascii", "ignore").decode("ascii").lower()
+            if re.search(r"\b(?:casa|sobrado|residencia\s+unifamiliar|geminada|casa\s+terrea)\b", trecho_t):
+                out["tipologia"] = "Casa"
+                break
+            if re.search(r"\b(?:apartamento|apto|cobertura|flat|kitnet|studio)\b", trecho_t):
+                out["tipologia"] = "Apto"
+                break
+            if re.search(r"\b(?:lote|terreno|gleba)\b", trecho_t):
+                out["tipologia"] = "Lote"
+                break
+            if re.search(r"\b(?:comercial|sala|loja|galpao|ponto\s+comercial|predio\s+comercial)\b", trecho_t):
+                out["tipologia"] = "Comercial"
+                break
+
+    # 2) ÁREA PRIVATIVA / CONSTRUÍDA / PRINCIPAL (captura decimais exatos como 113,31)
+    padroes_area_priv = [
+        r"(?:[áa]rea\s+privativa(?:\s+principal|\s+real|\s+coberta|\s+total)?)\s*(?:\(m[²2]\))?\s*[:\-]?\s*(\d{1,4}(?:\.\d{3})?[.,]\d{1,2}|\d{2,4})\s*(?:m[²2])?",
+        r"(?:[áa]rea\s+(?:constru[ií]da|edificada|principal|averbada|util|[úu]til)(?:\s+total)?)\s*(?:\(m[²2]\))?\s*[:\-]?\s*(\d{1,4}(?:\.\d{3})?[.,]\d{1,2}|\d{2,4})\s*(?:m[²2])?",
+        r"(?:[áa]rea\s+total\s+(?:constru[ií]da|edificada|privativa))\s*(?:\(m[²2]\))?\s*[:\-]?\s*(\d{1,4}(?:\.\d{3})?[.,]\d{1,2}|\d{2,4})\s*(?:m[²2])?",
+    ]
+    for pat in padroes_area_priv:
+        m = re.search(pat, txt, flags=re.IGNORECASE)
+        if m:
+            v_a = _parse_float_seguro(m.group(1))
+            if v_a is not None and 15.0 <= v_a <= 5000.0:
+                out["area_privativa"] = round(v_a, 2)
+                out["area_total"] = round(v_a, 2)
+                break
+
+    # 3) ÁREA DO TERRENO
+    padroes_terr = [
+        r"(?:[áa]rea\s+(?:do\s+)?(?:terreno|lote)(?:\s+total)?)\s*(?:\(m[²2]\))?\s*[:\-]?\s*(\d{1,5}(?:\.\d{3})?[.,]\d{1,2}|\d{2,5})\s*(?:m[²2])?",
+    ]
+    for pat in padroes_terr:
+        m = re.search(pat, txt, flags=re.IGNORECASE)
+        if m:
+            v_t = _parse_float_seguro(m.group(1))
+            if v_t is not None and 25.0 <= v_t <= 100000.0:
+                out["area_terreno"] = round(v_t, 2)
+                break
+
+    # 4) PADRÃO DE ACABAMENTO literal
+    padroes_pad = [
+        r"(?:padr[ãa]o\s+(?:de\s+)?(?:acabamento|construtivo|da\s+constru[çc][ãa]o|da\s+edifica[çc][ãa]o))\s*[:\-]?\s*([^\n;|]{2,35})",
+        r"(?:acabamento\s+padr[ãa]o)\s*[:\-]?\s*([^\n;|]{2,35})",
+    ]
+    for pat in padroes_pad:
+        m = re.search(pat, txt, flags=re.IGNORECASE)
+        if m:
+            p_cod = _mapear_padrao_texto_caixa(m.group(1))
+            if p_cod is not None:
+                out["padrao_acabamento"] = p_cod
+                out["padrao_texto_laudo"] = m.group(1).strip()
+                break
+
+    # 5) ESTADO DE CONSERVAÇÃO literal
+    padroes_cons = [
+        r"(?:estado\s+(?:de\s+)?conserva[çc][ãa]o(?:\s+da\s+unidade|\s+geral)?)\s*[:\-]?\s*([^\n;|]{2,40})",
+        r"(?:conserva[çc][ãa]o)\s*[:\-]\s*([^\n;|]{2,35})",
+    ]
+    for pat in padroes_cons:
+        m = re.search(pat, txt, flags=re.IGNORECASE)
+        if m:
+            c_cod = _mapear_conservacao_texto_caixa(m.group(1))
+            if c_cod is not None:
+                out["estado_conservacao"] = c_cod
+                out["conservacao_texto_laudo"] = m.group(1).strip()
+                break
+
+    # 6) IDADE APARENTE
+    m_id = re.search(r"(?:idade\s+(?:aparente|real|estimada))\s*[:\-]?\s*(\d{1,2})\s*(?:anos?)?", txt, flags=re.IGNORECASE)
+    if m_id:
+        v_id = _parse_float_seguro(m_id.group(1))
+        if v_id is not None and 0 <= v_id <= 99:
+            out["idade_aparente"] = int(round(v_id))
+
+    # 7) QUARTOS, SUÍTES, BANHEIROS
+    m_q = re.search(r"(?:dormit[óo]rios?|quartos?)\s*[:\-]?\s*(\d{1,2})\b", txt, flags=re.IGNORECASE)
+    if not m_q:
+        m_q = re.search(r"\b(\d{1,2})\s*(?:dormit[óo]rios?|quartos?)\b", txt, flags=re.IGNORECASE)
+    if m_q:
+        out["dormitorios"] = int(m_q.group(1))
+
+    m_su = re.search(r"(?:su[ií]tes?)\s*[:\-]?\s*(\d{1,2})\b", txt, flags=re.IGNORECASE)
+    if not m_su:
+        m_su = re.search(r"\b(\d{1,2})\s*su[ií]tes?\b", txt, flags=re.IGNORECASE)
+    if m_su:
+        out["suites"] = int(m_su.group(1))
+
+    m_bh = re.search(r"(?:banheiros?(?:\s+sociais?)?|bwc|wc)\s*[:\-]?\s*(\d{1,2})\b", txt, flags=re.IGNORECASE)
+    if not m_bh:
+        m_bh = re.search(r"\b(\d{1,2})\s*(?:banheiros?|bwc)\b", txt, flags=re.IGNORECASE)
+    if m_bh:
+        out["banheiros"] = int(m_bh.group(1))
+
+    # 8) VAGAS (Total, Cobertas, Descobertas, Livres, Presas)
+    m_vc = re.search(r"(?:vagas?\s+cobertas?)\s*[:\-]?\s*(\d{1,2})\b|\b(\d{1,2})\s*vagas?\s+cobertas?\b", txt, flags=re.IGNORECASE)
+    if m_vc:
+        out["vagas_cobertas"] = int(m_vc.group(1) or m_vc.group(2))
+    m_vd = re.search(r"(?:vagas?\s+descobertas?)\s*[:\-]?\s*(\d{1,2})\b|\b(\d{1,2})\s*vagas?\s+descobertas?\b", txt, flags=re.IGNORECASE)
+    if m_vd:
+        out["vagas_descobertas"] = int(m_vd.group(1) or m_vd.group(2))
+    m_vl = re.search(r"(?:vagas?\s+livres?)\s*[:\-]?\s*(\d{1,2})\b|\b(\d{1,2})\s*(?:vagas?\s+)?(?:cobertas?\s+|descobertas?\s+)?livres?\b", txt, flags=re.IGNORECASE)
+    if m_vl:
+        out["vagas_livres"] = int(m_vl.group(1) or m_vl.group(2))
+    m_vp = re.search(r"(?:vagas?\s+presas?)\s*[:\-]?\s*(\d{1,2})\b|\b(\d{1,2})\s*(?:vagas?\s+)?(?:cobertas?\s+|descobertas?\s+)?presas?\b", txt, flags=re.IGNORECASE)
+    if m_vp:
+        out["vagas_presas"] = int(m_vp.group(1) or m_vp.group(2))
+    m_vt = re.search(r"(?:total\s+(?:geral\s+)?de\s+vagas|vagas\s+de\s+garagem|n[º°o]?\s*(?:de\s+)?vagas)\s*[:\-]?\s*(\d{1,2})\b|\b(\d{1,2})\s*vagas?\s*(?:de\s+garagem)?\b", txt, flags=re.IGNORECASE)
+    if m_vt:
+        out["vagas"] = int(m_vt.group(1) or m_vt.group(2))
+
+    # 9) CEP & Empreendimento
+    m_cep = re.search(r"\b(\d{5}\-\d{3})\b", txt)
+    if m_cep:
+        out["cep"] = m_cep.group(1)
+    m_emp = re.search(r"(?:nome\s+do\s+(?:empreendimento|condom[ií]nio|edif[ií]cio)|empreendimento|condom[ií]nio\s+residencial)\s*[:\-]\s*([^\n;|]{3,70})", txt, flags=re.IGNORECASE)
+    if m_emp:
+        val_emp = m_emp.group(1).strip()
+        if not re.match(r"^(?:r\$|\d+[.,]\d+)", val_emp.lower()):
+            out["empreendimento"] = val_emp
+
+    # 10) Relação Terreno/Construção
+    if out.get("area_terreno") and out.get("area_privativa") and out["area_privativa"] > 0:
+        out["relacao_terreno_construcao"] = round(out["area_terreno"] / out["area_privativa"], 4)
+
+    return out
+
+
+def extrair_dados_laudo_texto_primeiro(api_key, pdf_bytes):
+    """
+    Extração de alta precisão para LAUDOS RASCUNHO e LAUDOS PRONTOS em PDF:
+      - Lê ESTRITAMENTE a descrição textual do laudo (NUNCA analisa fotos do PDF!);
+      - Combina parser determinístico CAIXA/SIOPI com Gemini em modo SOMENTE TEXTO;
+      - Campos escritos literalmente no laudo (ex.: 113,31 m², Padrão 'Normal' -> 4, Tipologia 'Casa')
+        têm prioridade absoluta e impedem alucinações;
+      - Só recorre à leitura visual do PDF se o documento for imagem escaneada (< 80 caracteres de texto).
+    """
+    from google.genai import types
+
+    txt_pdf = _extrair_texto_pdf_completo(pdf_bytes, max_chars=30000)
+    det = _extrair_campos_deterministico_laudo(txt_pdf)
     avisos = []
-    txt_pdf = _extrair_texto_pdf_bytes(pdf_bytes, max_chars=25000) if pdf_bytes else ""
+    dados_ia = {}
 
-    # 1. Reforço de área construída / privativa / total via regex no texto do PDF se faltou ou veio 100 genérico
-    ar_atual = None
-    for k_ar in ("area_privativa", "area_total", "area_construida", "area_edificada", "area"):
-        v_p = _parse_float_seguro(d.get(k_ar))
-        if v_p is not None and v_p > 5:
-            ar_atual = v_p
-            break
+    prompt_laudo_txt = f"""
+Você é um Engenheiro de Avaliações (ABNT NBR 14.653-2 / CAIXA / SIOPI).
+Extraia os dados do imóvel abaixo **ESTRITAMENTE A PARTIR DO TEXTO DO LAUDO**.
 
-    if txt_pdf and (ar_atual is None or abs(ar_atual - 100.0) < 1e-6):
-        padroes_area = [
-            r"(?:área|area)\s*(?:constru[ií]da|edificada|privativa|total\s*constru[ií]da|averbada|principal)[^\d\n]{0,35}(\d{1,4}[.,]\d{1,2})",
-            r"(?:área|area)\s*(?:total)[^\d\n]{0,25}(\d{1,4}[.,]\d{1,2})\s*m",
-        ]
-        for pat in padroes_area:
-            m = re.search(pat, txt_pdf, flags=re.IGNORECASE)
-            if m:
-                v_rx = _parse_float_seguro(m.group(1))
-                if v_rx and 15.0 <= v_rx <= 5000.0:
-                    d["area_total"] = v_rx
-                    d["area_construida"] = v_rx
-                    ar_atual = v_rx
-                    break
+REGRAS CRÍTICAS (OBRIGATÓRIAS):
+1. NUNCA chute valores genéricos (como 100 m²) nem infira por fotos. Copie os números EXATOS do texto (ex.: `113.31` para `113,31 m²`).
+2. `tipologia`: use exatamente `"Casa"`, `"Apto"`, `"Lote"` ou `"Comercial"` conforme escrito no texto do laudo.
+3. `padrao_acabamento` (Escala CAIXA 1 a 7 — siga LITERALMENTE a palavra escrita no laudo):
+   - `1` = Mínimo | `2` = Baixo | `3` = Normal/Baixo | `4` = Normal (ou Médio) | `5` = Normal/Alto | `6` = Alto | `7` = Luxo.
+   - Se o texto disser "Normal", retorne `4` (NUNCA 6).
+4. `estado_conservacao` (Escala CAIXA 1 a 6 — siga LITERALMENTE o texto do laudo):
+   - `1` = Demolição | `2` = Ruim | `3` = Reparos Importantes | `4` = Reparos Simples / Regular | `5` = Bom / Ótimo | `6` = Novo / Reformado.
+5. Extraia também TODOS os detalhes de **Vagas** (total, cobertas, descobertas, livres, presas) e **Dados do Empreendimento / Condomínio** (nome, tipo, blocos/torres, total de unidades, pavimentos, andar, elevador, lazer, portaria, condomínio R$/mês, IPTU).
+6. Se um campo NÃO estiver escrito no texto do laudo, retorne `null` (não invente).
 
-    # 2. Reforço de área de terreno via regex
-    if txt_pdf and _parse_float_seguro(d.get("area_terreno")) is None:
-        m_t = re.search(r"(?:área|area)\s*(?:do\s*)?(?:terreno|lote)[^\d\n]{0,30}(\d{1,5}(?:[.,]\d{1,2})?)", txt_pdf, flags=re.IGNORECASE)
-        if m_t:
-            v_tr = _parse_float_seguro(m_t.group(1))
-            if v_tr and 20.0 <= v_tr <= 50000.0:
-                d["area_terreno"] = v_tr
+Retorne SOMENTE um bloco JSON válido delimitado por ```json e ```:
+```json
+{{
+  "endereco": "",
+  "complemento": "",
+  "bairro": "",
+  "cidade": "",
+  "uf": "",
+  "cep": "",
+  "regiao": "",
+  "tipologia": "Casa | Apto | Lote | Comercial",
+  "area_privativa": null,
+  "area_total": null,
+  "area_terreno": null,
+  "padrao_acabamento": null,
+  "estado_conservacao": null,
+  "idade_aparente": null,
+  "dormitorios": null,
+  "suites": null,
+  "banheiros": null,
+  "vagas": null,
+  "vagas_cobertas": null,
+  "vagas_descobertas": null,
+  "vagas_livres": null,
+  "vagas_presas": null,
+  "varanda": null,
+  "empreendimento": "",
+  "tipo_empreendimento": "",
+  "qtd_blocos": null,
+  "total_unidades": null,
+  "pavimentos": null,
+  "andar": null,
+  "elevador": null,
+  "infra_lazer": null,
+  "piscina_gourmet": null,
+  "itens_lazer": "",
+  "portaria_seguranca": "",
+  "condominio": null,
+  "iptu": null,
+  "valor_total": null,
+  "valor_unitario": null,
+  "valor_compra_venda": null,
+  "valor_financiado": null
+}}
+```
+"""
 
-    # 3. Reforço de idade aparente (ex.: "10 anos", "idade aparente: 10")
-    idade = _parse_float_seguro(d.get("idade_aparente") or d.get("idade"))
-    if idade is None and txt_pdf:
-        m_id = re.search(r"idade\s*(?:aparente|real|estimada)?[^\d\n]{0,20}(\d{1,2})\s*(?:anos?)?", txt_pdf, flags=re.IGNORECASE)
-        if m_id:
-            idade = _parse_float_seguro(m_id.group(1))
-            if idade is not None:
-                d["idade_aparente"] = idade
+    if api_key:
+        try:
+            if len(txt_pdf.strip()) >= 80:
+                conteudos = [prompt_laudo_txt, f"=== TEXTO COMPLETO DO LAUDO ===\n{txt_pdf}"]
+            else:
+                avisos.append("PDF escaneado (sem texto selecionável): aplicado OCR focado apenas na descrição escrita, ignorando fotos.")
+                conteudos = [
+                    prompt_laudo_txt + "\nATENÇÃO: Este PDF é escaneado. Leia APENAS os textos/tabelas/campos do formulário e IGNORE as fotografias.",
+                    types.Part.from_bytes(data=pdf_bytes, mime_type="application/pdf"),
+                ]
+            resp, _, _, _ = _chamar_gemini_inteligente(
+                api_key=api_key,
+                contents=conteudos,
+                tipo_tarefa="profundo",
+                usar_web=False,
+                temperature=0.05,
+            )
+            dados_ia = _extrair_json_bloco(getattr(resp, "text", "") or "") or {}
+        except Exception as exc_ia:
+            avisos.append(f"Leitura via IA indisponível ({exc_ia}); aplicados os campos extraídos diretamente do texto do PDF.")
 
-    # 4. Trava técnica de Estado de Conservação (CAIXA / Ross-Heidecke)
-    cons = _parse_float_seguro(d.get("estado_conservacao") or d.get("conservacao"))
-    txt_check = (txt_pdf + " " + json.dumps(d, ensure_ascii=False)).lower()
-    reforma_total = any(k in txt_check for k in ("recem reformad", "recém reformad", "reforma total", "totalmente reformad", "imovel novo", "imóvel novo"))
-    if idade is not None and idade >= 3:
-        if cons is None or cons >= 6:
-            if not reforma_total:
-                d["estado_conservacao"] = 5
-                avisos.append(
-                    f"Trava técnica aplicada: imóvel com **idade aparente de {int(round(idade))} anos** não foi classificado como 6 (Novo); "
-                    "ajustado automaticamente para **5 (Bom)** (você pode revisar na Etapa 4)."
-                )
+    d = dict(dados_ia)
+
+    if det.get("tipologia"):
+        tip_ia_norm = _canon_tipologia(d.get("tipologia")) if d.get("tipologia") else ""
+        if tip_ia_norm and tip_ia_norm != det["tipologia"]:
+            avisos.append(f"Tipologia conferida pela descrição literal do laudo: **{det['tipologia']}**.")
+        d["tipologia"] = det["tipologia"]
+    elif d.get("tipologia"):
+        d["tipologia"] = _canon_tipologia(d["tipologia"])
+
+    ar_ia = _parse_float_seguro(d.get("area_privativa") or d.get("area_total"))
+    if det.get("area_privativa"):
+        if ar_ia is None or abs(ar_ia - det["area_privativa"]) > 0.25:
+            if ar_ia is not None:
+                avisos.append(f"Metragem ajustada pela descrição literal do laudo: **{det['area_privativa']:.2f} m²**.")
+            d["area_privativa"] = det["area_privativa"]
+            if d.get("area_total") is None or abs(float(_parse_float_seguro(d.get("area_total")) or 0) - 100.0) < 1e-6:
+                d["area_total"] = det["area_privativa"]
+
+    if det.get("area_terreno") and _parse_float_seguro(d.get("area_terreno")) is None:
+        d["area_terreno"] = det["area_terreno"]
+
+    if det.get("padrao_acabamento") is not None:
+        p_ia = _parse_float_seguro(d.get("padrao_acabamento"))
+        if p_ia is not None and int(round(p_ia)) != det["padrao_acabamento"]:
+            desc_det = ESCALAS_CAIXA_DESC["PADRAO"].get(det["padrao_acabamento"], "")
+            avisos.append(
+                f"Padrão de Acabamento corrigido pela descrição literal ('{det.get('padrao_texto_laudo', '')}'): "
+                f"**{det['padrao_acabamento']} ({desc_det})**."
+            )
+        d["padrao_acabamento"] = det["padrao_acabamento"]
+
+    if det.get("estado_conservacao") is not None:
+        d["estado_conservacao"] = det["estado_conservacao"]
+
+    for k_det in (
+        "idade_aparente", "dormitorios", "suites", "banheiros",
+        "vagas", "vagas_cobertas", "vagas_descobertas", "vagas_livres", "vagas_presas",
+        "cep", "empreendimento",
+    ):
+        if det.get(k_det) is not None and d.get(k_det) in (None, "", 0):
+            d[k_det] = det[k_det]
+
+    ar_p_f = _parse_float_seguro(d.get("area_privativa") or d.get("area_total"))
+    ar_t_f = _parse_float_seguro(d.get("area_terreno"))
+    if ar_p_f and ar_t_f and ar_p_f > 0 and ar_t_f > 0:
+        d["relacao_terreno_construcao"] = round(ar_t_f / ar_p_f, 4)
+
+    if _parse_float_seguro(d.get("vagas")) is None:
+        vc = _parse_float_seguro(d.get("vagas_cobertas"))
+        vd = _parse_float_seguro(d.get("vagas_descobertas"))
+        vl = _parse_float_seguro(d.get("vagas_livres"))
+        vp = _parse_float_seguro(d.get("vagas_presas"))
+        if vc is not None or vd is not None:
+            d["vagas"] = int(round((vc or 0) + (vd or 0)))
+        elif vl is not None or vp is not None:
+            d["vagas"] = int(round((vl or 0) + (vp or 0)))
+
+    idade_f = _parse_float_seguro(d.get("idade_aparente") or d.get("idade"))
+    cons_f = _parse_float_seguro(d.get("estado_conservacao") or d.get("conservacao"))
+    reforma_total = any(
+        k in (txt_pdf or "").lower()
+        for k in ("recem reformad", "recém reformad", "reforma total", "totalmente reformad", "imovel novo", "imóvel novo")
+    )
+    if idade_f is not None and idade_f >= 3 and (cons_f is None or cons_f >= 6) and not reforma_total:
+        d["estado_conservacao"] = 5
+        avisos.append(
+            f"Trava técnica CAIXA: imóvel com **idade aparente de {int(round(idade_f))} anos** não recebe 6 (Novo); "
+            "mantido em **5 (Bom)** (você pode ajustar na aba Unidade)."
+        )
 
     return d, avisos
+
+
+def _enriquecer_extracao_pdf_rascunho(dados_ia, pdf_bytes=None):
+    """Compatibilidade retroativa: aplica verificação textual determinística sobre o dicionário extraído."""
+    d = dict(dados_ia) if isinstance(dados_ia, dict) else {}
+    txt_pdf = _extrair_texto_pdf_completo(pdf_bytes, max_chars=30000) if pdf_bytes else ""
+    det = _extrair_campos_deterministico_laudo(txt_pdf)
+    for k_ov in ("tipologia", "area_privativa", "padrao_acabamento", "estado_conservacao"):
+        if det.get(k_ov) is not None:
+            d[k_ov] = det[k_ov]
+    for k_fb in (
+        "area_total", "area_terreno", "idade_aparente", "dormitorios", "suites", "banheiros",
+        "vagas", "vagas_cobertas", "vagas_descobertas", "vagas_livres", "vagas_presas",
+        "empreendimento", "relacao_terreno_construcao",
+    ):
+        if det.get(k_fb) is not None and d.get(k_fb) in (None, ""):
+            d[k_fb] = det[k_fb]
+    return d, []
+
+
+def aplicar_dados_extraidos_em_meta(dados_ia, meta):
+    """Preenche todos os campos básicos, da unidade, vagas e empreendimento/condomínio em `meta` a partir do dicionário extraído."""
+    if not isinstance(dados_ia, dict):
+        return meta
+    for k_src, k_dst in [
+        ("endereco", "endereco"),
+        ("complemento", "complemento"),
+        ("cidade", "cidade"),
+        ("uf", "uf"),
+        ("cep", "cep"),
+        ("regiao", "regiao"),
+        ("bairro", "bairro"),
+        ("empreendimento", "empreendimento"),
+        ("tipo_empreendimento", "tipo_empreendimento"),
+        ("portaria_seguranca", "portaria_seguranca"),
+        ("itens_lazer", "itens_lazer"),
+    ]:
+        val = str(dados_ia.get(k_src) or "").strip()
+        if val and val.lower() not in ("null", "none", "nan"):
+            meta[k_dst] = val
+
+    if dados_ia.get("tipologia"):
+        meta["tipologia"] = _canon_tipologia(dados_ia["tipologia"])
+
+    for k_ar in ("area_privativa", "area_total", "area_construida", "area_edificada", "area"):
+        v_ar = _parse_float_seguro(dados_ia.get(k_ar))
+        if v_ar is not None and v_ar > 5:
+            meta["area_principal"] = round(v_ar, 2)
+            break
+
+    v_tr = _parse_float_seguro(dados_ia.get("area_terreno"))
+    if v_tr is not None and v_tr > 0:
+        meta["area_terreno"] = round(v_tr, 2)
+
+    for k_src, k_dst, mn, mx in [
+        ("padrao_acabamento", "padrao_acabamento", 1, 7),
+        ("estado_conservacao", "estado_conservacao", 1, 6),
+        ("idade_aparente", "idade_aparente", 0, 120),
+        ("dormitorios", "dormitorios", 0, 20),
+        ("suites", "suites", 0, 15),
+        ("banheiros", "banheiros", 0, 20),
+        ("vagas", "vagas_total", 0, 20),
+        ("vagas_cobertas", "vagas_cobertas", 0, 20),
+        ("vagas_descobertas", "vagas_descobertas", 0, 20),
+        ("vagas_livres", "vagas_livres", 0, 20),
+        ("vagas_presas", "vagas_presas", 0, 20),
+        ("varanda", "varanda", 0, 2),
+        ("qtd_blocos", "qtd_blocos", 1, 100),
+        ("total_unidades", "total_unidades", 1, 5000),
+        ("pavimentos", "pavimentos", 1, 100),
+        ("andar", "andar", 0, 100),
+        ("elevador", "elevador", 0, 1),
+        ("infra_lazer", "infra_lazer", 1, 3),
+        ("piscina_gourmet", "piscina_gourmet", 0, 1),
+    ]:
+        v_i = _parse_float_seguro(dados_ia.get(k_src))
+        if v_i is not None:
+            meta[k_dst] = max(mn, min(mx, int(round(v_i))))
+
+    for k_src, k_dst in [("condominio", "condominio_valor"), ("iptu", "iptu_valor")]:
+        v_f = _parse_float_seguro(dados_ia.get(k_src))
+        if v_f is not None and v_f >= 0:
+            meta[k_dst] = round(v_f, 2)
+
+    v_cv_i = _parse_float_seguro(dados_ia.get("valor_compra_venda"))
+    if v_cv_i and v_cv_i > 0:
+        meta["valor_compra_venda"] = round(v_cv_i, 2)
+        st.session_state["valor_compra_venda_txt"] = fmt_moeda_ptbr(v_cv_i).replace("R$ ", "")
+    v_fn_i = _parse_float_seguro(dados_ia.get("valor_financiado"))
+    if v_fn_i and v_fn_i > 0:
+        meta["valor_financiado"] = round(v_fn_i, 2)
+        st.session_state["valor_financiado_txt"] = fmt_moeda_ptbr(v_fn_i).replace("R$ ", "")
+
+    return meta
+
+
+def montar_registro_avaliando_para_planilha_mae(meta, av_valores, vu_estimado=None, col_y="Valor Unitário (R$/m²)"):
+    """Monta linha completa p/ Planilha-Mãe com TODOS os dados básicos, da unidade, vagas e empreendimento/condomínio."""
+    ar_p = float(meta.get("area_principal") or 0.0)
+    ar_t = float(meta.get("area_terreno") or 0.0)
+    rel_tc = round(ar_t / ar_p, 4) if (ar_p > 0 and ar_t > 0) else np.nan
+    v_tot_est = round(float(vu_estimado) * ar_p, 2) if (vu_estimado and ar_p > 0) else np.nan
+
+    reg = {
+        "Habilitado": True,
+        "Endereço": meta.get("endereco", ""),
+        "Complemento": meta.get("complemento", "") or meta.get("tipologia", ""),
+        "Bairro": meta.get("bairro", ""),
+        "Cidade": meta.get("cidade", ""),
+        "UF": meta.get("uf", ""),
+        "CEP": meta.get("cep", ""),
+        "Informante": "Último Cálculo AvaliaPro",
+        "Telefone": "",
+        "Tipologia": meta.get("tipologia", "Casa"),
+        "Área Privativa (m²)": ar_p if ar_p > 0 else np.nan,
+        "Área Total (m²)": ar_p if ar_p > 0 else np.nan,
+        "Área Terreno (m²)": ar_t if ar_t > 0 else np.nan,
+        "Relação Terreno/Construção": rel_tc,
+        "Padrão de Acabamento": meta.get("padrao_acabamento") or np.nan,
+        "Estado de Conservação": meta.get("estado_conservacao") or np.nan,
+        "Idade Aparente": meta.get("idade_aparente") if meta.get("idade_aparente") is not None else np.nan,
+        "Dormitórios": meta.get("dormitorios") if meta.get("dormitorios") is not None else np.nan,
+        "Suítes": meta.get("suites") if meta.get("suites") is not None else np.nan,
+        "Banheiros": meta.get("banheiros") if meta.get("banheiros") is not None else np.nan,
+        "Total Geral de Vagas": meta.get("vagas_total") if meta.get("vagas_total") is not None else np.nan,
+        "Vagas Cobertas": meta.get("vagas_cobertas") if meta.get("vagas_cobertas") is not None else np.nan,
+        "Vagas Descobertas": meta.get("vagas_descobertas") if meta.get("vagas_descobertas") is not None else np.nan,
+        "Vagas Livres": meta.get("vagas_livres") if meta.get("vagas_livres") is not None else np.nan,
+        "Vagas Presas": meta.get("vagas_presas") if meta.get("vagas_presas") is not None else np.nan,
+        "Varanda": meta.get("varanda") if meta.get("varanda") is not None else np.nan,
+        "Empreendimento / Condomínio": meta.get("empreendimento", ""),
+        "Tipo Empreendimento": meta.get("tipo_empreendimento", ""),
+        "Qtd. Blocos / Torres": meta.get("qtd_blocos") if meta.get("qtd_blocos") is not None else np.nan,
+        "Total de Unidades": meta.get("total_unidades") if meta.get("total_unidades") is not None else np.nan,
+        "Nº de Pavimentos": meta.get("pavimentos") if meta.get("pavimentos") is not None else np.nan,
+        "Andar": meta.get("andar") if meta.get("andar") is not None else np.nan,
+        "Elevador": meta.get("elevador") if meta.get("elevador") is not None else np.nan,
+        "Portaria / Segurança": meta.get("portaria_seguranca", ""),
+        "Infra Lazer": meta.get("infra_lazer") if meta.get("infra_lazer") is not None else np.nan,
+        "Piscina / Área Gourmet": meta.get("piscina_gourmet") if meta.get("piscina_gourmet") is not None else np.nan,
+        "Itens de Lazer / Condomínio": meta.get("itens_lazer", ""),
+        "Condomínio (R$/mês)": meta.get("condominio_valor") if meta.get("condominio_valor") else np.nan,
+        "IPTU Anual (R$)": meta.get("iptu_valor") if meta.get("iptu_valor") else np.nan,
+        "Valor Total (R$)": v_tot_est,
+    }
+    if vu_estimado is not None:
+        reg[col_y] = round(float(vu_estimado), 2)
+    for v_k, v_val in (av_valores or {}).items():
+        if v_k != "AREA_PRINCIPAL" and v_val is not None:
+            reg[v_k] = v_val
+    return reg
 
 
 def sugerir_valor_avaliando_por_coluna(col_name, df_trab, dados_ia, meta=None):
     """
     Preenche o campo do avaliando na Etapa 4 priorizando:
-    1) Área Principal confirmada pelo avaliador na Etapa 2 (para colunas de Área Total/Privativa/Construída)
-    2) Relação Terreno/Construção calculada se houver Área Terreno e Área Principal
-    3) Campos extraídos do rascunho pela IA (com trava de idade vs. conservação 6=Novo)
-    4) Mediana da amostra (limitando Conservação em 5 se idade >= 3 anos).
+    1) Dados confirmados pelo avaliador na Etapa 2 (`meta`: Área, Terreno, Relação T/C, Padrão, Conservação, Idade, Dorms, Suítes, Banheiros, Vagas, Condomínio, etc.);
+    2) Setor Urbano oficial do bairro / cidade e Renda IBGE do KML;
+    3) Campos extraídos da descrição textual do laudo rascunho;
+    4) Mediana da amostra (mantendo trava técnica de idade >= 3 anos não sugerindo Conservação 6).
     """
     c_up = col_name.upper()
     meta = meta or {}
     d_ia = dados_ia if isinstance(dados_ia, dict) else {}
 
-    # 1) Área Principal confirmada na Etapa 2 tem prioridade absoluta para colunas de área construída/total/privativa
     if (
         any(k in c_up for k in ("ÁREA PRIV", "AREA PRIV", "ÁREA TOTAL", "AREA TOTAL", "ÁREA CONSTR", "AREA CONSTR"))
         and "TERR" not in c_up
@@ -2498,14 +3051,42 @@ def sugerir_valor_avaliando_por_coluna(col_name, df_trab, dados_ia, meta=None):
         if ar_meta is not None and ar_meta > 0:
             return round(ar_meta, 2)
 
-    # 2) Relação Terreno/Construção calculada automaticamente se temos terreno + área principal
     if "RELA" in c_up and ("TERR" in c_up or "CONSTR" in c_up):
-        ar_terr = _parse_float_seguro(d_ia.get("area_terreno"))
+        ar_terr = _parse_float_seguro(meta.get("area_terreno")) or _parse_float_seguro(d_ia.get("area_terreno"))
         ar_meta = _parse_float_seguro(meta.get("area_principal"))
         if ar_terr and ar_meta and ar_meta > 0:
-            return round(ar_terr / ar_meta, 3)
+            return round(ar_terr / ar_meta, 4)
 
-    # 2.5) Setor Urbano: prioriza Modo Por Cidade ou Tabela Oficial por Bairro (nunca a mediana geral da amostra!)
+    mapa_meta = [
+        (("ÁREA TERR", "AREA TERR"), "area_terreno", False),
+        (("PADR",), "padrao_acabamento", False),
+        (("CONSERV",), "estado_conservacao", False),
+        (("IDADE",), "idade_aparente", True),
+        (("DORMIT", "QUARTO"), "dormitorios", True),
+        (("SUÍT", "SUIT"), "suites", True),
+        (("BANHEIR",), "banheiros", True),
+        (("VAGAS COBERT",), "vagas_cobertas", True),
+        (("VAGAS DESCOBERT",), "vagas_descobertas", True),
+        (("VAGAS LIVR",), "vagas_livres", True),
+        (("VAGAS PRES",), "vagas_presas", True),
+        (("VAGA",), "vagas_total", True),
+        (("VARANDA",), "varanda", True),
+        (("PAVIMENT",), "pavimentos", False),
+        (("ANDAR",), "andar", True),
+        (("ELEVADOR",), "elevador", True),
+        (("BLOC", "TORRE"), "qtd_blocos", False),
+        (("TOTAL DE UNID",), "total_unidades", False),
+        (("LAZER",), "infra_lazer", False),
+        (("PISCINA", "GOURMET"), "piscina_gourmet", True),
+        (("CONDOM",), "condominio_valor", False),
+        (("IPTU",), "iptu_valor", False),
+    ]
+    for chaves_c, k_meta, permite_zero in mapa_meta:
+        if any(k in c_up for k in chaves_c):
+            v_m = _parse_float_seguro(meta.get(k_meta))
+            if v_m is not None and (permite_zero or v_m > 0):
+                return round(v_m, 2)
+
     if "SETOR" in c_up:
         if st.session_state.get("modo_setor_urbano") == "Por Cidade":
             mapa_c = st.session_state.get("mapa_setor_cidades") or {}
@@ -2526,7 +3107,6 @@ def sugerir_valor_avaliando_por_coluna(col_name, df_trab, dados_ia, meta=None):
                     if len(s_b_vals) > 0:
                         return round(float(s_b_vals.mode().iloc[0]), 2)
 
-    # 2.6) Renda Censitária (IBGE): prioriza renda obtida do KML para o avaliando, depois mediana do mesmo bairro
     if "RENDA" in c_up:
         r_kml = _parse_float_seguro(meta.get("renda_ibge_kml"))
         if r_kml is not None and r_kml > 0:
@@ -2539,7 +3119,9 @@ def sugerir_valor_avaliando_por_coluna(col_name, df_trab, dados_ia, meta=None):
                 if len(r_b_vals) > 0:
                     return round(float(r_b_vals.median()), 2)
 
-    idade_ia = _parse_float_seguro(d_ia.get("idade_aparente") or d_ia.get("idade"))
+    idade_ref = _parse_float_seguro(meta.get("idade_aparente"))
+    if idade_ref is None:
+        idade_ref = _parse_float_seguro(d_ia.get("idade_aparente") or d_ia.get("idade"))
 
     if d_ia:
         mapa_ia = [
@@ -2549,6 +3131,11 @@ def sugerir_valor_avaliando_por_coluna(col_name, df_trab, dados_ia, meta=None):
             (("SETOR",), ["setor_urbano", "setor"]),
             (("DORMIT", "QUARTO"), ["dormitorios", "quartos"]),
             (("SUÍT", "SUIT"), ["suites"]),
+            (("BANHEIR",), ["banheiros"]),
+            (("VAGAS COBERT",), ["vagas_cobertas"]),
+            (("VAGAS DESCOBERT",), ["vagas_descobertas"]),
+            (("VAGAS LIVR",), ["vagas_livres"]),
+            (("VAGAS PRES",), ["vagas_presas"]),
             (("VAGA",), ["vagas", "total_vagas"]),
             (("VARANDA",), ["varanda"]),
             (("ANDAR",), ["andar"]),
@@ -2561,14 +3148,13 @@ def sugerir_valor_avaliando_por_coluna(col_name, df_trab, dados_ia, meta=None):
                 for ki in chaves_ia:
                     v_ok = _parse_float_seguro(d_ia.get(ki))
                     if v_ok is not None:
-                        if "CONSERV" in c_up and idade_ia is not None and idade_ia >= 3 and v_ok >= 6:
+                        if "CONSERV" in c_up and idade_ref is not None and idade_ref >= 3 and v_ok >= 6:
                             return 5.0
                         return round(v_ok, 2)
 
     med = pd.to_numeric(_normalizar_num_ptbr(df_trab[col_name]), errors="coerce").median()
     val_med = round(float(med), 2) if pd.notna(med) else 0.0
-    # Se caiu na mediana da amostra para Conservação mas sabemos que imóvel tem >= 3 anos, não sugerir 6 (Novo)
-    if "CONSERV" in c_up and idade_ia is not None and idade_ia >= 3 and val_med >= 6:
+    if "CONSERV" in c_up and idade_ref is not None and idade_ref >= 3 and val_med >= 6:
         return 5.0
     return val_med
 
@@ -3284,6 +3870,130 @@ def verificar_micronumerosidade_niveis(df_clean, vars_x):
         "indices_isolados": sorted(indices_iso),
         "resumo_str": " · ".join(partes_txt),
     }
+
+
+def _rotulo_nivel_variavel(nome_var, nivel_val):
+    """Formata o nome legível de um nível/índice (ex.: 6 -> '6 — Novo / Reformado')."""
+    try:
+        vf = float(nivel_val)
+    except Exception:
+        return str(nivel_val)
+    eh_int = abs(vf - round(vf)) < 1e-6
+    vi = int(round(vf)) if eh_int else None
+    v_str = str(vi) if eh_int else f"{vf:.2f}".replace(".", ",")
+
+    up = str(nome_var or "").upper()
+    if "SETOR" in up and st.session_state.get("modo_setor_urbano") == "Por Cidade":
+        mapa_cid_s = st.session_state.get("mapa_setor_cidades") or {}
+        cids_m = [c_k for c_k, v_k in mapa_cid_s.items() if abs(float(v_k) - vf) < 1e-6]
+        if cids_m:
+            return f"{v_str} — {' / '.join(cids_m)}"
+
+    mapa_desc = [
+        ("PADR", "PADRAO"),
+        ("CONSERV", "CONSERV"),
+        ("SETOR", "SETOR"),
+        ("VARANDA", "VARANDA"),
+        ("LAZER", "LAZER"),
+        ("ELEVADOR", "ELEVADOR"),
+        ("OFERTA", "OFERTA"),
+        ("TRANSA", "OFERTA"),
+    ]
+    for trecho, chave in mapa_desc:
+        if trecho in up and vi is not None and vi in ESCALAS_CAIXA_DESC[chave]:
+            return f"{vi} — {ESCALAS_CAIXA_DESC[chave][vi]}"
+    if "TOPOGRAF" in up and vi in (1, 2, 3):
+        return f"{vi} — " + {1: "Aclive/Declive Acentuado", 2: "Leve", 3: "Plano"}[vi]
+    if "SITUA" in up and vi in (1, 2):
+        return f"{vi} — " + {1: "Meio de Quadra", 2: "Esquina"}[vi]
+    if ("PISCINA" in up or "GOURMET" in up) and vi in (0, 1):
+        return f"{vi} — " + {0: "Não possui", 1: "Possui"}[vi]
+    return v_str
+
+
+def montar_tabela_micronumerosidade_indices(df_trab, res, col_y):
+    """
+    Constrói tabela clara para conferência de micronumerosidade por índice/nível na Etapa 5.
+    Ex.: Estado de Conservação | 6 — Novo / Reformado | 10/40 | 25,0% | 4 | +6 | 🟢 Folga (OK)
+    Regras de cores:
+      - 🔴 Vermelho: abaixo de 10% OU abaixo do mínimo da NBR A.2.1 (mín. 3 p/ n<=30, 10% p/ 31..100, 10 p/ n>100)
+      - 🟡 Amarelo: atende o mínimo (>=10% e >=mín. NBR), mas com poucos dados para operar (folga <= 2 ou < 18%)
+      - 🟢 Verde: folga confortável para operar/desabilitar (>=18% e folga >= 3 dados acima do mínimo)
+    """
+    if df_trab is None or not res or not res.get("sucesso"):
+        return pd.DataFrame(), 0
+
+    vars_ativas = res.get("vars_ativas") or []
+    idxs_usados = _extrair_indices_usados_modelo(df_trab, res, col_y)
+    df_u = df_trab.loc[[i for i in idxs_usados if i in df_trab.index]].copy()
+    n_tot = len(df_u)
+    if n_tot == 0:
+        return pd.DataFrame(), 0
+
+    min_nbr_geral = minimo_micronumerosidade_nivel_nbr(n_tot)
+    linhas = []
+
+    for v in vars_ativas:
+        if v not in df_u.columns:
+            continue
+        eh_qual, tipo_v = _eh_variavel_qualitativa_micro(v, df_u[v])
+        s_num = _normalizar_num_ptbr(df_u[v]).dropna()
+        if len(s_num) == 0:
+            continue
+        n_uniq = int(s_num.round(2).nunique())
+        # Inclui todas as variáveis qualitativas/dicotômicas/discretas e qualquer variável com até 10 níveis distintos
+        if not eh_qual and n_uniq > 10:
+            continue
+
+        min_var = min_nbr_geral if tipo_v in ("Dicotômica (0/1)", "Código Alocado") else 3
+        vc = s_num.round(2).value_counts().sort_index()
+        for nivel_val, qtd in vc.items():
+            qtd_i = int(qtd)
+            pct = (qtd_i / float(n_tot)) * 100.0
+            folga = qtd_i - min_var
+
+            if pct < 10.0 or qtd_i < min_var:
+                status_lbl = "🔴 Crítico (<10% / Abaixo NBR)"
+                cor_cod = "vermelho"
+            elif pct < 18.0 or folga <= 2:
+                status_lbl = "🟡 Poucos dados (Cuidado ao desabilitar)"
+                cor_cod = "amarelo"
+            else:
+                status_lbl = "🟢 Folga OK (Seguro operar)"
+                cor_cod = "verde"
+
+            linhas.append({
+                "Variável": v,
+                "Índice / Nível": _rotulo_nivel_variavel(v, nivel_val),
+                "Dados (Qtd/Total)": f"{qtd_i}/{n_tot}",
+                "Participação (%)": f"{pct:.1f}%".replace(".", ","),
+                "Mín. NBR": min_var,
+                "Folga p/ Operar": f"+{folga}" if folga > 0 else str(folga),
+                "Status": status_lbl,
+                "_cor": cor_cod,
+            })
+
+    if not linhas:
+        return pd.DataFrame(), n_tot
+    return pd.DataFrame(linhas), n_tot
+
+
+def _estilizar_tabela_micro_st(df_micro):
+    """Aplica cores suaves (verde / amarelo / vermelho) compatíveis com tema claro e escuro no Streamlit."""
+    cores_map = {
+        "verde": "background-color: rgba(34, 197, 94, 0.20);",
+        "amarelo": "background-color: rgba(234, 179, 8, 0.25);",
+        "vermelho": "background-color: rgba(239, 68, 68, 0.24);",
+    }
+    cores_col = df_micro["_cor"].tolist() if "_cor" in df_micro.columns else []
+    df_vis = df_micro.drop(columns=["_cor"], errors="ignore").reset_index(drop=True)
+
+    def _row_style(row):
+        c_key = cores_col[row.name] if row.name < len(cores_col) else ""
+        css = cores_map.get(c_key, "")
+        return [css] * len(row)
+
+    return df_vis.style.apply(_row_style, axis=1)
 
 
 def diagnosticar_escala_conservacao(df_in):
@@ -5074,12 +5784,15 @@ def _estilizar_planilha_openpyxl(wb):
         # Identifica colunas de status e significância se existirem
         col_status_idx = None
         col_sig_idx = None
+        col_micro_st_idx = None
         for col_idx in range(1, ws.max_column + 1):
             h_val = str(ws.cell(row=1, column=col_idx).value or "").strip()
             if h_val == "Status_SisReN_SisDEA":
                 col_status_idx = col_idx
             elif h_val == "Significância (%)":
                 col_sig_idx = col_idx
+            elif h_val == "Status":
+                col_micro_st_idx = col_idx
 
         # Corpo
         for r_idx in range(2, ws.max_row + 1):
@@ -5100,6 +5813,22 @@ def _estilizar_planilha_openpyxl(wb):
                         cell.alignment = Alignment(horizontal="center", vertical="center")
                 elif r_idx % 2 == 1:
                     cell.fill = fill_zebra
+
+                # Cores na aba de Micronumerosidade por Índice (verde/amarelo/vermelho)
+                if col_micro_st_idx and ws.title == "5_Micronumerosidade_Indices":
+                    st_m_txt = str(ws.cell(row=r_idx, column=col_micro_st_idx).value or "")
+                    if "Crítico" in st_m_txt or "🔴" in st_m_txt:
+                        cell.fill = fill_off
+                        if c_idx == col_micro_st_idx:
+                            cell.font = font_off
+                    elif "Poucos" in st_m_txt or "🟡" in st_m_txt:
+                        cell.fill = fill_warn
+                        if c_idx == col_micro_st_idx:
+                            cell.font = font_warn
+                    elif "Folga" in st_m_txt or "🟢" in st_m_txt:
+                        cell.fill = fill_ok
+                        if c_idx == col_micro_st_idx:
+                            cell.font = font_ok
 
                 # Alerta de cores na coluna Significância (%): <=9.9 verde | >9.9 amarelo | >29.9 vermelho
                 if col_sig_idx and c_idx == col_sig_idx:
@@ -5222,12 +5951,18 @@ def gerar_excel_calculo_laudo(df_origem, res, col_y, meta, av_valores, eq_laudo,
     ]
     df_resumo = pd.DataFrame(linhas_resumo, columns=["Item / Conferência", "Valor / Configuração Exata"])
 
+    df_micro_idx_x, _ = montar_tabela_micronumerosidade_indices(df_origem, res, col_y)
+
     buf = io.BytesIO()
     with pd.ExcelWriter(buf, engine="openpyxl") as writer:
         df_colar.to_excel(writer, sheet_name="1_Colar_SisReN_SisDEA", index=False)
         df_auditoria.to_excel(writer, sheet_name="2_Habilitados_e_Desabilitados", index=False)
         df_vars_cfg.to_excel(writer, sheet_name="3_Variaveis_e_Transformacoes", index=False)
         df_resumo.to_excel(writer, sheet_name="4_Equacao_e_Conferencia", index=False)
+        if len(df_micro_idx_x) > 0:
+            df_micro_idx_x.drop(columns=["_cor"], errors="ignore").to_excel(
+                writer, sheet_name="5_Micronumerosidade_Indices", index=False
+            )
         _estilizar_planilha_openpyxl(writer.book)
     return buf.getvalue()
 
@@ -5272,10 +6007,264 @@ def drive_salvar_bytes(service, folder_id, nome_arquivo, arquivo_bytes):
     return criado["id"], "criada"
 
 
-def drive_salvar_planilha(service, folder_id, nome_arquivo, df_para_salvar):
+def estilizar_planilha_mae_openpyxl(wb):
+    """
+    Aplica visual executivo agradável à Planilha-Mãe:
+      - Cabeçalhos agrupados por paleta de cores harmônica (Identificação, Geo/IBGE, Terreno, Qualidade, Conforto, Valores, Rastreio);
+      - Painel congelado, filtro automático, linhas zebradas suaves, bordas discretas;
+      - Formatação monetária (R$ #,##0.00), áreas (#,##0.00), destaque em Valor Unitário / Total e cores em Habilitado (Verde/Vermelho).
+    """
+    from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
+    from openpyxl.utils import get_column_letter
+
+    grupos_cores = {
+        "Habilitado": "0F3D5E",
+        "Endereço": "1F4E78", "Complemento": "1F4E78", "Bairro": "1F4E78", "Cidade": "1F4E78",
+        "UF": "1F4E78", "CEP": "1F4E78", "Informante": "1F4E78", "Telefone": "1F4E78",
+        "Link_Anuncio": "1F4E78", "Tipologia": "1F4E78", "Data_Coleta": "1F4E78",
+        "Latitude": "0F6B7A", "Longitude": "0F6B7A", "Setor Urbano": "0F6B7A",
+        "Renda Censitária (IBGE)": "0F6B7A", "PGV Prefeitura": "0F6B7A",
+        "Distância ao Polo (m)": "0F6B7A", "Localização / Vocação": "0F6B7A", "Infraestrutura Urbana": "0F6B7A",
+        "Área Privativa (m²)": "2E6B4E", "Área Total (m²)": "2E6B4E", "Área Terreno (m²)": "2E6B4E",
+        "Testada / Frente (m)": "2E6B4E", "Topografia": "2E6B4E", "Situação na Quadra": "2E6B4E",
+        "Relação Terreno/Construção": "2E6B4E",
+        "Padrão de Acabamento": "513B78", "Estado de Conservação": "513B78", "Idade Aparente": "513B78",
+        "Nº de Pavimentos": "513B78", "Andar": "513B78", "Elevador": "513B78",
+        "Andar_Sem_Elevador": "513B78", "Andar_Com_Elevador": "513B78",
+        "Dormitórios": "2D5D9F", "Suítes": "2D5D9F", "Banheiros": "2D5D9F",
+        "Total Geral de Vagas": "2D5D9F", "Vagas Cobertas": "2D5D9F", "Vagas Descobertas": "2D5D9F",
+        "Vagas Livres": "2D5D9F", "Vagas Presas": "2D5D9F", "Varanda": "2D5D9F",
+        "Empreendimento / Condomínio": "0E7490", "Tipo Empreendimento": "0E7490",
+        "Qtd. Blocos / Torres": "0E7490", "Total de Unidades": "0E7490",
+        "Portaria / Segurança": "0E7490", "Infra Lazer": "0E7490",
+        "Piscina / Área Gourmet": "0E7490", "Itens de Lazer / Condomínio": "0E7490",
+        "Posição Solar / Vista": "0E7490", "Condomínio (R$/mês)": "0E7490", "IPTU Anual (R$)": "0E7490",
+        "Oferta/Transação": "9A6300", "Valor Total (R$)": "9A6300", "Valor Unitário (R$/m²)": "9A6300",
+        "Origem_Dado": "475569", "Rastreio_Detetive": "475569",
+    }
+
+    cols_moeda = {
+        "Valor Total (R$)", "Valor Unitário (R$/m²)", "Renda Censitária (IBGE)",
+        "PGV Prefeitura", "Condomínio (R$/mês)", "IPTU Anual (R$)",
+    }
+    cols_destaque_valor = {"Valor Total (R$)", "Valor Unitário (R$/m²)"}
+    cols_area_dec = {"Área Privativa (m²)", "Área Total (m²)", "Área Terreno (m²)", "Testada / Frente (m)", "Distância ao Polo (m)"}
+    cols_coord = {"Latitude", "Longitude"}
+
+    font_hdr = Font(name="Calibri", size=10.5, bold=True, color="FFFFFF")
+    font_body = Font(name="Calibri", size=10, color="1E293B")
+    font_val_bold = Font(name="Calibri", size=10, bold=True, color="78350F")
+    fill_val_soft = PatternFill(start_color="FFFBEB", end_color="FFFBEB", fill_type="solid")
+    fill_zebra = PatternFill(start_color="F8FAFC", end_color="F8FAFC", fill_type="solid")
+    fill_white = PatternFill(start_color="FFFFFF", end_color="FFFFFF", fill_type="solid")
+    fill_hab_ok = PatternFill(start_color="DCFCE7", end_color="DCFCE7", fill_type="solid")
+    font_hab_ok = Font(name="Calibri", size=10, bold=True, color="166534")
+    fill_hab_off = PatternFill(start_color="FEE2E2", end_color="FEE2E2", fill_type="solid")
+    font_hab_off = Font(name="Calibri", size=10, bold=True, color="991B1B")
+    fill_row_off = PatternFill(start_color="FFF1F2", end_color="FFF1F2", fill_type="solid")
+
+    thin = Side(border_style="thin", color="CBD5E1")
+    med_bottom = Side(border_style="medium", color="0F172A")
+    border_hdr = Border(left=thin, right=thin, top=thin, bottom=med_bottom)
+    border_cell = Border(left=thin, right=thin, top=thin, bottom=thin)
+
+    for ws in wb.worksheets:
+        if ws.max_row < 1 or ws.max_column < 1:
+            continue
+
+        ws.views.sheetView[0].showGridLines = True
+        ws.freeze_panes = "C2" if ws.max_column >= 4 else "A2"
+        ws.auto_filter.ref = ws.dimensions
+        ws.row_dimensions[1].height = 30
+
+        headers = {}
+        col_hab_idx = None
+        for c_idx in range(1, ws.max_column + 1):
+            h_txt = str(ws.cell(row=1, column=c_idx).value or "").strip()
+            headers[c_idx] = h_txt
+            if h_txt == "Habilitado":
+                col_hab_idx = c_idx
+            cor_hex = grupos_cores.get(h_txt, "1F4E78")
+            cell_h = ws.cell(row=1, column=c_idx)
+            cell_h.fill = PatternFill(start_color=cor_hex, end_color=cor_hex, fill_type="solid")
+            cell_h.font = font_hdr
+            cell_h.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+            cell_h.border = border_hdr
+
+        for r_idx in range(2, ws.max_row + 1):
+            ws.row_dimensions[r_idx].height = 21
+            linha_desab = False
+            if col_hab_idx is not None:
+                v_hab = ws.cell(row=r_idx, column=col_hab_idx).value
+                if isinstance(v_hab, bool):
+                    linha_desab = not v_hab
+                elif str(v_hab or "").strip().lower() in ("false", "0", "nao", "não", "desabilitado"):
+                    linha_desab = True
+
+            fill_base = fill_row_off if linha_desab else (fill_zebra if r_idx % 2 == 1 else fill_white)
+
+            for c_idx in range(1, ws.max_column + 1):
+                h_txt = headers[c_idx]
+                cell = ws.cell(row=r_idx, column=c_idx)
+                cell.border = border_cell
+                cell.font = font_body
+                cell.fill = fill_base
+
+                if c_idx == col_hab_idx:
+                    cell.alignment = Alignment(horizontal="center", vertical="center")
+                    if linha_desab:
+                        cell.fill = fill_hab_off
+                        cell.font = font_hab_off
+                    else:
+                        cell.fill = fill_hab_ok
+                        cell.font = font_hab_ok
+                elif h_txt in cols_moeda:
+                    cell.number_format = '"R$ "#,##0.00'
+                    cell.alignment = Alignment(horizontal="right", vertical="center")
+                    if h_txt in cols_destaque_valor and not linha_desab:
+                        cell.fill = fill_val_soft
+                        cell.font = font_val_bold
+                elif h_txt in cols_area_dec:
+                    cell.number_format = "#,##0.00"
+                    cell.alignment = Alignment(horizontal="right", vertical="center")
+                elif h_txt == "Relação Terreno/Construção":
+                    cell.number_format = "0.000"
+                    cell.alignment = Alignment(horizontal="right", vertical="center")
+                elif h_txt in cols_coord:
+                    cell.number_format = "0.000000"
+                    cell.alignment = Alignment(horizontal="right", vertical="center")
+                elif h_txt in COLUNAS_TEXTO_MAE:
+                    cell.alignment = Alignment(horizontal="left", vertical="center")
+                else:
+                    cell.alignment = Alignment(horizontal="center", vertical="center")
+
+        for c_idx in range(1, ws.max_column + 1):
+            col_letter = get_column_letter(c_idx)
+            h_txt = headers[c_idx]
+            max_len = max(10, min(len(h_txt) + 3, 28))
+            for r_idx in range(2, min(ws.max_row + 1, 120)):
+                val = ws.cell(row=r_idx, column=c_idx).value
+                if val is not None:
+                    s_val = str(val).split("\n")[0]
+                    if len(s_val) > max_len:
+                        max_len = len(s_val)
+            lim_w = 42 if h_txt in ("Endereço", "Rastreio_Detetive", "Link_Anuncio") else 26
+            ws.column_dimensions[col_letter].width = min(max_len + 4, lim_w)
+
+
+def gerar_excel_planilha_mae_estilizado(df_para_salvar, sheet_name="Planilha_Mae"):
+    """Exporta a Planilha-Mãe em .xlsx já estilizada com cabeçalhos coloridos, filtros, zebra e moeda."""
     buf = io.BytesIO()
-    df_para_salvar.to_excel(buf, index=False)
-    return drive_salvar_bytes(service, folder_id, nome_arquivo, buf.getvalue())
+    with pd.ExcelWriter(buf, engine="openpyxl") as writer:
+        df_para_salvar.to_excel(writer, sheet_name=sheet_name[:31], index=False)
+        estilizar_planilha_mae_openpyxl(writer.book)
+    return buf.getvalue()
+
+
+def drive_salvar_planilha(service, folder_id, nome_arquivo, df_para_salvar):
+    """Salva planilha no Drive já com formatação visual executiva (cores, cabeçalhos, filtros e moeda)."""
+    sheet_nm = "Tabela_Setor_Urbano" if "setor" in str(nome_arquivo).lower() else "Planilha_Mae"
+    xlsx_bytes = gerar_excel_planilha_mae_estilizado(df_para_salvar, sheet_name=sheet_nm)
+    return drive_salvar_bytes(service, folder_id, nome_arquivo, xlsx_bytes)
+
+
+def drive_listar_todas_planilhas_mae_recursivo(service, max_depth=6):
+    """
+    Varre recursivamente toda a pasta AvaliaPro_Bases no Google Drive e lista todas as
+    Planilhas-Mãe (Planilha_Mae_*.xlsx e Mesclada_*.xlsx) já criadas para permitir atualização em lote.
+    """
+    if service is None:
+        return []
+    parent_drive_id = st.secrets.get("DRIVE_FOLDER_ID", None) if hasattr(st, "secrets") else None
+    root_id, _ = drive_garantir_pasta(service, PASTA_DRIVE_PADRAO, parent_id=parent_drive_id)
+    encontradas = []
+
+    def _walk(fid, caminho_atual, depth):
+        if depth > max_depth:
+            return
+        q = f"'{fid}' in parents and trashed=false"
+        resp = service.files().list(
+            q=q,
+            fields="files(id, name, mimeType, modifiedTime)",
+            pageSize=100,
+            supportsAllDrives=True,
+            includeItemsFromAllDrives=True,
+        ).execute()
+        for it in resp.get("files", []):
+            nm = str(it.get("name") or "")
+            mt = str(it.get("mimeType") or "")
+            if mt == "application/vnd.google-apps.folder":
+                if nm == PASTA_CALCULOS_LAUDOS:
+                    continue
+                _walk(it["id"], f"{caminho_atual}/{nm}", depth + 1)
+            elif nm.lower().endswith(".xlsx"):
+                nm_low = nm.lower()
+                if "planilha_mae" in nm_low or "mesclada_" in nm_low or nm == ARQ_TABELA_SETOR_DRIVE:
+                    encontradas.append({
+                        "id": it["id"],
+                        "name": nm,
+                        "folder_id": fid,
+                        "caminho": f"{caminho_atual}/{nm}",
+                        "modifiedTime": str(it.get("modifiedTime") or "")[:10],
+                    })
+
+    _walk(root_id, PASTA_DRIVE_PADRAO, 0)
+    return sorted(encontradas, key=lambda x: x["caminho"])
+
+
+def drive_reestilizar_planilhas_existentes(
+    service,
+    lista_arquivos,
+    padronizar_esquema=True,
+    callback_progresso=None,
+    callback_status=None,
+):
+    """
+    Abre cada Planilha-Mãe já existente no Google Drive, preserva 100% dos dados,
+    aplica o novo visual colorido (cabeçalhos agrupados, zebra, moeda, filtro, congelamento)
+    e atualiza o mesmo arquivo no Drive sem perder histórico nem links.
+    """
+    relatorio = []
+    total = max(1, len(lista_arquivos))
+    ok_cnt = 0
+
+    for idx_f, arq in enumerate(lista_arquivos):
+        nm = arq["name"]
+        if callback_status:
+            callback_status(f"🎨 ({idx_f + 1}/{len(lista_arquivos)}) Reestilizando `{arq['caminho']}`...")
+        try:
+            buf_orig = drive_baixar_bytes(service, arq["id"])
+            if nm == ARQ_TABELA_SETOR_DRIVE:
+                df_lido = importar_excel_setor_urbano(buf_orig)
+                xlsx_novo = gerar_excel_planilha_mae_estilizado(df_lido, sheet_name="Tabela_Setor_Urbano")
+            else:
+                df_lido, _, _ = ler_planilha_mae(buf_orig)
+                if padronizar_esquema and len(df_lido) > 0:
+                    df_lido = padronizar_para_planilha_mae(df_lido)
+                xlsx_novo = gerar_excel_planilha_mae_estilizado(df_lido, sheet_name="Planilha_Mae")
+
+            media = MediaIoBaseUpload(
+                io.BytesIO(xlsx_novo),
+                mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                resumable=True,
+            )
+            service.files().update(fileId=arq["id"], media_body=media, supportsAllDrives=True).execute()
+            ok_cnt += 1
+            relatorio.append({
+                "Planilha no Drive": arq["caminho"],
+                "Amostras": len(df_lido),
+                "Status": "✅ Visual atualizado no Drive",
+            })
+        except Exception as exc_f:
+            relatorio.append({
+                "Planilha no Drive": arq["caminho"],
+                "Amostras": "—",
+                "Status": f"⚠️ Erro: {exc_f}",
+            })
+        if callback_progresso:
+            callback_progresso((idx_f + 1) / total)
+
+    return ok_cnt, relatorio
 
 
 CAPITAIS_BRASIL_NORM = {
@@ -5486,22 +6475,56 @@ def drive_mesclar_cidades(service, lista_cidades_objs, tipologia="Casa", salvar_
 # ==============================================================================
 # ESTADO INICIAL DO WIZARD (FLUXO GUIADO)
 # ==============================================================================
+def _meta_avaliando_padrao():
+    return {
+        "endereco": "",
+        "complemento": "",
+        "cidade": "",
+        "uf": "",
+        "cep": "",
+        "regiao": "",
+        "bairro": "",
+        "tipologia": "Casa",
+        "area_principal": 100.0,
+        "area_terreno": 0.0,
+        "padrao_acabamento": 4,
+        "estado_conservacao": 5,
+        "idade_aparente": 0,
+        "dormitorios": 3,
+        "suites": 1,
+        "banheiros": 2,
+        "vagas_total": 2,
+        "vagas_cobertas": 1,
+        "vagas_descobertas": 1,
+        "vagas_livres": 2,
+        "vagas_presas": 0,
+        "varanda": 0,
+        "empreendimento": "",
+        "tipo_empreendimento": "Isolado",
+        "qtd_blocos": 1,
+        "total_unidades": 1,
+        "pavimentos": 1,
+        "andar": 0,
+        "elevador": 0,
+        "portaria_seguranca": "",
+        "infra_lazer": 1,
+        "piscina_gourmet": 0,
+        "itens_lazer": "",
+        "condominio_valor": 0.0,
+        "iptu_valor": 0.0,
+        "valor_compra_venda": 0.0,
+        "valor_financiado": 0.0,
+        "obs_equacao": "",
+    }
+
+
 def inicializar_estado():
     defaults = {
-        "etapa": 0,  # 0=Início, 1=Software, 2=Avaliando, 3=Pesquisa, 4=Variáveis, 5=Resultado
+        "etapa": 0,
         "modo_software": "SisReN",
-        "modo_avaliando": None,  # "rascunho" ou "manual"
-        "avaliando_meta": {
-            "endereco": "",
-            "cidade": "",
-            "regiao": "",
-            "bairro": "",
-            "tipologia": "Casa",
-            "area_principal": 100.0,
-            "valor_compra_venda": 0.0,
-            "valor_financiado": 0.0,
-            "obs_equacao": "",
-        },
+        "modo_avaliando": None,
+        "avaliando_meta": _meta_avaliando_padrao(),
+        "mostrar_baloes_ajuda": True,
         "calculo_salvo_drive": False,
         "info_salvamento_drive": "",
         "dados_rascunho_ia": {},
@@ -5546,6 +6569,10 @@ def inicializar_estado():
         "ultimo_log_setor_bairro": None,
         "ultimo_log_kml": None,
         "ultimo_log_conservacao": None,
+        "ultimo_log_alimentar_pdfs": None,
+        "ultimo_zip_alimentar_bytes": None,
+        "drive_planilhas_mae_lista": None,
+        "ultimo_log_reestilizar": None,
         "base_mesclada_cidades": [],
         "drive_cidades_cache": None,
         "modo_busca_valor": "mercado",
@@ -5557,11 +6584,16 @@ def inicializar_estado():
     for k, v in defaults.items():
         if k not in st.session_state:
             st.session_state[k] = v
+    pad_m = _meta_avaliando_padrao()
+    for mk, mv in pad_m.items():
+        if mk not in st.session_state["avaliando_meta"]:
+            st.session_state["avaliando_meta"][mk] = mv
 
 
 def resetar_novo_calculo():
     st.session_state["etapa"] = 1
     st.session_state["modo_avaliando"] = None
+    st.session_state["avaliando_meta"] = _meta_avaliando_padrao()
     st.session_state["dados_rascunho_ia"] = {}
     st.session_state["df_pesquisa"] = None
     st.session_state["origem_pesquisa"] = ""
@@ -5574,8 +6606,6 @@ def resetar_novo_calculo():
     st.session_state["info_salvamento_drive"] = ""
     st.session_state["valor_compra_venda_txt"] = ""
     st.session_state["valor_financiado_txt"] = ""
-    st.session_state["avaliando_meta"]["valor_compra_venda"] = 0.0
-    st.session_state["avaliando_meta"]["valor_financiado"] = 0.0
     st.session_state["ultimo_log_busca_web"] = None
     st.session_state["ultimo_log_enriq_web"] = ""
     st.session_state["ultimo_log_detetive"] = None
@@ -5600,15 +6630,15 @@ def resetar_novo_calculo():
     st.session_state["ultimo_log_setor_bairro"] = None
     st.session_state["ultimo_log_kml"] = None
     st.session_state["ultimo_log_conservacao"] = None
-    st.session_state["avaliando_meta"].pop("renda_ibge_kml", None)
     st.session_state["base_mesclada_cidades"] = []
     st.session_state["modo_busca_valor"] = "mercado"
     st.session_state["valor_estipulado_txt"] = ""
     st.session_state["valor_estipulado_num"] = 0.0
     st.session_state["tolerancia_busca_pct"] = 15
     st.session_state["_vars_manuais_inited_sig"] = None
-    st.session_state.pop("wiz_vars_manuais_sel", None)
-    st.session_state.pop("wiz_bairros_sel_e4", None)
+    for k_pop in list(st.session_state.keys()):
+        if k_pop.startswith("wiz_av_") or k_pop in ("wiz_vars_manuais_sel", "wiz_bairros_sel_e4"):
+            st.session_state.pop(k_pop, None)
 
 
 inicializar_estado()
@@ -5618,34 +6648,39 @@ _injetar_js_cookie_drive()
 
 
 # ==============================================================================
-# BARRA LATERAL LIMPA (SUPORTE RÁPIDO)
+# BARRA LATERAL LIMPA E ORGANIZADA
 # ==============================================================================
 with st.sidebar:
     st.title("🏛️ AvaliaPro")
-    st.caption("Fluxo Guiado • ABNT NBR 14.653-2")
+    st.caption("Engenharia de Avaliações • ABNT NBR 14.653-2")
 
+    if st.button("🏠 Início", use_container_width=True):
+        st.session_state["etapa"] = 0
+        st.rerun()
     if st.button("➕ Novo Cálculo", type="primary", use_container_width=True):
         resetar_novo_calculo()
         st.rerun()
-
+    if st.button("📂 Alimentar Planilhas (PDF)", use_container_width=True):
+        st.session_state["etapa"] = "alimentar"
+        st.rerun()
     if st.button("⚖️ Revisão / Contestação", use_container_width=True):
         st.session_state["etapa"] = "revisao"
         st.rerun()
 
     st.divider()
-    # Status e Login com Escolha de Conta do Google Drive
-    st.markdown("**☁️ Google Drive (Bases & Laudos)**")
+    # Conexão Google Drive compacta
+    st.markdown("**☁️ Google Drive**")
     if st.session_state.get("oauth_msg_ok"):
         st.success(st.session_state.pop("oauth_msg_ok"))
     if st.session_state.get("oauth_msg_err"):
         st.error(st.session_state.pop("oauth_msg_err"))
 
     if st.session_state.get("drive_creds") is not None:
-        st.caption(f"✅ Conectado: **{st.session_state.get('drive_email', 'Conta Google')}**")
+        st.caption(f"🟢 `{st.session_state.get('drive_email', 'Conectado')}`")
         auth_url_troca = gerar_url_login_google()
         c_tr1, c_tr2 = st.columns(2)
         if auth_url_troca and DRIVE_LIBS_OK:
-            c_tr1.link_button("🔄 Trocar Conta", auth_url_troca, use_container_width=True)
+            c_tr1.link_button("🔄 Trocar", auth_url_troca, use_container_width=True)
         if c_tr2.button("🚪 Sair", use_container_width=True):
             st.session_state["drive_creds"] = None
             st.session_state["drive_email"] = ""
@@ -5655,80 +6690,69 @@ with st.sidebar:
     else:
         auth_url_sb = gerar_url_login_google()
         if auth_url_sb and DRIVE_LIBS_OK:
-            st.link_button("🔐 Conectar Drive (Escolher Conta)", auth_url_sb, use_container_width=True)
+            st.link_button("🔐 Conectar Google Drive", auth_url_sb, use_container_width=True)
         else:
-            st.caption("Drive ainda não conectado (veja Etapa 3).")
+            st.caption("Drive desconectado.")
 
-    st.divider()
-    st.markdown("**🔑 Chave API Gemini (IA)**")
+    # Chave API Gemini + Configurações em bloco limpo
     secret_key = st.secrets.get("GEMINI_API_KEY", "") if hasattr(st, "secrets") else ""
     empresa_autorizada = _usuario_eh_empresa()
 
-    if empresa_autorizada and secret_key:
-        st.success("✅ **Chave da Empresa ativa** (uso exclusivo da conta autorizada).")
-        api_key = secret_key
-        with st.expander("Usar outra chave temporariamente", expanded=False):
-            chave_override = st.text_input(
-                "Chave alternativa (opcional)",
-                value="",
-                type="password",
-                key="sb_key_override",
-            )
+    with st.expander("⚙️ Configurações (IA & Balões)", expanded=not (empresa_autorizada and secret_key)):
+        st.session_state["mostrar_baloes_ajuda"] = st.toggle(
+            "💬 Mostrar balões de ajuda rápida",
+            value=bool(st.session_state.get("mostrar_baloes_ajuda", True)),
+            help="Liga ou desliga os balões explicativos no topo de cada tela.",
+        )
+
+        if empresa_autorizada and secret_key:
+            st.success("✅ Chave IA da Empresa ativa.")
+            api_key = secret_key
+            chave_override = st.text_input("Chave alternativa (opcional)", value="", type="password", key="sb_key_override")
             if chave_override.strip():
                 api_key = chave_override.strip()
-    else:
-        api_key = st.text_input(
-            "Cole a Chave API Gemini da sua empresa",
-            value="",
-            type="password",
-            placeholder="AIza... (gerada no Google AI Studio)",
-            key="sb_key_parceiro",
-            help="Cada empresa utiliza a própria chave/cota do Google AI Studio para recursos de IA. Os cálculos estatísticos (NBR 14.653) rodam grátis em Python puro.",
-        ).strip()
-        if st.session_state.get("drive_creds") is None:
-            st.caption(
-                "🔒 **É da Valiant?** Conecte o Google Drive da empresa acima para liberar a chave paga automaticamente.  \n"
-                "🤝 **Outra empresa?** Gere sua própria chave em [aistudio.google.com/apikey](https://aistudio.google.com/apikey)."
-            )
         else:
-            st.caption(
-                "🤝 **Conta parceira conectada:** cada empresa utiliza a própria chave da API do Gemini. "
-                "Crie ou gerencie a sua em [aistudio.google.com/apikey](https://aistudio.google.com/apikey)."
-            )
+            api_key = st.text_input(
+                "Chave API Gemini",
+                value="",
+                type="password",
+                placeholder="AIza... (Google AI Studio)",
+                key="sb_key_parceiro",
+                help="Necessária apenas para leitura de PDF, busca web e revisão. Os cálculos estatísticos rodam sem API.",
+            ).strip()
+            if st.session_state.get("drive_creds") is None:
+                st.caption("🔒 Equipe Valiant: conecte o Drive acima para ativar a chave automática.")
 
-    opcoes_perfis = list(PERFIS_MODELO_GEMINI.keys())
-    idx_perf = opcoes_perfis.index(st.session_state["perfil_modelo_gemini"]) if st.session_state["perfil_modelo_gemini"] in opcoes_perfis else 0
-    st.session_state["perfil_modelo_gemini"] = st.selectbox(
-        "🧠 Inteligência Gemini",
-        options=opcoes_perfis,
-        index=idx_perf,
-        help="No modo Automático Híbrido, usa Gemini 2.5 Pro para revisões, buscas e aderência e Gemini 2.5 Flash para enriquecimento em lote.",
-    )
+        opcoes_perfis = list(PERFIS_MODELO_GEMINI.keys())
+        idx_perf = opcoes_perfis.index(st.session_state["perfil_modelo_gemini"]) if st.session_state["perfil_modelo_gemini"] in opcoes_perfis else 0
+        st.session_state["perfil_modelo_gemini"] = st.selectbox(
+            "Inteligência Gemini",
+            options=opcoes_perfis,
+            index=idx_perf,
+            help="Híbrido usa Pro para análises profundas e Flash para lotes rápidos.",
+        )
 
     if isinstance(st.session_state["etapa"], int) and st.session_state["etapa"] > 0:
-        st.caption(f"Software ativo: **{st.session_state['modo_software']}**")
+        st.divider()
+        st.caption(f"📊 Software: **{st.session_state['modo_software']}**")
         if st.session_state["df_pesquisa"] is not None:
-            st.caption(f"Base carregada: **{len(st.session_state['df_pesquisa'])} amostras**")
+            st.caption(f"📋 Base ativa: **{len(st.session_state['df_pesquisa'])} amostras**")
 
-    st.divider()
-    with st.expander("📖 Escalas Oficiais (CAIXA / NBR)", expanded=False):
+    with st.expander("📖 Cola Rápida — Escalas CAIXA", expanded=False):
         st.markdown(
             """
-            **Padrão de Acabamento (1 a 7)**
-            - `1` Mínimo | `2` Baixo | `3` Normal/Baixo
-            - `4` Normal | `5` Normal/Alto | `6` Alto | `7` Luxo
+            **Padrão de Acabamento (1–7)**
+            `1` Mínimo · `2` Baixo · `3` Normal/Baixo · `4` Normal · `5` Normal/Alto · `6` Alto · `7` Luxo
 
-            **Estado de Conservação (1 a 6)**
-            - `1` Demolição | `2` Ruim | `3` Reparos Importantes
-            - `4` Reparos Simples | `5` Bom | `6` Novo / Reformado
+            **Estado de Conservação (1–6)**
+            `1` Demolição · `2` Ruim · `3` Reparos Imp. · `4` Reparos Simples · `5` Bom · `6` Novo/Reformado
 
-            **Setor Urbano (1 a 5)**
-            - `1` Baixo → `3` Médio Consolidado → `5` Alto Padrão
+            **Setor Urbano (1–5)**
+            `1` Baixo · `2` Médio-Baixo · `3` Médio · `4` Médio-Alto · `5` Alto
 
-            **Varanda:** `0` Sem | `1` Comum | `2` Gourmet  
-            **Infra Lazer:** `1` Sem | `2` Básica | `3` Básica + Piscina  
-            **Oferta/Transação:** `0` Oferta | `1` Transação  
-            **Elevador:** `>4 pav. (MG)` ou `>5 pav. (RJ)` ⇒ `1`
+            **Varanda:** `0` Sem · `1` Comum · `2` Gourmet  
+            **Lazer:** `1` Sem · `2` Básica · `3` Básica + Piscina  
+            **Oferta/Transação:** `0` Oferta · `1` Transação
             """
         )
 
@@ -5739,10 +6763,10 @@ with st.sidebar:
 def mostrar_stepper(etapa_atual):
     nomes = [
         (1, "1. Software"),
-        (2, "2. Imóvel Avaliando"),
-        (3, "3. Base de Pesquisa"),
-        (4, "4. Variáveis"),
-        (5, "5. Resultado & Laudo"),
+        (2, "2. Avaliando"),
+        (3, "3. Pesquisa"),
+        (4, "4. Variáveis & Modelo"),
+        (5, "5. Resultado & Entrega"),
     ]
     pills_html = ""
     for num, label in nomes:
@@ -5759,228 +6783,412 @@ def mostrar_stepper(etapa_atual):
 
 
 # ==============================================================================
-# ETAPA 0 — TELA INICIAL INTUITIVA
+# ETAPA 0 — TELA INICIAL LIMPA EM 3 CARTÕES
 # ==============================================================================
 if st.session_state["etapa"] == 0:
     st.markdown(
         """
         <div class="hero-box">
             <h1>🏛️ AvaliaPro — Engenharia de Avaliações</h1>
-            <p style="font-size: 1.08rem; opacity: 0.85;">
-                Fluxo passo a passo para modelos estatísticos na <b>ABNT NBR 14.653-2</b>,
-                pronto para <b>SisReN</b>, <b>SisDEA</b> e laudos padrão <b>CAIXA</b>.
+            <p style="font-size: 1.05rem; opacity: 0.88; margin-bottom: 0;">
+                Modelagem estatística na <b>ABNT NBR 14.653-2</b> pronta para <b>SisReN</b>, <b>SisDEA</b> e laudos <b>CAIXA</b>.
             </p>
         </div>
         """,
         unsafe_allow_html=True,
     )
 
-    c_l, c_b1, c_b2, c_r = st.columns([0.5, 2, 2, 0.5])
-    with c_b1:
-        if st.button("➕ NOVO CÁLCULO", type="primary", use_container_width=True):
+    balao_guia(
+        "👋 Bem-vindo! Escolha abaixo o que você precisa fazer agora:",
+        "Cada tela tem <b>balões de ajuda rápida</b> e ícones <code>?</code> ao lado dos campos explicando exatamente o que preencher. "
+        "Para salvar e carregar suas Planilhas-Mãe automaticamente, conecte seu Google Drive no menu à esquerda.",
+        tipo="info",
+    )
+
+    c1, c2, c3 = st.columns(3)
+    with c1:
+        st.markdown(
+            """<div class="nav-card">
+                <h4>🧮 1. Novo Cálculo (NBR 14.653)</h4>
+                <p>Fluxo guiado em 5 passos: leia o laudo rascunho pelo texto, carregue a base da cidade, rode Auto-Simulações com Busca de Valor e baixe o Kit SisReN/SisDEA pronto.</p>
+            </div>""",
+            unsafe_allow_html=True,
+        )
+        if st.button("➕ Iniciar Novo Cálculo", type="primary", use_container_width=True, key="home_novo"):
             resetar_novo_calculo()
             st.rerun()
-    with c_b2:
-        if st.button("⚖️ REVISÃO / CONTESTAÇÃO DE VALOR", use_container_width=True):
+
+    with c2:
+        st.markdown(
+            """<div class="nav-card">
+                <h4>📂 2. Alimentar Planilhas (PDF)</h4>
+                <p>Suba vários laudos prontos em PDF misturados de uma vez para distribuir automaticamente nas Planilhas-Mãe do Drive — ou atualize o visual colorido das planilhas antigas.</p>
+            </div>""",
+            unsafe_allow_html=True,
+        )
+        if st.button("📂 Abrir Alimentador de Planilhas", use_container_width=True, key="home_alim"):
+            st.session_state["etapa"] = "alimentar"
+            st.rerun()
+
+    with c3:
+        st.markdown(
+            """<div class="nav-card">
+                <h4>⚖️ 3. Revisão / Contestação</h4>
+                <p>Auditoria técnica imparcial de pedido de revisão de valor: envie o laudo e o valor pleiteado para o robô auditar o cálculo e varrer o mercado na internet.</p>
+            </div>""",
+            unsafe_allow_html=True,
+        )
+        if st.button("⚖️ Abrir Revisão de Valor", use_container_width=True, key="home_rev"):
             st.session_state["etapa"] = "revisao"
             st.rerun()
 
-    st.markdown("##### Como funciona (5 passos simples):")
+    st.markdown("##### Fluxo guiado do Novo Cálculo:")
     p1, p2, p3, p4, p5 = st.columns(5)
-    p1.info("**1. Software**\nEscolha SisReN ou SisDEA.")
-    p2.info("**2. Avaliando**\nSuba o rascunho ou digite os dados.")
-    p3.info("**3. Pesquisa**\nUse sua base, Drive, novos dados ou complete.")
-    p4.info("**4. Variáveis**\nMarque as variáveis do modelo.")
-    p5.info("**5. Laudo**\nCopie a equação pronta e baixe o Excel.")
+    p1.info("**1. Software**\nSisReN ou SisDEA.")
+    p2.info("**2. Avaliando**\nRascunho (texto) ou manual.")
+    p3.info("**3. Pesquisa**\nDrive, Excel, Web e padronização.")
+    p4.info("**4. Modelo**\nBusca de Valor + NBR.")
+    p5.info("**5. Entrega**\nEquação, Micronum. e Kit.")
 
 
 # ==============================================================================
-# ETAPA 1 — ESCOLHA DO SOFTWARE (EM DESTAQUE)
+# ETAPA 1 — ESCOLHA DO SOFTWARE
 # ==============================================================================
 elif st.session_state["etapa"] == 1:
     mostrar_stepper(1)
-    st.header("Etapa 1 — Onde você vai rodar ou entregar este cálculo?")
-    st.caption("Escolha o software alvo em destaque. Isso ajusta automaticamente as transformações, diagnósticos e o arquivo Excel exportado.")
+    st.header("Etapa 1 — Escolha o Software de Entrega")
+    balao_guia(
+        "💡 O que muda ao escolher SisReN ou SisDEA?",
+        "Ambos seguem a <b>ABNT NBR 14.653-2</b>. A escolha ajusta automaticamente a ordem das colunas na planilha de colagem rápida "
+        "e as transformações matemáticas compatíveis com o programa onde você vai gerar os relatórios do laudo.",
+        tipo="dica",
+    )
 
     c1, c2 = st.columns(2)
     with c1:
-        st.markdown("### 📊 Cálculo em SisReN")
-        st.write("Padrão CAIXA com exportação na ordem exata: *Endereço, Complemento, Bairro, Informante, Telefone, Variáveis e Valor Unitário*.")
-        if st.button("🚀 Escolher Cálculo em SisReN", type="primary", use_container_width=True):
+        st.markdown(
+            """<div class="nav-card">
+                <h4>📊 Cálculo em SisReN (Padrão CAIXA)</h4>
+                <p>Testa transformações nativas do SisReN (<code>ln(y), y, 1/y</code> e <code>x, ln(x), 1/x, x²</code>) e exporta na ordem exata de colagem: Endereço, Complemento, Bairro, Informante, Telefone, Variáveis e Valor Unitário.</p>
+            </div>""",
+            unsafe_allow_html=True,
+        )
+        if st.button("🚀 Usar SisReN", type="primary", use_container_width=True):
             st.session_state["modo_software"] = "SisReN"
             st.session_state["etapa"] = 2
             st.rerun()
 
     with c2:
-        st.markdown("### 📐 Cálculo em SisDEA")
-        st.write("Exportação preparada para importação no SisDEA com tipos de variáveis, estatísticas completas e diagnósticos NBR 14.653.")
-        if st.button("📐 Escolher Cálculo em SisDEA", type="primary", use_container_width=True):
+        st.markdown(
+            """<div class="nav-card">
+                <h4>📐 Cálculo em SisDEA</h4>
+                <p>Gera o Kit completo preparado para importação no SisDEA com classificação de variáveis (Quantitativa, Código Alocado, Dicotômica) e conferência de R², FIV, IC 80% e resíduos.</p>
+            </div>""",
+            unsafe_allow_html=True,
+        )
+        if st.button("📐 Usar SisDEA", type="primary", use_container_width=True):
             st.session_state["modo_software"] = "SisDEA"
             st.session_state["etapa"] = 2
             st.rerun()
 
 
 # ==============================================================================
-# ETAPA 2 — IMÓVEL AVALIANDO (RASCUNHO OU PREENCHIMENTO MANUAL)
+# ETAPA 2 — DADOS DO IMÓVEL AVALIANDO (TEXTO DO RASCUNHO + 3 ABAS LIMPAS)
 # ==============================================================================
 elif st.session_state["etapa"] == 2:
     mostrar_stepper(2)
-    st.header(f"Etapa 2 — Dados do Imóvel Avaliando ({st.session_state['modo_software']})")
-    st.write("Você quer **adicionar o Laudo Rascunho** para o robô ler automaticamente ou **preencher as variáveis manualmente**?")
+    meta = st.session_state["avaliando_meta"]
+    st.header(f"Etapa 2 — Imóvel Avaliando ({st.session_state['modo_software']})")
 
-    b1, b2 = st.columns(2)
-    if b1.button(
-        "📄 Adicionar Laudo Rascunho (PDF / Fotos)",
-        type="primary" if st.session_state["modo_avaliando"] == "rascunho" else "secondary",
-        use_container_width=True,
+    balao_guia(
+        "💡 Preencha rápido: suba o PDF rascunho ou digite diretamente nas 3 abas",
+        "Na leitura do <b>Laudo Rascunho</b>, o robô lê <b>somente a descrição textual</b> do documento (nunca analisa fotos do rascunho, evitando erros de metragem, tipologia ou padrão). "
+        "Todos os dados da unidade, vagas e condomínio preenchidos aqui já ficam prontos para o cálculo e são gravados na <b>Planilha-Mãe</b> ao finalizar.",
+        tipo="dica",
+    )
+
+    # Bloco compacto e direto para importar o Laudo Rascunho (somente PDF textual)
+    with st.expander(
+        "📄 Importar Dados do Laudo Rascunho (PDF — leitura estrita pela descrição escrita)",
+        expanded=(st.session_state["modo_avaliando"] != "manual" and not st.session_state.get("dados_rascunho_ia")),
     ):
-        st.session_state["modo_avaliando"] = "rascunho"
-        st.rerun()
-
-    if b2.button(
-        "✏️ Preencher Variáveis Manualmente",
-        type="primary" if st.session_state["modo_avaliando"] == "manual" else "secondary",
-        use_container_width=True,
-    ):
-        st.session_state["modo_avaliando"] = "manual"
-        st.rerun()
-
-    st.divider()
-
-    if st.session_state["modo_avaliando"] == "rascunho":
-        st.subheader("📄 Leitura Automática do Laudo Rascunho")
-        c_pdf, c_ft = st.columns(2)
-        pdf_av = c_pdf.file_uploader("Suba o Laudo Rascunho (PDF)", type=["pdf"], key="wiz_pdf_av")
-        fotos_av = c_ft.file_uploader(
-            "Fotos do imóvel (opcional — ajuda a estimar Padrão 1-7 e Conservação 1-6)",
-            type=["jpg", "jpeg", "png"],
-            accept_multiple_files=True,
-            key="wiz_ft_av",
+        c_pdf, c_bt = st.columns([2.2, 1.2])
+        pdf_av = c_pdf.file_uploader(
+            "Suba o Laudo Rascunho em PDF",
+            type=["pdf"],
+            key="wiz_pdf_av",
+            help="O robô extrai Endereço, Tipologia, Área exata, Terreno, Padrão, Conservação, Idade, Quartos, Suítes, Banheiros, Vagas e Condomínio diretamente do texto escrito no laudo (ignorando fotos).",
         )
-        if st.button("🤖 Ler Rascunho com Gemini", type="primary"):
-            if not api_key:
-                st.warning("Informe sua Chave API Gemini na barra lateral esquerda.")
-            elif not pdf_av and not fotos_av:
-                st.warning("Envie o PDF do laudo rascunho ou ao menos uma foto.")
+        c_bt.markdown("<div style='height: 26px'></div>", unsafe_allow_html=True)
+        if c_bt.button("🤖 Ler Descrição do Laudo", type="primary", use_container_width=True, key="e2_btn_ler_pdf"):
+            if pdf_av is None:
+                st.warning("Selecione o PDF do laudo rascunho ao lado.")
             else:
-                with st.spinner("Lendo laudo rascunho e extraindo características do imóvel..."):
-                    pdf_raw_av = pdf_av.read() if pdf_av else None
-                    ft_list = [(f.read(), f.type) for f in (fotos_av or [])]
-                    dados_ia_bruto = extrair_imovel_de_pdf_e_fotos(
-                        api_key=api_key,
-                        pdf_bytes=pdf_raw_av,
-                        fotos_bytes=ft_list,
-                    )
-                    dados_ia, avisos_rasc = _enriquecer_extracao_pdf_rascunho(dados_ia_bruto, pdf_bytes=pdf_raw_av)
+                with st.spinner("Extraindo dados diretamente do texto escrito no laudo (ignorando fotos)..."):
+                    pdf_raw_av = pdf_av.read()
+                    dados_ia, avisos_rasc = extrair_dados_laudo_texto_primeiro(api_key=api_key, pdf_bytes=pdf_raw_av)
                     st.session_state["dados_rascunho_ia"] = dados_ia or {}
                     st.session_state["avisos_rascunho_ia"] = avisos_rasc
-                    meta = st.session_state["avaliando_meta"]
-                    if isinstance(dados_ia, dict):
-                        if dados_ia.get("endereco"):
-                            meta["endereco"] = str(dados_ia["endereco"])
-                        if dados_ia.get("cidade"):
-                            meta["cidade"] = str(dados_ia["cidade"])
-                        if dados_ia.get("regiao"):
-                            meta["regiao"] = str(dados_ia["regiao"])
-                        if dados_ia.get("bairro"):
-                            meta["bairro"] = str(dados_ia["bairro"])
-                        for k_ar in ("area_privativa", "area_total", "area_construida", "area_edificada", "area"):
-                            v_ar_ok = _parse_float_seguro(dados_ia.get(k_ar))
-                            if v_ar_ok is not None and v_ar_ok > 5:
-                                meta["area_principal"] = round(v_ar_ok, 2)
-                                break
-                        tip_ia = str(dados_ia.get("tipologia", "")).lower()
-                        if "apto" in tip_ia or "apart" in tip_ia:
-                            meta["tipologia"] = "Apto"
-                        elif "casa" in tip_ia:
-                            meta["tipologia"] = "Casa"
-                        elif "lote" in tip_ia or "terr" in tip_ia:
-                            meta["tipologia"] = "Lote"
-                        elif "comerc" in tip_ia or "sala" in tip_ia or "loja" in tip_ia:
-                            meta["tipologia"] = "Comercial"
-                st.success("Rascunho lido com sucesso! Confira os dados abaixo.")
+                    st.session_state["modo_avaliando"] = "rascunho"
+                    aplicar_dados_extraidos_em_meta(dados_ia, meta)
+                st.rerun()
 
-        for av_r in (st.session_state.get("avisos_rascunho_ia") or []):
-            st.warning(f"🛡️ {av_r}")
-        if st.session_state["dados_rascunho_ia"]:
-            with st.expander("🔍 Ver todos os campos extraídos do rascunho pela IA", expanded=False):
-                st.json(st.session_state["dados_rascunho_ia"])
+        if st.session_state.get("dados_rascunho_ia"):
+            d_r = st.session_state["dados_rascunho_ia"]
+            pad_lbl = ESCALAS_CAIXA_DESC["PADRAO"].get(int(meta.get("padrao_acabamento") or 4), "")
+            cons_lbl = ESCALAS_CAIXA_DESC["CONSERV"].get(int(meta.get("estado_conservacao") or 5), "")
+            st.success(
+                f"✅ **Descrição lida do laudo:** **{meta['tipologia']}** · "
+                f"Área Privativa: **{float(meta['area_principal']):.2f} m²** · "
+                + (f"Terreno: **{float(meta['area_terreno']):.2f} m²** · " if float(meta.get("area_terreno") or 0) > 0 else "")
+                + f"Padrão: **{meta['padrao_acabamento']} ({pad_lbl})** · "
+                f"Conservação: **{meta['estado_conservacao']} ({cons_lbl})** · "
+                f"Idade: **{meta['idade_aparente']} anos**. Confira e ajuste nas abas abaixo se precisar."
+            )
+            for av_r in (st.session_state.get("avisos_rascunho_ia") or []):
+                st.info(f"🛡️ {av_r}")
+            with st.expander("🔍 Ver JSON bruto extraído do texto do laudo", expanded=False):
+                st.json(d_r)
 
-    if st.session_state["modo_avaliando"] in ("rascunho", "manual"):
-        st.subheader("📝 Identificação do Imóvel Avaliando")
-        meta = st.session_state["avaliando_meta"]
-        meta["endereco"] = st.text_input(
-            "Endereço completo do imóvel avaliando (será o nome da planilha final do laudo)",
-            value=meta.get("endereco", ""),
-            placeholder="Ex.: Rua Maristela Gomes de Freitas Cardoso, 140",
+    if st.session_state["modo_avaliando"] is None:
+        st.session_state["modo_avaliando"] = "manual"
+
+    # Formulário limpo em 3 Abas organizadas com tooltips (?) em todos os campos!
+    tab_u1, tab_u2, tab_u3 = st.tabs([
+        "🏠 1. Identificação & Valores",
+        "📐 2. Dados da Unidade & Vagas",
+        "🏢 3. Empreendimento & Condomínio",
+    ])
+
+    with tab_u1:
+        balao_guia(
+            "📌 O que preencher aqui?",
+            "Informe o <b>endereço, cidade, bairro e tipologia</b> — eles definem em qual pasta do Drive sua Planilha-Mãe será buscada e salva. "
+            "Os valores de Compra & Venda e Financiamento são opcionais e servem para conferir aderência na Etapa 5.",
         )
-        c1, c2, c3, c4 = st.columns(4)
-        meta["cidade"] = c1.text_input("Cidade", value=meta["cidade"], placeholder="Ex.: Santana do Paraíso ou Belo Horizonte")
-        meta["bairro"] = c2.text_input("Bairro", value=meta["bairro"], placeholder="Ex.: Cidade Nova ou Betânia")
+        r1c1, r1c2 = st.columns([2.4, 1.0])
+        meta["endereco"] = r1c1.text_input(
+            "Endereço completo *",
+            value=meta.get("endereco", ""),
+            placeholder="Ex.: Rua das Flores, 245",
+            help="Logradouro e número do imóvel avaliando. Também será usado como nome do Excel final do laudo.",
+        )
+        meta["complemento"] = r1c2.text_input(
+            "Complemento",
+            value=meta.get("complemento", ""),
+            placeholder="Ex.: Apto 302 / Casa 02",
+            help="Número do apartamento, bloco, casa ou lote (opcional).",
+        )
+
+        r2c1, r2c2, r2c3, r2c4 = st.columns([1.4, 1.3, 0.6, 0.9])
+        meta["cidade"] = r2c1.text_input(
+            "Cidade *",
+            value=meta.get("cidade", ""),
+            placeholder="Ex.: Santana do Paraíso",
+            help="Nome da cidade sem abreviações. Usado para localizar a Planilha-Mãe da cidade no Drive.",
+        )
+        meta["bairro"] = r2c2.text_input(
+            "Bairro *",
+            value=meta.get("bairro", ""),
+            placeholder="Ex.: Residencial Bethânia",
+            help="Bairro oficial do imóvel. Usado para sugerir automaticamente o Setor Urbano (1–5).",
+        )
+        meta["uf"] = r2c3.text_input("UF", value=meta.get("uf", ""), placeholder="MG", max_chars=2, help="Sigla do estado (ex.: MG, RJ, SP).").upper()
+        meta["cep"] = r2c4.text_input("CEP", value=meta.get("cep", ""), placeholder="35179-000", help="CEP do imóvel (ajuda na geocodificação e Planilha-Mãe).")
+
+        r3c1, r3c2 = st.columns([1.2, 2.0])
         tipos = ["Casa", "Apto", "Lote", "Comercial"]
         idx_tip = tipos.index(meta["tipologia"]) if meta["tipologia"] in tipos else 0
-        meta["tipologia"] = c3.selectbox("Tipologia", tipos, index=idx_tip)
-        meta["area_principal"] = c4.number_input("Área Principal (m²)", min_value=1.0, value=max(1.0, float(meta.get("area_principal") or 100.0)), step=1.0)
+        meta["tipologia"] = r3c1.selectbox(
+            "Tipologia *",
+            tipos,
+            index=idx_tip,
+            help="Tipo principal do imóvel. Para Casas, o robô ativa automaticamente a exigência CAIXA de variável de terreno.",
+        )
 
         if eh_capital_brasil(meta["cidade"]):
-            meta["regiao"] = st.text_input(
-                "🗺️ Região da Capital (obrigatório para separar pastas no Drive: Cidade › Região › Bairro › Tipologia)",
+            meta["regiao"] = r3c2.text_input(
+                "🗺️ Região da Capital *",
                 value=meta.get("regiao", ""),
-                placeholder="Ex.: Oeste, Centro-Sul, Pampulha, Zona Sul, Barra da Tijuca...",
+                placeholder="Ex.: Oeste, Centro-Sul, Pampulha, Zona Sul...",
+                help="Para capitais, as bases no Drive são separadas em Cidade › Região › Bairro › Tipologia.",
             )
-            st.caption(
-                f"📁 Pasta no Drive (Capital detectada): **`{PASTA_DRIVE_PADRAO} / {meta['cidade'] or 'Capital'} / "
-                f"{meta.get('regiao') or 'Regiao Geral'} / {meta.get('bairro') or 'Bairro Geral'} / {meta['tipologia']}`**"
-            )
+            st.caption(f"📁 Pasta Drive: `{PASTA_DRIVE_PADRAO}/{meta['cidade']}/{meta.get('regiao') or 'Regiao_Geral'}/{meta.get('bairro') or 'Bairro_Geral'}/{meta['tipologia']}`")
         else:
             meta["regiao"] = ""
             if meta["cidade"].strip():
-                st.caption(
-                    f"📁 Pasta no Drive: **`{PASTA_DRIVE_PADRAO} / {meta['cidade']} / {meta['tipologia']}`**"
-                )
+                r3c2.info(f"📁 Pasta automática no Drive: **`{PASTA_DRIVE_PADRAO} / {meta['cidade']} / {meta['tipologia']}`**")
 
+        st.markdown("**Valores da Operação (Opcional — para conferência de aderência na Etapa 5):**")
         c5, c6 = st.columns(2)
         with c5:
             cv_init = st.session_state.get("valor_compra_venda_txt", "")
             if not cv_init and float(meta.get("valor_compra_venda", 0.0)) > 0:
                 cv_init = fmt_moeda_ptbr(meta["valor_compra_venda"]).replace("R$ ", "")
             cv_txt = st.text_input(
-                "Valor Compra & Venda (R$ — pode colar direto do Habitação/SIOPI)",
+                "Valor Compra & Venda (R$)",
                 value=cv_init,
-                placeholder="Ex.: 460.000,00",
+                placeholder="Ex.: 460.000,00 (pode colar direto do SIOPI)",
                 key="input_cv_ptbr",
+                help="Valor declarado na proposta/contrato de compra e venda. Na Etapa 5 o robô compara com o cálculo e o Campo de Arbítrio (±15%).",
             )
             st.session_state["valor_compra_venda_txt"] = cv_txt
             v_cv_num, cv_ok = parse_moeda_ptbr(cv_txt)
             meta["valor_compra_venda"] = v_cv_num
             if cv_txt.strip():
                 if cv_ok and v_cv_num > 0:
-                    st.caption(f"✅ Valor lido: **{fmt_moeda_ptbr(v_cv_num)}**")
+                    st.caption(f"✅ Lido: **{fmt_moeda_ptbr(v_cv_num)}**")
                 elif not cv_ok:
-                    st.error("⚠️ Formato inválido. Cole como `460.000,00`.")
+                    st.error("⚠️ Formato inválido. Ex.: `460.000,00`.")
 
         with c6:
             fin_init = st.session_state.get("valor_financiado_txt", "")
             if not fin_init and float(meta.get("valor_financiado", 0.0)) > 0:
                 fin_init = fmt_moeda_ptbr(meta["valor_financiado"]).replace("R$ ", "")
             fin_txt = st.text_input(
-                "Valor Proposto a Financiar (R$ — pode colar direto do Habitação/SIOPI)",
+                "Valor Proposto a Financiar (R$)",
                 value=fin_init,
                 placeholder="Ex.: 312.000,00",
                 key="input_fin_ptbr",
+                help="Valor financiado proposto no SIOPI/Habitação (usado para mostrar % do valor avaliado).",
             )
             st.session_state["valor_financiado_txt"] = fin_txt
             v_fin_num, fin_ok = parse_moeda_ptbr(fin_txt)
             meta["valor_financiado"] = v_fin_num
             if fin_txt.strip():
                 if fin_ok and v_fin_num > 0:
-                    st.caption(f"✅ Valor lido: **{fmt_moeda_ptbr(v_fin_num)}**")
+                    st.caption(f"✅ Lido: **{fmt_moeda_ptbr(v_fin_num)}**")
                 elif not fin_ok:
-                    st.error("⚠️ Formato inválido. Cole como `312.000,00`.")
+                    st.error("⚠️ Formato inválido. Ex.: `312.000,00`.")
+
+    with tab_u2:
+        balao_guia(
+            "📐 Dados da Unidade & Vagas (vão direto para o Cálculo e para a Planilha-Mãe)",
+            "Confira a <b>Área Privativa exata</b> (com casas decimais, ex.: <code>113,31</code>), o <b>Padrão (1–7)</b>, a <b>Conservação (1–6)</b> e o detalhamento das <b>Vagas</b>. "
+            "Para Casas, informe a <b>Área do Terreno</b> que a <b>Relação Terreno/Construção</b> é calculada na hora.",
+        )
+
+        u1, u2, u3 = st.columns([1.2, 1.2, 1.1])
+        meta["area_principal"] = u1.number_input(
+            "Área Privativa / Construída (m²) *",
+            min_value=1.0,
+            value=max(1.0, float(meta.get("area_principal") or 100.0)),
+            step=0.5,
+            format="%.2f",
+            help="Área principal do imóvel avaliando (ex.: 113,31 m²). Multiplica o R$/m² calculado para obter o Valor Total.",
+        )
+        eh_casa_lote = meta["tipologia"] in ("Casa", "Lote", "Comercial")
+        meta["area_terreno"] = u2.number_input(
+            "Área do Terreno (m²)" + (" *" if meta["tipologia"] == "Casa" else " (opcional)"),
+            min_value=0.0,
+            value=max(0.0, float(meta.get("area_terreno") or 0.0)),
+            step=1.0,
+            format="%.2f",
+            help="Área do lote/terreno conforme matrícula ou IPTU. Obrigatória em Casas para calcular a Relação Terreno/Construção.",
+        )
+        if float(meta["area_terreno"]) > 0 and float(meta["area_principal"]) > 0:
+            rel_tc_live = float(meta["area_terreno"]) / float(meta["area_principal"])
+            u3.metric("Relação Terreno / Construção", f"{rel_tc_live:.4f}".replace(".", ","), "Calculada auto")
+        else:
+            u3.metric("Relação Terreno / Construção", "—", "Informe terreno" if eh_casa_lote else "Opcional (Apto)")
+
+        q1, q2, q3 = st.columns([1.3, 1.3, 0.9])
+        op_pad = [1, 2, 3, 4, 5, 6, 7]
+        pad_cur = int(meta.get("padrao_acabamento") or 4)
+        if pad_cur not in op_pad:
+            pad_cur = 4
+        meta["padrao_acabamento"] = q1.selectbox(
+            "Padrão de Acabamento (CAIXA 1–7)",
+            options=op_pad,
+            index=op_pad.index(pad_cur),
+            format_func=lambda x: f"{x} — {ESCALAS_CAIXA_DESC['PADRAO'][x]}",
+            help="Use exatamente o padrão descrito no laudo (ex.: Normal = 4, Normal/Alto = 5, Alto = 6).",
+        )
+
+        op_cons = [1, 2, 3, 4, 5, 6]
+        cons_cur = int(meta.get("estado_conservacao") or 5)
+        if cons_cur not in op_cons:
+            cons_cur = 5
+        meta["estado_conservacao"] = q2.selectbox(
+            "Estado de Conservação (CAIXA 1–6)",
+            options=op_cons,
+            index=op_cons.index(cons_cur),
+            format_func=lambda x: f"{x} — {ESCALAS_CAIXA_DESC['CONSERV'][x]}",
+            help="Escala oficial CAIXA 1–6 (Ross-Heidecke). Nota 6 (Novo/Reformado) só para imóveis novos ou totalmente reformados.",
+        )
+
+        meta["idade_aparente"] = q3.number_input(
+            "Idade Aparente (anos)",
+            min_value=0,
+            max_value=120,
+            value=int(meta.get("idade_aparente") or 0),
+            step=1,
+            help="Idade aparente estimada da edificação em anos (0 para imóvel novo).",
+        )
+
+        d1, d2, d3, d4 = st.columns(4)
+        meta["dormitorios"] = d1.number_input("Nº de Quartos / Dormitórios", min_value=0, max_value=20, value=int(meta.get("dormitorios") or 0), step=1, help="Quantidade total de quartos (incluindo suítes).")
+        meta["suites"] = d2.number_input("Nº de Suítes", min_value=0, max_value=15, value=int(meta.get("suites") or 0), step=1, help="Quantidade de quartos com banheiro privativo.")
+        meta["banheiros"] = d3.number_input("Nº de Banheiros", min_value=0, max_value=20, value=int(meta.get("banheiros") or 0), step=1, help="Total de banheiros da unidade (sociais + suítes/lavabos).")
+        op_var = [0, 1, 2]
+        var_cur = int(meta.get("varanda") or 0)
+        meta["varanda"] = d4.selectbox(
+            "Varanda",
+            options=op_var,
+            index=op_var.index(var_cur) if var_cur in op_var else 0,
+            format_func=lambda x: f"{x} — {ESCALAS_CAIXA_DESC['VARANDA'][x]}",
+            help="0 = Sem varanda | 1 = Varanda comum | 2 = Varanda gourmet.",
+        )
+
+        st.markdown("**🚗 Detalhamento das Vagas de Garagem (vai para a Planilha-Mãe):**")
+        v1, v2, v3, v4, v5 = st.columns(5)
+        meta["vagas_cobertas"] = v1.number_input("Cobertas", min_value=0, max_value=20, value=int(meta.get("vagas_cobertas") or 0), step=1, help="Quantidade de vagas cobertas.")
+        meta["vagas_descobertas"] = v2.number_input("Descobertas", min_value=0, max_value=20, value=int(meta.get("vagas_descobertas") or 0), step=1, help="Quantidade de vagas descobertas.")
+        meta["vagas_livres"] = v3.number_input("Livres", min_value=0, max_value=20, value=int(meta.get("vagas_livres") or 0), step=1, help="Vagas independentes (não prendem outro carro).")
+        meta["vagas_presas"] = v4.number_input("Presas (em linha)", min_value=0, max_value=20, value=int(meta.get("vagas_presas") or 0), step=1, help="Vagas presas / em gaveta / em linha.")
+        sug_vtot = max(int(meta.get("vagas_total") or 0), int(meta["vagas_cobertas"]) + int(meta["vagas_descobertas"]), int(meta["vagas_livres"]) + int(meta["vagas_presas"]))
+        meta["vagas_total"] = v5.number_input("Total Geral de Vagas", min_value=0, max_value=20, value=sug_vtot, step=1, help="Número total de vagas da unidade (usado como variável no modelo e salvo na Planilha-Mãe).")
+
+    with tab_u3:
+        balao_guia(
+            "🏢 Dados do Empreendimento e Condomínio",
+            "Essas informações enriquecem automaticamente sua <b>Planilha-Mãe</b> (especialmente úteis para apartamentos e condomínios fechados de casas). "
+            "Se for casa isolada de rua, basta deixar os campos padrão.",
+        )
+        e1, e2, e3, e4 = st.columns([1.8, 1.2, 0.8, 0.9])
+        meta["empreendimento"] = e1.text_input(
+            "Nome do Empreendimento / Condomínio",
+            value=meta.get("empreendimento", ""),
+            placeholder="Ex.: Ed. Solar do Vale / Cond. Jardins",
+            help="Nome do edifício, residencial ou condomínio fechado (se houver).",
+        )
+        op_te = ["Isolado", "Condomínio de Casas", "Edifício Residencial", "Condomínio Clube", "Comercial / Misto"]
+        te_cur = meta.get("tipo_empreendimento") if meta.get("tipo_empreendimento") in op_te else ("Edifício Residencial" if meta["tipologia"] == "Apto" else "Isolado")
+        meta["tipo_empreendimento"] = e2.selectbox("Tipo de Empreendimento", op_te, index=op_te.index(te_cur), help="Classificação geral do empreendimento.")
+        meta["qtd_blocos"] = e3.number_input("Blocos / Torres", min_value=1, max_value=100, value=max(1, int(meta.get("qtd_blocos") or 1)), step=1, help="Quantidade de blocos ou torres no condomínio.")
+        meta["total_unidades"] = e4.number_input("Total Unidades", min_value=1, max_value=5000, value=max(1, int(meta.get("total_unidades") or 1)), step=1, help="Total de casas ou apartamentos no condomínio.")
+
+        e5, e6, e7, e8 = st.columns(4)
+        meta["pavimentos"] = e5.number_input("Nº de Pavimentos", min_value=1, max_value=100, value=max(1, int(meta.get("pavimentos") or 1)), step=1, help="Total de pavimentos da edificação ou prédio.")
+        meta["andar"] = e6.number_input("Andar da Unidade", min_value=0, max_value=100, value=int(meta.get("andar") or 0), step=1, help="0 para térreo/casa; número do pavimento para apartamentos.")
+        op_el = [0, 1]
+        el_cur = int(meta.get("elevador") or 0)
+        meta["elevador"] = e7.selectbox("Elevador", op_el, index=op_el.index(el_cur) if el_cur in op_el else 0, format_func=lambda x: "1 — Possui elevador" if x == 1 else "0 — Sem elevador", help="Indica se o prédio possui elevador.")
+        op_lz = [1, 2, 3]
+        lz_cur = int(meta.get("infra_lazer") or 1)
+        meta["infra_lazer"] = e8.selectbox("Infra Lazer", op_lz, index=op_lz.index(lz_cur) if lz_cur in op_lz else 0, format_func=lambda x: f"{x} — {ESCALAS_CAIXA_DESC['LAZER'][x]}", help="1 = Sem lazer | 2 = Básica (salão/churrasqueira) | 3 = Básica + Piscina.")
+
+        e9, e10, e11, e12 = st.columns([1.2, 1.4, 0.9, 0.9])
+        meta["portaria_seguranca"] = e9.text_input("Portaria / Segurança", value=meta.get("portaria_seguranca", ""), placeholder="Ex.: Portaria 24h / Virtual / Interfone", help="Tipo de controle de acesso e segurança do condomínio.")
+        meta["itens_lazer"] = e10.text_input("Itens de Lazer / Condomínio", value=meta.get("itens_lazer", ""), placeholder="Ex.: Piscina, academia, salão de festas, quadra", help="Descrição dos equipamentos de lazer do condomínio.")
+        meta["condominio_valor"] = e11.number_input("Condomínio (R$/mês)", min_value=0.0, value=float(meta.get("condominio_valor") or 0.0), step=50.0, format="%.2f", help="Taxa mensal de condomínio (0 se não houver).")
+        meta["iptu_valor"] = e12.number_input("IPTU Anual (R$)", min_value=0.0, value=float(meta.get("iptu_valor") or 0.0), step=100.0, format="%.2f", help="Valor anual do IPTU (opcional).")
+
         meta["obs_equacao"] = st.text_input(
             "Observação adicional para a equação no laudo (opcional)",
-            value=meta["obs_equacao"],
+            value=meta.get("obs_equacao", ""),
             placeholder="Ex.: Vaga apresentada em outro edifício não constante na matrícula, não sendo computada no cálculo.",
+            help="Texto extra que será acrescentado ao final da equação pronta para colar no laudo.",
         )
 
     st.divider()
@@ -5988,18 +7196,13 @@ elif st.session_state["etapa"] == 2:
     if nav1.button("⬅️ Voltar", use_container_width=True):
         st.session_state["etapa"] = 1
         st.rerun()
-    if nav2.button(
-        "Avançar para Base de Pesquisa ➡️",
-        type="primary",
-        use_container_width=True,
-        disabled=(st.session_state["modo_avaliando"] is None),
-    ):
+    if nav2.button("Avançar para Base de Pesquisa ➡️", type="primary", use_container_width=True):
         st.session_state["etapa"] = 3
         st.rerun()
 
 
 # ==============================================================================
-# ETAPA 3 — BASE DE PESQUISA (DADOS EXISTENTES + DRIVE + BUSCAR + COMPLETAR)
+# ETAPA 3 — BASE DE PESQUISA REDESENHADA EM 4 ABAS LIMPAS
 # ==============================================================================
 elif st.session_state["etapa"] == 3:
     mostrar_stepper(3)
@@ -6009,14 +7212,16 @@ elif st.session_state["etapa"] == 3:
     bairro_atual = str(meta.get("bairro") or "").strip()
     tip_atual = str(meta.get("tipologia") or "Casa").strip()
 
-    st.header("Etapa 3 — Base de Dados da Pesquisa de Mercado")
-    st.caption(
-        f"Imóvel: **{tip_atual}** em **{bairro_atual or 'Bairro não informado'} — {cidade_atual or 'Cidade não informada'}** | "
-        f"Software: **{st.session_state['modo_software']}**"
+    st.header("Etapa 3 — Base de Dados da Pesquisa")
+    balao_guia(
+        "💡 Como montar sua base em 1 minuto",
+        "1) Se você conectou o Google Drive, sua <b>Planilha-Mãe</b> já carrega automaticamente abaixo. "
+        "2) Use a aba <b>📥 Carregar</b> para somar Excel/SisReN/PDFs, <b>🌐 Buscar na Web</b> para novos anúncios (aqui sim com análise de fotos!), "
+        "e <b>🛠️ Padronizar</b> se aparecer algum alerta de Setor Urbano, Conservação ou KML IBGE.",
+        tipo="dica",
     )
 
     def _reconstruir_base_ativa():
-        """Reconstrói df_pesquisa respeitando a chavinha Usar Planilha-Mãe + dados novos da sessão."""
         df_mae = st.session_state.get("df_planilha_mae_drive")
         df_nov = st.session_state.get("df_novos_sessao")
         usar_mae = bool(st.session_state.get("usar_planilha_mae", True))
@@ -6031,14 +7236,11 @@ elif st.session_state["etapa"] == 3:
             st.session_state["df_pesquisa"] = None
 
     def _executar_detetive_com_status(df_alvo, max_rows=15, cols_alvo=None, contexto_titulo="Modo Detetive automático"):
-        """Executa o Modo Detetive exibindo indicador ao vivo (st.status + barra de progresso) e salva o resumo."""
         prog_det = st.progress(0.0)
         with st.status(
             f"🕵️ {contexto_titulo}: localizando imóveis em anúncios, Google Maps/Street View e padrão regional...",
             expanded=True,
         ) as st_det:
-            def _cb_msg(m):
-                st.write(m)
             df_enr, stats_det = enriquecer_planilha_mae_web(
                 api_key=api_key,
                 df_base=df_alvo,
@@ -6047,22 +7249,18 @@ elif st.session_state["etapa"] == 3:
                 colunas_alvo=cols_alvo,
                 max_linhas=max_rows,
                 callback_progresso=lambda p: prog_det.progress(min(1.0, p)),
-                callback_status=_cb_msg,
+                callback_status=lambda m: st.write(m),
             )
             st.write(f"✅ {stats_det['msg']}")
             st_det.update(
-                label=(
-                    f"✅ Modo Detetive concluído: +{stats_det['celulas_web']} célula(s) Web/Maps · "
-                    f"+{stats_det['terrenos_base']} terreno(s) regional"
-                ),
+                label=f"✅ Modo Detetive: +{stats_det['celulas_web']} célula(s) Web/Maps · +{stats_det['terrenos_base']} terreno(s) regional",
                 state="complete",
-                expanded=True,
+                expanded=False,
             )
         st.session_state["ultimo_log_detetive"] = stats_det
         return df_enr, stats_det
 
     def _integrar_dados_importados(df_novos_raw, modo_integracao, origem_lbl, salvar_no_drive=True):
-        """Aplica explicitamente Somar vs. Usar apenas estes, roda Modo Detetive automático e sincroniza Drive."""
         df_pad = padronizar_para_planilha_mae(
             df_novos_raw,
             cidade_default=cidade_atual,
@@ -6071,7 +7269,6 @@ elif st.session_state["etapa"] == 3:
         )
         n_rec = len(df_pad)
 
-        # Roda Modo Detetive automaticamente nos novos dados (se ligado)
         if st.session_state.get("modo_detetive_auto", True) and n_rec > 0:
             df_pad, _ = _executar_detetive_com_status(
                 df_pad,
@@ -6079,7 +7276,6 @@ elif st.session_state["etapa"] == 3:
                 contexto_titulo=f"Modo Detetive automático ({origem_lbl})",
             )
 
-        # Padroniza automaticamente o Setor Urbano por Bairro seguindo a Tabela Oficial + IA (inclusive dados existentes!)
         if n_rec > 0 and "Bairro" in df_pad.columns:
             df_pad, tab_s_upd, res_set_auto = padronizar_setor_urbano_por_bairro(
                 df_pad,
@@ -6105,7 +7301,6 @@ elif st.session_state["etapa"] == 3:
                 mesclar_sem_duplicatas(df_nov_ant, df_pad) if df_nov_ant is not None else df_pad.copy()
             )
             _reconstruir_base_ativa()
-            # Reaplica estimativa regional na base inteira somada (agora com mais amostras para aprender!)
             if st.session_state["df_pesquisa"] is not None:
                 df_comb_est, n_tb = estimar_terreno_padrao_regional(
                     st.session_state["df_pesquisa"], cidade_padrao=cidade_atual, tipologia_padrao=tip_atual
@@ -6127,11 +7322,8 @@ elif st.session_state["etapa"] == 3:
             st.session_state["usar_planilha_mae"] = False
             st.session_state["df_novos_sessao"] = df_pad.copy()
             st.session_state["df_pesquisa"] = df_pad.copy()
-            st.session_state["origem_pesquisa"] = f"Somente {origem_lbl} (Planilha-Mãe desabilitada)"
-            resumo_imp = (
-                f"🔄 **Usando apenas estes dados neste cálculo:** **{n_rec} amostras** de {origem_lbl} "
-                "(a Planilha-Mãe do Drive foi desabilitada apenas para este cálculo e continua intacta)."
-            )
+            st.session_state["origem_pesquisa"] = f"Somente {origem_lbl}"
+            resumo_imp = f"🔄 **Usando apenas estes dados neste cálculo:** **{n_rec} amostras** de {origem_lbl} (Planilha-Mãe do Drive preservada)."
 
         if salvar_no_drive:
             srv_d, _ = obter_servico_drive()
@@ -6146,15 +7338,13 @@ elif st.session_state["etapa"] == 3:
                         regiao=regiao_atual,
                         bairro=bairro_atual,
                     )
-                    resumo_imp += f"  \n☁️ Planilha-Mãe `{nm_c}/{nm_m}` {ac_m} no Drive (**{tot_m}** amostras acumuladas)."
+                    resumo_imp += f"  \n☁️ Planilha-Mãe `{nm_c}/{nm_m}` {ac_m} no Drive (**{tot_m}** amostras)."
                 except Exception as e_drv:
                     resumo_imp += f"  \n⚠️ Aviso ao sincronizar Drive: {e_drv}"
 
         st.session_state["ultimo_log_importacao"] = resumo_imp
 
-    # ==================================================================
-    # FAIXA TOPO: PLANILHA-MÃE DO DRIVE (CARREGAMENTO AUTOMÁTICO + CHAVE)
-    # ==================================================================
+    # Faixa de status da Planilha-Mãe no Drive
     chave_pasta_atual = f"{_norm_cmp_texto(cidade_atual)}|{_norm_cmp_texto(regiao_atual)}|{_norm_cmp_texto(bairro_atual)}|{tip_atual}"
     service_drv, err_drive = obter_servico_drive()
 
@@ -6162,25 +7352,17 @@ elif st.session_state["etapa"] == 3:
         auth_url = gerar_url_login_google()
         if auth_url and DRIVE_LIBS_OK:
             c_dr1, c_dr2 = st.columns([2.6, 1.2])
-            c_dr1.info("☁️ **Google Drive desconectado.** Conecte para carregar e alimentar sua Planilha-Mãe automaticamente.")
-            c_dr2.link_button("🔐 Conectar Drive (Escolher Conta)", auth_url, type="primary", use_container_width=True)
-        else:
-            st.info(f"☁️ **Google Drive:** {err_drive}")
+            c_dr1.info("☁️ **Google Drive desconectado.** Conecte para carregar e atualizar sua Planilha-Mãe automaticamente.")
+            c_dr2.link_button("🔐 Conectar Drive", auth_url, type="primary", use_container_width=True)
     else:
         mae_info = st.session_state.get("mae_drive_info")
-        precisa_checar_drive = (mae_info is None) or (mae_info.get("chave") != chave_pasta_atual)
-        if precisa_checar_drive:
+        if (mae_info is None) or (mae_info.get("chave") != chave_pasta_atual):
             try:
                 _, destino_id, _, caminho_drv = drive_garantir_arvore_cidade(
-                    service_drv,
-                    cidade_atual or "Geral",
-                    tipologia=tip_atual,
-                    regiao=regiao_atual,
-                    bairro=bairro_atual,
+                    service_drv, cidade_atual or "Geral", tipologia=tip_atual, regiao=regiao_atual, bairro=bairro_atual
                 )
                 arqs_drv = drive_listar_planilhas(service_drv, destino_id)
                 if arqs_drv:
-                    # Prioriza Planilha_Mae_* da tipologia atual
                     arq_pref = next(
                         (a for a in arqs_drv if "planilha_mae" in a["name"].lower() and tip_atual.lower() in a["name"].lower()),
                         arqs_drv[0],
@@ -6189,14 +7371,9 @@ elif st.session_state["etapa"] == 3:
                     df_mae_load, _, _ = ler_planilha_mae(buf_m, sheet_name=tip_atual)
                     st.session_state["df_planilha_mae_drive"] = df_mae_load
                     st.session_state["mae_drive_info"] = {
-                        "chave": chave_pasta_atual,
-                        "existe": True,
-                        "nome": arq_pref["name"],
-                        "caminho": f"{PASTA_DRIVE_PADRAO}/{caminho_drv}",
-                        "n": len(df_mae_load),
-                        "arquivos": arqs_drv,
+                        "chave": chave_pasta_atual, "existe": True, "nome": arq_pref["name"],
+                        "caminho": f"{PASTA_DRIVE_PADRAO}/{caminho_drv}", "n": len(df_mae_load), "arquivos": arqs_drv,
                     }
-                    # Carrega automaticamente na base ativa se usar_planilha_mae estiver ligado
                     if st.session_state.get("usar_planilha_mae", True):
                         _reconstruir_base_ativa()
                         if not st.session_state.get("origem_pesquisa"):
@@ -6204,1008 +7381,437 @@ elif st.session_state["etapa"] == 3:
                 else:
                     st.session_state["df_planilha_mae_drive"] = None
                     st.session_state["mae_drive_info"] = {
-                        "chave": chave_pasta_atual,
-                        "existe": False,
-                        "nome": "",
-                        "caminho": f"{PASTA_DRIVE_PADRAO}/{caminho_drv}",
-                        "n": 0,
-                        "arquivos": [],
+                        "chave": chave_pasta_atual, "existe": False, "nome": "",
+                        "caminho": f"{PASTA_DRIVE_PADRAO}/{caminho_drv}", "n": 0, "arquivos": [],
                     }
             except Exception as exc_d:
-                st.warning(f"Não foi possível consultar a pasta do Drive agora: {exc_d}")
+                st.warning(f"Não foi possível consultar o Drive agora: {exc_d}")
 
         mae_info = st.session_state.get("mae_drive_info") or {}
         if mae_info.get("existe"):
-            c_m1, c_m2, c_m3 = st.columns([2.4, 1.3, 0.9])
+            c_m1, c_m2, c_m3 = st.columns([2.4, 1.3, 0.8])
             if st.session_state.get("usar_planilha_mae", True):
-                c_m1.success(
-                    f"✅ **Planilha-Mãe carregada automaticamente ({mae_info['n']} amostras)**  \n"
-                    f"📁 `{mae_info['caminho']}/{mae_info['nome']}`"
-                )
+                c_m1.success(f"☁️ **Planilha-Mãe ativa ({mae_info['n']} amostras)** · `{mae_info['caminho']}/{mae_info['nome']}`")
             else:
-                c_m1.warning(
-                    f"⏸️ **Planilha-Mãe desabilitada neste cálculo ({mae_info['n']} amostras no Drive)**  \n"
-                    f"📁 `{mae_info['caminho']}/{mae_info['nome']}` (seus dados no Drive continuam salvos)"
-                )
-            novo_usar_mae = c_m2.toggle(
-                "Usar Planilha-Mãe neste cálculo",
-                value=bool(st.session_state.get("usar_planilha_mae", True)),
-                key="wiz_toggle_mae",
-            )
+                c_m1.warning(f"⏸️ **Planilha-Mãe pausada neste cálculo ({mae_info['n']} amostras no Drive)**")
+            novo_usar_mae = c_m2.toggle("Usar Planilha-Mãe", value=bool(st.session_state.get("usar_planilha_mae", True)), key="wiz_toggle_mae")
             if novo_usar_mae != bool(st.session_state.get("usar_planilha_mae", True)):
                 st.session_state["usar_planilha_mae"] = novo_usar_mae
                 _reconstruir_base_ativa()
                 st.rerun()
-            if c_m3.button("🔄 Recarregar", use_container_width=True, help="Busca novamente a Planilha-Mãe no Drive"):
+            if c_m3.button("🔄", use_container_width=True, help="Recarregar Planilha-Mãe do Drive"):
                 st.session_state["mae_drive_info"] = None
                 st.rerun()
-        elif mae_info:
-            st.info(
-                f"📁 **Pasta pronta no Drive:** `{mae_info.get('caminho', PASTA_DRIVE_PADRAO)}` *(ainda sem Planilha-Mãe salva)*. "
-                "Os primeiros dados que você enviar ou buscar abaixo já criam a Planilha-Mãe automaticamente aqui."
-            )
 
-    # Carrega tabela oficial de Setor Urbano salva no Drive (1x por sessão)
-    if service_drv is not None and not st.session_state.get("tabela_setor_carregada_drive"):
-        tab_load, _ = drive_carregar_tabela_setor(service_drv)
-        st.session_state["tabela_setor_urbano_df"] = tab_load
-        st.session_state["tabela_setor_carregada_drive"] = True
+        if not st.session_state.get("tabela_setor_carregada_drive"):
+            tab_load, _ = drive_carregar_tabela_setor(service_drv)
+            st.session_state["tabela_setor_urbano_df"] = tab_load
+            st.session_state["tabela_setor_carregada_drive"] = True
 
-    # ==================================================================
-    # MESCLAR BASES DE MÚLTIPLAS CIDADES NO DRIVE (CIDADES PEQUENAS / REGIÃO)
-    # ==================================================================
-    if service_drv is not None:
-        with st.expander("🔗 Mesclar Bases de Múltiplas Cidades do Drive (ex.: Santana do Paraíso + Ipatinga)", expanded=bool(st.session_state.get("base_mesclada_cidades"))):
-            st.caption(
-                "Ideal para cidades pequenas ou tipologias com poucas amostras (ex.: apartamentos em Santana do Paraíso + Ipatinga). "
-                "O robô busca automaticamente a Planilha-Mãe de cada cidade escolhida no Drive, junta tudo preservando a coluna `Cidade` "
-                "e depois na Etapa 4 você pode usar o **Setor Urbano por Cidade** (ex.: Santana = 1, Ipatinga = 2) ou **Por Bairro**."
-            )
-            if st.session_state.get("drive_cidades_cache") is None:
-                st.session_state["drive_cidades_cache"] = drive_listar_cidades_bases(service_drv)
-            cids_drv_list = st.session_state.get("drive_cidades_cache") or []
-            c_mc1, c_mc2, c_mc3 = st.columns([2.2, 1.0, 0.8])
-            nomes_cids_disp = [c["name"] for c in cids_drv_list]
-            def_cids_mesc = [c for c in nomes_cids_disp if _norm_cidade_setor(c) == _norm_cidade_setor(cidade_atual)]
-            cids_escolhidas_mesc = c_mc1.multiselect(
-                "Selecione as cidades do Drive que deseja mesclar:",
-                options=nomes_cids_disp,
-                default=def_cids_mesc,
-                key="wiz_mesclar_cids_sel",
-            )
-            tips_mesc = ["Casa", "Apto", "Lote", "Comercial"]
-            idx_tm = tips_mesc.index(tip_atual) if tip_atual in tips_mesc else 0
-            tip_mesc = c_mc2.selectbox("Tipologia:", tips_mesc, index=idx_tm, key="wiz_mesclar_tip")
-            if c_mc3.button("🔄 Listar Pastas", use_container_width=True, key="wiz_refresh_cids_drv"):
-                st.session_state["drive_cidades_cache"] = drive_listar_cidades_bases(service_drv)
-                st.rerun()
+    # Diagnósticos rápidos p/ colocar badges nas abas
+    df_cur_e3 = st.session_state.get("df_pesquisa")
+    n_base_e3 = len(df_cur_e3) if df_cur_e3 is not None else 0
+    incons_setor_e3 = detectar_inconsistencias_setor_bairro(df_cur_e3) if n_base_e3 > 0 else []
+    diag_cons_e3 = diagnosticar_escala_conservacao(df_cur_e3) if n_base_e3 > 0 else {"tem_coluna": False, "escala_suspeita_1_4": False, "micro_ok": True, "n_vazios": 0}
+    n_alertas_pad = (1 if incons_setor_e3 else 0) + (1 if (diag_cons_e3.get("escala_suspeita_1_4") or not diag_cons_e3.get("micro_ok", True)) else 0)
 
-            salvar_mesc_drv = st.checkbox(
-                f"Salvar também uma cópia desta nova planilha mesclada em `{PASTA_DRIVE_PADRAO}/{PASTA_BASES_MESCLADAS}/`",
-                value=True,
-                key="wiz_chk_salvar_mesc",
+    if st.session_state.get("ultimo_log_importacao"):
+        st.info(st.session_state["ultimo_log_importacao"])
+    if n_alertas_pad > 0:
+        st.warning(
+            f"⚠️ **{n_alertas_pad} ajuste(s) recomendado(s) na aba `🛠️ 3. Padronizar & Enriquecer`:** "
+            + ("Setor Urbano divergente no mesmo bairro · " if incons_setor_e3 else "")
+            + ("Estado de Conservação fora do padrão 1–6 ou com nível isolado" if (diag_cons_e3.get("escala_suspeita_1_4") or not diag_cons_e3.get("micro_ok", True)) else "")
+        )
+
+    lbl_tab_pad = f"🛠️ 3. Padronizar & Enriquecer (⚠️ {n_alertas_pad})" if n_alertas_pad > 0 else "🛠️ 3. Padronizar & Enriquecer"
+    lbl_tab_ver = f"📋 4. Ver / Editar Planilha ({n_base_e3})"
+
+    t3_carregar, t3_web, t3_pad, t3_ver = st.tabs([
+        "📥 1. Carregar Dados",
+        "🌐 2. Buscar na Web & Anúncios",
+        lbl_tab_pad,
+        lbl_tab_ver,
+    ])
+
+    # ------------------------------------------------------------------
+    # ABA 1: CARREGAR DADOS (EXCEL, SISREN, PDF SISREN, LAUDOS PDF, MESCLAR CIDADES)
+    # ------------------------------------------------------------------
+    with t3_carregar:
+        st.session_state["modo_detetive_auto"] = st.toggle(
+            "🕵️ Completar lacunas automaticamente ao importar (Modo Detetive + padrão regional de terreno)",
+            value=bool(st.session_state.get("modo_detetive_auto", True)),
+            help="Quando ligado, ao importar Excel/SisReN/PDF o robô já estima terrenos faltantes pelo padrão da base e busca lacunas.",
+        )
+
+        sub_x, sub_sis, sub_psis, sub_lpdf, sub_mesc = st.tabs([
+            "📤 Excel (.xlsx)",
+            "📋 Colar SisReN / SisDEA",
+            "📑 PDF do SisReN",
+            "📂 Laudos PDF (Texto)",
+            "🔗 Mesclar Cidades (Drive)",
+        ])
+
+        with sub_x:
+            arq_xlsx = st.file_uploader("Envie sua planilha Excel (.xlsx)", type=["xlsx"], key="wiz_up_xlsx", help="Aceita Planilha-Mãe do AvaliaPro ou qualquer Excel com colunas de área e valor unitário/total.")
+            if arq_xlsx is not None:
+                xls_tmp = pd.ExcelFile(arq_xlsx)
+                aba_padrao = tip_atual if tip_atual in xls_tmp.sheet_names else xls_tmp.sheet_names[0]
+                aba_esc = st.selectbox("Aba da planilha:", xls_tmp.sheet_names, index=xls_tmp.sheet_names.index(aba_padrao))
+                modo_x = st.radio(
+                    "Como integrar este Excel?",
+                    ["➕ Somar à base ativa (Planilha-Mãe + este Excel)", "🔄 Usar apenas este Excel neste cálculo"],
+                    horizontal=True,
+                    key="wiz_modo_xlsx",
+                )
+                salvar_drv_x = True
+                if "apenas" in modo_x:
+                    salvar_drv_x = st.checkbox("Também guardar estas amostras na Planilha-Mãe do Drive", value=True, key="wiz_salva_drv_x")
+                if st.button("✅ Carregar Excel na Base", type="primary", key="wiz_btn_xlsx"):
+                    df_x, _, _ = ler_planilha_mae(arq_xlsx, sheet_name=aba_esc)
+                    vars_ast_x = list(df_x.attrs.get("vars_desabilitadas_ast") or [])
+                    if vars_ast_x:
+                        st.session_state["vars_desabilitadas_asterisco"] = sorted(set(vars_ast_x))
+                    _integrar_dados_importados(df_x, modo_x, f"Excel ({arq_xlsx.name})", salvar_no_drive=salvar_drv_x)
+                    st.rerun()
+
+        with sub_sis:
+            texto_sisren = st.text_area(
+                "Cole aqui a tabela copiada do SisReN / SisDEA (Ctrl+C → Ctrl+V):",
+                height=130,
+                key="wiz_sisren_txt",
+                help="Preserva automaticamente itens e variáveis desabilitados com `*` (padrão SisReN).",
             )
-            if st.button("🔗 Buscar no Drive e Criar Planilha Mesclada Agora", type="primary", use_container_width=True, key="wiz_btn_mesclar_cids"):
-                if len(cids_escolhidas_mesc) < 2:
-                    st.warning("Selecione pelo menos **2 cidades** para criar a planilha mesclada.")
+            if texto_sisren.strip():
+                try:
+                    df_raw = pd.read_csv(io.StringIO(texto_sisren.strip()), sep="\t", header=None, dtype=str)
+                    primeira_linha_str = [str(x).strip() for x in df_raw.iloc[0].tolist()] if len(df_raw) > 0 else []
+                    tem_cabecalho_colado = any(any(k in s.upper() for k in ("ENDERE", "VALOR UNIT", "AREA", "ÁREA", "BAIRRO")) for s in primeira_linha_str)
+                    vars_ast_coladas = []
+                    if tem_cabecalho_colado and len(df_raw) > 1:
+                        for idx_h, h_txt in enumerate(primeira_linha_str):
+                            if h_txt.lstrip().startswith("*"):
+                                vars_ast_coladas.append(idx_h)
+                        df_raw = df_raw.iloc[1:].reset_index(drop=True)
+
+                    col0_sample = df_raw.iloc[:5, 0].astype(str).str.replace("*", "", regex=False).str.strip()
+                    tem_col_dado = col0_sample.str.isdigit().mean() >= 0.8
+                    habilitado_series = pd.Series([True] * len(df_raw), index=df_raw.index)
+                    if tem_col_dado:
+                        mask_ast = df_raw.iloc[:, 0].astype(str).str.contains(r"\*", regex=True, na=False)
+                        n_ast = int(mask_ast.sum())
+                        if n_ast > 0:
+                            st.info(f"📌 Detectados **{len(df_raw) - n_ast} habilitados** e **{n_ast} desabilitados com `*`**.")
+                            habilitado_series = (~mask_ast).astype(bool)
+
+                    opcoes_padrao = [
+                        "Dado (Ignorar)", "Endereço", "Complemento", "Bairro", "Informante", "Telefone",
+                        "Área Total (m²)", "Área Privativa (m²)", "Área Terreno (m²)", "Dormitórios",
+                        "Estado de Conservação", "Padrão de Acabamento", "Setor Urbano",
+                        "Relação Terreno/Construção", "Renda Censitária (IBGE)", "PGV Prefeitura",
+                        "Suítes", "Total Geral de Vagas", "Varanda", "Andar", "Elevador",
+                        "Infra Lazer", "Idade Aparente", "Oferta/Transação",
+                        "Valor Unitário (R$/m²)", "Outra / Ignorar",
+                    ]
+                    cols_texto = {"Dado (Ignorar)", "Endereço", "Complemento", "Bairro", "Informante", "Telefone", "Outra / Ignorar", "Habilitado"}
+                    offset = 1 if tem_col_dado else 0
+                    nomes_cols = []
+                    cols_map_ui = st.columns(min(4, df_raw.shape[1]))
+                    for ci in range(df_raw.shape[1]):
+                        if tem_col_dado and ci == 0:
+                            default_name = "Dado (Ignorar)"
+                        elif ci == df_raw.shape[1] - 1:
+                            default_name = "Valor Unitário (R$/m²)"
+                        elif ci - offset < 5:
+                            default_name = COLUNAS_ID_SISREN[ci - offset]
+                        else:
+                            idx_var = 6 + (ci - offset - 5)
+                            default_name = opcoes_padrao[idx_var] if idx_var < len(opcoes_padrao) - 2 else "Outra / Ignorar"
+                        default_idx = opcoes_padrao.index(default_name)
+                        amostra_v = (primeira_linha_str[ci][:18] if tem_cabecalho_colado and ci < len(primeira_linha_str) else (str(df_raw.iloc[0, ci])[:18] if len(df_raw) > 0 else ""))
+                        escolha = cols_map_ui[ci % len(cols_map_ui)].selectbox(f"Col {ci + 1} ({amostra_v})", opcoes_padrao, index=default_idx, key=f"wiz_sis_c_{ci}")
+                        nomes_cols.append(escolha)
+
+                    vars_ast_nomes = [nomes_cols[i_a] for i_a in vars_ast_coladas if i_a < len(nomes_cols) and nomes_cols[i_a] not in cols_texto]
+                    df_raw.columns = nomes_cols
+                    df_limpo = df_raw[[c for c in df_raw.columns if c not in ("Dado (Ignorar)", "Outra / Ignorar")]].copy()
+                    df_limpo["Habilitado"] = habilitado_series.values
+                    for c in df_limpo.columns:
+                        if c not in cols_texto:
+                            df_limpo[c] = _normalizar_num_ptbr(df_limpo[c])
+
+                    modo_s = st.radio("Como integrar?", ["➕ Somar à base ativa", "🔄 Usar apenas esta tabela neste cálculo"], horizontal=True, key="wiz_modo_sis")
+                    salvar_drv_s = True if "Somar" in modo_s else st.checkbox("Guardar também na Planilha-Mãe do Drive", value=True, key="wiz_salva_drv_s")
+                    if st.button("✅ Carregar Tabela do SisReN / SisDEA", type="primary", key="wiz_btn_sis"):
+                        if vars_ast_nomes:
+                            st.session_state["vars_desabilitadas_asterisco"] = sorted(set(vars_ast_nomes))
+                        _integrar_dados_importados(df_limpo, modo_s, "SisReN/SisDEA", salvar_no_drive=salvar_drv_s)
+                        st.rerun()
+                except Exception as exc:
+                    st.error(f"Não consegui ler o texto colado: {exc}")
+
+        with sub_psis:
+            arq_pdf_sis = st.file_uploader(
+                "Envie o PDF de tabela de dados exportado do SisReN (.pdf)",
+                type=["pdf"],
+                key="wiz_up_pdf_sisren",
+                help="Junta automaticamente páginas cortadas horizontalmente pelo nº do Dado e preserva itens/variáveis com `*`.",
+            )
+            if arq_pdf_sis is not None:
+                df_mae_ps, df_limpo_ps, info_ps = ler_pdf_tabela_sisren(arq_pdf_sis.read(), cidade_default=cidade_atual, tipologia_default=tip_atual)
+                if not info_ps.get("sucesso"):
+                    st.error(info_ps.get("erro", "PDF não reconhecido como tabela do SisReN."))
                 else:
-                    objs_sel = [c for c in cids_drv_list if c["name"] in cids_escolhidas_mesc]
-                    with st.status(f"🔗 Buscando bases de {', '.join(cids_escolhidas_mesc)} ({tip_mesc}) no Drive...", expanded=True) as st_mesc:
-                        df_mesc, cids_ok, rel_mesc, msg_salvo_m = drive_mesclar_cidades(
-                            service_drv, objs_sel, tipologia=tip_mesc, salvar_mesclada=salvar_mesc_drv
-                        )
-                        for rl in rel_mesc:
-                            st.write(f"• {rl}")
+                    st.success(f"✅ **{info_ps['n_total']} dados reconstruídos** ({info_ps['n_habilitados']} habilitados · {info_ps['n_desabilitados']} desabilitados `*`).")
+                    st.dataframe(df_limpo_ps.head(10), use_container_width=True, hide_index=True)
+                    xlsx_ps_bytes = gerar_excel_de_pdf_sisren(df_limpo_ps, df_mae_ps)
+                    nome_xlsx_ps = f"{_sanitizar_nome_arquivo(os.path.splitext(arq_pdf_sis.name)[0], 'Dados_SisReN')}_Organizado.xlsx"
+                    modo_ps = st.radio("Como integrar?", ["➕ Somar à base ativa", "🔄 Usar apenas este PDF neste cálculo"], horizontal=True, key="wiz_modo_pdf_sis")
+                    salvar_drv_ps = True if "Somar" in modo_ps else st.checkbox("Guardar também na Planilha-Mãe do Drive", value=True, key="wiz_salva_drv_ps")
+                    c_ps1, c_ps2 = st.columns(2)
+                    c_ps1.download_button(f"⬇️ Baixar Excel Organizado", data=xlsx_ps_bytes, file_name=nome_xlsx_ps, mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", use_container_width=True, key="wiz_dl_pdf_sisren")
+                    if c_ps2.button("✅ Carregar PDF do SisReN na Base", type="primary", use_container_width=True, key="wiz_btn_pdf_sisren"):
+                        if info_ps.get("vars_desabilitadas_ast"):
+                            st.session_state["vars_desabilitadas_asterisco"] = sorted(set(info_ps["vars_desabilitadas_ast"]))
+                        _integrar_dados_importados(df_mae_ps, modo_ps, f"PDF SisReN ({arq_pdf_sis.name})", salvar_no_drive=salvar_drv_ps)
+                        st.rerun()
+
+        with sub_lpdf:
+            pdfs_lote = st.file_uploader(
+                "Suba laudos prontos em PDF (pode misturar cidades/tipologias):",
+                type=["pdf"],
+                accept_multiple_files=True,
+                key="wiz_pdfs_lote",
+                help="Lê estritamente a descrição escrita de cada laudo (ignora fotos). Só entram no cálculo atual os da mesma cidade/tipologia; os outros são arquivados nas pastas certas do Drive.",
+            )
+            arquivar_outros = st.checkbox("Arquivar no Drive laudos de outras cidades/tipologias", value=True, key="wiz_arq_outros_pdfs")
+            if st.button("🤖 Ler e Separar Laudos PDF (pela Descrição Textual)", type="primary"):
+                if not pdfs_lote:
+                    st.warning("Selecione ao menos um PDF.")
+                else:
+                    compativeis = []
+                    outros_grupos = {}
+                    log_linhas = []
+                    prog = st.progress(0.0)
+                    with st.status(f"📂 Lendo texto de {len(pdfs_lote)} laudo(s) PDF...", expanded=True) as st_pdf:
+                        for i_p, pdf_f in enumerate(pdfs_lote):
+                            st.write(f"📄 ({i_p + 1}/{len(pdfs_lote)}) `{pdf_f.name}`...")
+                            try:
+                                d, _ = extrair_dados_laudo_texto_primeiro(api_key=api_key, pdf_bytes=pdf_f.read())
+                                d["Informante"] = "Laudo Próprio"
+                                cid_pdf = str(d.get("cidade") or d.get("Cidade") or "").strip()
+                                reg_pdf = str(d.get("regiao") or d.get("Região") or "").strip()
+                                bai_pdf = str(d.get("bairro") or d.get("Bairro") or "").strip()
+                                tip_pdf = _canon_tipologia(d.get("tipologia") or d.get("Tipologia") or tip_atual)
+                                mesma_cid = (not cidade_atual) or (not cid_pdf) or (_norm_cmp_texto(cid_pdf) == _norm_cmp_texto(cidade_atual))
+                                mesma_tip = (tip_pdf == _canon_tipologia(tip_atual))
+                                if mesma_cid and mesma_tip:
+                                    compativeis.append(d)
+                                    log_linhas.append({"Arquivo": pdf_f.name, "Cidade": cid_pdf or cidade_atual, "Tipologia": tip_pdf, "Destino": "✅ Entrou no cálculo atual"})
+                                else:
+                                    outros_grupos.setdefault((cid_pdf or "Outros", reg_pdf, bai_pdf, tip_pdf), []).append(d)
+                                    log_linhas.append({"Arquivo": pdf_f.name, "Cidade": cid_pdf or "—", "Tipologia": tip_pdf, "Destino": "📁 Arquivado no Drive" if arquivar_outros else "⏭️ Ignorado"})
+                            except Exception as exc:
+                                log_linhas.append({"Arquivo": pdf_f.name, "Cidade": "—", "Tipologia": "—", "Destino": f"⚠️ Erro: {exc}"})
+                            prog.progress((i_p + 1) / len(pdfs_lote))
+
+                        n_arquivados_drv = 0
+                        if arquivar_outros and outros_grupos and service_drv is not None:
+                            for (c_o, r_o, b_o, t_o), lista_o in outros_grupos.items():
+                                try:
+                                    drive_alimentar_planilha_mae(service_drv, c_o, t_o, pd.DataFrame(lista_o), origem_tag="Laudo PDF", regiao=r_o, bairro=b_o)
+                                    n_arquivados_drv += len(lista_o)
+                                except Exception:
+                                    pass
+                        st_pdf.update(label=f"✅ Triagem concluída: {len(compativeis)} no cálculo atual", state="complete", expanded=False)
+
+                    st.session_state["ultimo_log_lote_pdfs"] = {"compativeis": len(compativeis), "outros": sum(len(v) for v in outros_grupos.values()), "arquivados_drv": n_arquivados_drv, "tabela": log_linhas}
+                    if compativeis:
+                        _integrar_dados_importados(pd.DataFrame(compativeis), "➕ Somar à base ativa", "Laudos PDF", salvar_no_drive=True)
+                    st.rerun()
+
+            log_pdf = st.session_state.get("ultimo_log_lote_pdfs")
+            if log_pdf:
+                st.dataframe(pd.DataFrame(log_pdf["tabela"]), use_container_width=True, hide_index=True)
+
+        with sub_mesc:
+            if service_drv is None:
+                st.info("Conecte o Google Drive no menu à esquerda para mesclar bases de múltiplas cidades (ex.: Santana do Paraíso + Ipatinga).")
+            else:
+                if st.session_state.get("drive_cidades_cache") is None:
+                    st.session_state["drive_cidades_cache"] = drive_listar_cidades_bases(service_drv)
+                cids_drv_list = st.session_state.get("drive_cidades_cache") or []
+                nomes_cids_disp = [c["name"] for c in cids_drv_list]
+                def_cids_mesc = [c for c in nomes_cids_disp if _norm_cidade_setor(c) == _norm_cidade_setor(cidade_atual)]
+                c_mc1, c_mc2, c_mc3 = st.columns([2.2, 1.0, 0.8])
+                cids_escolhidas_mesc = c_mc1.multiselect("Cidades do Drive para mesclar:", options=nomes_cids_disp, default=def_cids_mesc, key="wiz_mesclar_cids_sel", help="Ideal para cidades pequenas com poucas amostras: junta as Planilhas-Mãe mantendo a coluna Cidade.")
+                tips_mesc = ["Casa", "Apto", "Lote", "Comercial"]
+                tip_mesc = c_mc2.selectbox("Tipologia:", tips_mesc, index=tips_mesc.index(tip_atual) if tip_atual in tips_mesc else 0, key="wiz_mesclar_tip")
+                if c_mc3.button("🔄 Pastas", use_container_width=True, key="wiz_refresh_cids_drv"):
+                    st.session_state["drive_cidades_cache"] = drive_listar_cidades_bases(service_drv)
+                    st.rerun()
+                salvar_mesc_drv = st.checkbox(f"Salvar cópia mesclada em `{PASTA_DRIVE_PADRAO}/{PASTA_BASES_MESCLADAS}/`", value=True, key="wiz_chk_salvar_mesc")
+                if st.button("🔗 Mesclar Bases Selecionadas Agora", type="primary", use_container_width=True, key="wiz_btn_mesclar_cids"):
+                    if len(cids_escolhidas_mesc) < 2:
+                        st.warning("Selecione pelo menos **2 cidades**.")
+                    else:
+                        objs_sel = [c for c in cids_drv_list if c["name"] in cids_escolhidas_mesc]
+                        with st.spinner(f"Buscando e mesclando {', '.join(cids_escolhidas_mesc)}..."):
+                            df_mesc, cids_ok, _, msg_salvo_m = drive_mesclar_cidades(service_drv, objs_sel, tipologia=tip_mesc, salvar_mesclada=salvar_mesc_drv)
                         if df_mesc is not None and len(df_mesc) > 0:
-                            df_mesc, tab_s_m, res_sm = padronizar_setor_urbano_por_bairro(
-                                df_mesc,
-                                st.session_state.get("tabela_setor_urbano_df"),
-                                cidade_padrao=cidade_atual,
-                                api_key=api_key,
-                                usar_ia_novos=bool(api_key),
-                                sobrescrever_existentes=True,
-                            )
+                            df_mesc, tab_s_m, res_sm = padronizar_setor_urbano_por_bairro(df_mesc, st.session_state.get("tabela_setor_urbano_df"), cidade_padrao=cidade_atual, api_key=api_key, usar_ia_novos=bool(api_key), sobrescrever_existentes=True)
                             st.session_state["tabela_setor_urbano_df"] = tab_s_m
                             st.session_state["ultimo_log_setor_bairro"] = res_sm
                             st.session_state["usar_planilha_mae"] = False
                             st.session_state["df_novos_sessao"] = df_mesc.copy()
                             st.session_state["df_pesquisa"] = df_mesc.copy()
                             st.session_state["base_mesclada_cidades"] = list(cids_ok)
-                            st.session_state["origem_pesquisa"] = f"Base Mesclada Drive ({' + '.join(cids_ok)} • {tip_mesc})"
-                            st.session_state["ultimo_log_importacao"] = (
-                                f"🔗 **Planilha Mesclada criada com {len(df_mesc)} amostras** de **{' + '.join(cids_ok)}** ({tip_mesc})."
-                                + (f"  \n☁️ {msg_salvo_m}" if msg_salvo_m else "")
-                            )
-                            st_mesc.update(label=f"✅ Planilha mesclada pronta: {len(df_mesc)} amostras!", state="complete", expanded=False)
+                            st.session_state["origem_pesquisa"] = f"Base Mesclada ({' + '.join(cids_ok)} • {tip_mesc})"
+                            st.session_state["ultimo_log_importacao"] = f"🔗 **Planilha Mesclada pronta ({len(df_mesc)} amostras)** de {' + '.join(cids_ok)}." + (f"  \n☁️ {msg_salvo_m}" if msg_salvo_m else "")
                             st.rerun()
                         else:
-                            st_mesc.update(label="⚠️ Nenhuma Planilha-Mãe encontrada para as cidades/tipologia escolhidas.", state="error", expanded=True)
+                            st.warning("Nenhuma Planilha-Mãe encontrada para as cidades/tipologia escolhidas.")
 
-    # ==================================================================
-    # BLOCO 1: ADICIONAR DADOS (EXCEL, SISREN/SISDEA, LAUDOS PDF MISTURADOS)
-    # ==================================================================
-    st.subheader("1️⃣ Adicionar seus dados (Excel, SisReN/SisDEA, PDF do SisReN ou Laudos PDF)")
-    tab_xlsx, tab_sisren, tab_pdf_sisren, tab_pdfs = st.tabs([
-        "📤 Subir Excel (.xlsx)",
-        "📋 Colar do SisReN / SisDEA (Ctrl+C)",
-        "📑 Importar PDF do SisReN",
-        "📂 Importar Laudos Prontos (PDF — aceita misturados)",
-    ])
-
-    with tab_xlsx:
-        arq_xlsx = st.file_uploader("Envie sua planilha Excel (.xlsx)", type=["xlsx"], key="wiz_up_xlsx")
-        if arq_xlsx is not None:
-            xls_tmp = pd.ExcelFile(arq_xlsx)
-            aba_padrao = tip_atual if tip_atual in xls_tmp.sheet_names else xls_tmp.sheet_names[0]
-            aba_esc = st.selectbox("Aba da planilha:", xls_tmp.sheet_names, index=xls_tmp.sheet_names.index(aba_padrao))
-            modo_x = st.radio(
-                "O que fazer com os dados deste Excel?",
-                [
-                    "➕ Somar à base ativa (Planilha-Mãe + este Excel)",
-                    "🔄 Usar apenas este Excel neste cálculo",
-                ],
-                horizontal=True,
-                key="wiz_modo_xlsx",
-            )
-            salvar_drv_x = True
-            if "apenas" in modo_x:
-                salvar_drv_x = st.checkbox("Também guardar estas amostras na Planilha-Mãe do Drive para o futuro", value=True, key="wiz_salva_drv_x")
-
-            if st.button("✅ Carregar Excel na Base", type="primary", key="wiz_btn_xlsx"):
-                df_x, _, _ = ler_planilha_mae(arq_xlsx, sheet_name=aba_esc)
-                vars_ast_x = list(df_x.attrs.get("vars_desabilitadas_ast") or [])
-                if vars_ast_x:
-                    st.session_state["vars_desabilitadas_asterisco"] = sorted(set(vars_ast_x))
-                _integrar_dados_importados(df_x, modo_x, f"Excel ({arq_xlsx.name})", salvar_no_drive=salvar_drv_x)
-                st.rerun()
-
-    with tab_sisren:
-        st.caption("No SisReN ou SisDEA, selecione a tabela inteira, dê Ctrl+C e cole abaixo. O Modo Detetive completará automaticamente as variáveis que faltarem.")
-        texto_sisren = st.text_area("Cole aqui o bloco copiado do SisReN / SisDEA:", height=125, key="wiz_sisren_txt")
-        if texto_sisren.strip():
-            try:
-                df_raw = pd.read_csv(io.StringIO(texto_sisren.strip()), sep="\t", header=None, dtype=str)
-                primeira_linha_str = [str(x).strip() for x in df_raw.iloc[0].tolist()] if len(df_raw) > 0 else []
-                tem_cabecalho_colado = any(
-                    any(k in s.upper() for k in ("ENDERE", "VALOR UNIT", "AREA", "ÁREA", "BAIRRO"))
-                    for s in primeira_linha_str
-                )
-                vars_ast_coladas = []
-                if tem_cabecalho_colado and len(df_raw) > 1:
-                    for idx_h, h_txt in enumerate(primeira_linha_str):
-                        if h_txt.lstrip().startswith("*"):
-                            vars_ast_coladas.append(idx_h)
-                    df_raw = df_raw.iloc[1:].reset_index(drop=True)
-
-                col0_sample = df_raw.iloc[:5, 0].astype(str).str.replace("*", "", regex=False).str.strip()
-                tem_col_dado = col0_sample.str.isdigit().mean() >= 0.8
-                habilitado_series = pd.Series([True] * len(df_raw), index=df_raw.index)
-                if tem_col_dado:
-                    mask_ast = df_raw.iloc[:, 0].astype(str).str.contains(r"\*", regex=True, na=False)
-                    n_ast = int(mask_ast.sum())
-                    if n_ast > 0:
-                        st.info(
-                            f"📌 Detectados **{len(df_raw) - n_ast} dados habilitados** e **{n_ast} desabilitados com `*`** (padrão SisReN). "
-                            "Todos são preservados na coluna **`Habilitado`** para você poder respeitar os `*` ou deixar o robô testar habilitar/desabilitar."
-                        )
-                        habilitado_series = (~mask_ast).astype(bool)
-
-                opcoes_padrao = [
-                    "Dado (Ignorar)", "Endereço", "Complemento", "Bairro", "Informante", "Telefone",
-                    "Área Total (m²)", "Área Privativa (m²)", "Área Terreno (m²)", "Dormitórios",
-                    "Estado de Conservação", "Padrão de Acabamento", "Setor Urbano",
-                    "Relação Terreno/Construção", "Renda Censitária (IBGE)", "PGV Prefeitura",
-                    "Suítes", "Total Geral de Vagas", "Varanda", "Andar", "Elevador",
-                    "Infra Lazer", "Idade Aparente", "Oferta/Transação",
-                    "Valor Unitário (R$/m²)", "Outra / Ignorar",
-                ]
-                cols_texto = {"Dado (Ignorar)", "Endereço", "Complemento", "Bairro", "Informante", "Telefone", "Outra / Ignorar", "Habilitado"}
-                offset = 1 if tem_col_dado else 0
-                nomes_cols = []
-                cols_map_ui = st.columns(min(4, df_raw.shape[1]))
-                for ci in range(df_raw.shape[1]):
-                    if tem_col_dado and ci == 0:
-                        default_name = "Dado (Ignorar)"
-                    elif ci == df_raw.shape[1] - 1:
-                        default_name = "Valor Unitário (R$/m²)"
-                    elif ci - offset < 5:
-                        default_name = COLUNAS_ID_SISREN[ci - offset]
-                    else:
-                        idx_var = 6 + (ci - offset - 5)
-                        default_name = opcoes_padrao[idx_var] if idx_var < len(opcoes_padrao) - 2 else "Outra / Ignorar"
-                    default_idx = opcoes_padrao.index(default_name)
-                    amostra_v = (primeira_linha_str[ci][:20] if tem_cabecalho_colado and ci < len(primeira_linha_str) else (str(df_raw.iloc[0, ci])[:20] if len(df_raw) > 0 else ""))
-                    escolha = cols_map_ui[ci % len(cols_map_ui)].selectbox(
-                        f"Col {ci + 1} ({amostra_v})", opcoes_padrao, index=default_idx, key=f"wiz_sis_c_{ci}"
-                    )
-                    nomes_cols.append(escolha)
-
-                vars_ast_nomes = [nomes_cols[i_a] for i_a in vars_ast_coladas if i_a < len(nomes_cols) and nomes_cols[i_a] not in cols_texto]
-                df_raw.columns = nomes_cols
-                cols_manter = [c for c in df_raw.columns if c not in ("Dado (Ignorar)", "Outra / Ignorar")]
-                df_limpo = df_raw[cols_manter].copy()
-                df_limpo["Habilitado"] = habilitado_series.values
-                for c in df_limpo.columns:
-                    if c not in cols_texto:
-                        df_limpo[c] = _normalizar_num_ptbr(df_limpo[c])
-
-                modo_s = st.radio(
-                    "O que fazer com esta tabela colada?",
-                    [
-                        "➕ Somar à base ativa (Planilha-Mãe + tabela SisReN)",
-                        "🔄 Usar apenas esta tabela neste cálculo",
-                    ],
-                    horizontal=True,
-                    key="wiz_modo_sis",
-                )
-                salvar_drv_s = True
-                if "apenas" in modo_s:
-                    salvar_drv_s = st.checkbox("Também guardar estas amostras na Planilha-Mãe do Drive para o futuro", value=True, key="wiz_salva_drv_s")
-
-                if st.button("✅ Carregar Tabela do SisReN / SisDEA", type="primary", key="wiz_btn_sis"):
-                    if vars_ast_nomes:
-                        st.session_state["vars_desabilitadas_asterisco"] = sorted(set(vars_ast_nomes))
-                    _integrar_dados_importados(df_limpo, modo_s, "SisReN/SisDEA", salvar_no_drive=salvar_drv_s)
-                    st.rerun()
-            except Exception as exc:
-                st.error(f"Não consegui ler o texto colado: {exc}")
-
-    with tab_pdf_sisren:
-        st.caption(
-            "Suba o PDF de tabela de dados gerado pelo **SisReN Windows** (mesmo dividido em várias páginas). "
-            "O robô junta todas as colunas automaticamente pelo nº do `Dado`, preserva os itens e variáveis com `*` "
-            "e já libera o download pronto em **Excel (.xlsx)**."
+    # ------------------------------------------------------------------
+    # ABA 2: BUSCAR NA WEB & ANÚNCIOS (AQUI SIM USA ANÁLISE DE FOTOS!)
+    # ------------------------------------------------------------------
+    with t3_web:
+        balao_guia(
+            "🌐 Busca na Internet & Análise de Fotos de Anúncios",
+            "Aqui o robô busca novos imóveis comparáveis em portais/imobiliárias e, quando você cola um anúncio individual, "
+            "analisa também as <b>fotos do anúncio</b> para estimar Padrão, Conservação e localizar a rua via Modo Detetive.",
+            tipo="info",
         )
-        arq_pdf_sis = st.file_uploader("Envie o PDF exportado do SisReN (.pdf)", type=["pdf"], key="wiz_up_pdf_sisren")
-        if arq_pdf_sis is not None:
-            pdf_sis_bytes = arq_pdf_sis.read()
-            df_mae_ps, df_limpo_ps, info_ps = ler_pdf_tabela_sisren(
-                pdf_sis_bytes, cidade_default=cidade_atual, tipologia_default=tip_atual
-            )
-            if not info_ps.get("sucesso"):
-                st.error(info_ps.get("erro", "Não foi possível ler este PDF como tabela do SisReN."))
-            else:
-                st.success(
-                    f"✅ **PDF do SisReN lido e reconstruído:** **{info_ps['n_total']} dados** "
-                    f"(**{info_ps['n_habilitados']} habilitados** · **{info_ps['n_desabilitados']} desabilitados com `*`**"
-                    + (f": Dados {', '.join(str(x) for x in info_ps['dados_desabilitados'])}" if info_ps["dados_desabilitados"] else "")
-                    + ")"
-                    + (f"  \n📌 Variáveis marcadas com `*`: **{', '.join(info_ps['vars_desabilitadas_ast'])}**" if info_ps["vars_desabilitadas_ast"] else "")
-                )
-                st.dataframe(df_limpo_ps.head(12), use_container_width=True, hide_index=True)
-
-                xlsx_ps_bytes = gerar_excel_de_pdf_sisren(df_limpo_ps, df_mae_ps)
-                nome_xlsx_ps = f"{_sanitizar_nome_arquivo(os.path.splitext(arq_pdf_sis.name)[0], 'Dados_SisReN')}_Organizado.xlsx"
-
-                modo_ps = st.radio(
-                    "O que fazer com os dados deste PDF do SisReN?",
-                    [
-                        "➕ Somar à base ativa (Planilha-Mãe + PDF SisReN)",
-                        "🔄 Usar apenas este PDF do SisReN neste cálculo",
-                    ],
-                    horizontal=True,
-                    key="wiz_modo_pdf_sis",
-                )
-                salvar_drv_ps = True
-                if "apenas" in modo_ps:
-                    salvar_drv_ps = st.checkbox(
-                        "Também guardar estas amostras na Planilha-Mãe do Drive para o futuro",
-                        value=True,
-                        key="wiz_salva_drv_ps",
-                    )
-
-                c_ps1, c_ps2 = st.columns(2)
-                c_ps1.download_button(
-                    f"⬇️ Baixar em Excel Organizado ({nome_xlsx_ps})",
-                    data=xlsx_ps_bytes,
-                    file_name=nome_xlsx_ps,
-                    mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                    use_container_width=True,
-                    key="wiz_dl_pdf_sisren",
-                )
-                if c_ps2.button("✅ Carregar PDF do SisReN na Base", type="primary", use_container_width=True, key="wiz_btn_pdf_sisren"):
-                    if info_ps.get("vars_desabilitadas_ast"):
-                        st.session_state["vars_desabilitadas_asterisco"] = sorted(set(info_ps["vars_desabilitadas_ast"]))
-                    _integrar_dados_importados(df_mae_ps, modo_ps, f"PDF SisReN ({arq_pdf_sis.name})", salvar_no_drive=salvar_drv_ps)
-                    st.rerun()
-
-    with tab_pdfs:
-        st.caption(
-            "Pode subir vários laudos PDF misturados de cidades/tipologias diferentes: o robô separa automaticamente — "
-            "**só entram no cálculo atual os da mesma cidade e tipologia**, e os outros são arquivados nas respectivas pastas do Drive sem contaminar seu cálculo."
-        )
-        pdfs_lote = st.file_uploader("Suba laudos prontos em PDF (pode misturar cidades/tipologias)", type=["pdf"], accept_multiple_files=True, key="wiz_pdfs_lote")
-        arquivar_outros = st.checkbox(
-            "Arquivar automaticamente no Google Drive os laudos de outras cidades/tipologias (sem incluir no cálculo atual)",
-            value=True,
-            key="wiz_arq_outros_pdfs",
-        )
-        if st.button("🤖 Ler e Separar Laudos PDF por Cidade / Tipologia", type="primary"):
-            if not api_key:
-                st.warning("Informe sua Chave API Gemini na barra lateral.")
-            elif not pdfs_lote:
-                st.warning("Selecione ao menos um PDF.")
-            else:
-                compativeis = []
-                outros_grupos = {}  # (cidade, regiao, bairro, tipologia) -> list of dicts
-                log_linhas = []
-                prog = st.progress(0.0)
-                with st.status(f"📂 Lendo e separando {len(pdfs_lote)} laudo(s) PDF...", expanded=True) as st_pdf:
-                    for i_p, pdf_f in enumerate(pdfs_lote):
-                        st.write(f"📄 Lendo ({i_p + 1}/{len(pdfs_lote)}): `{pdf_f.name}`...")
-                        try:
-                            d = extrair_imovel_de_pdf_e_fotos(api_key=api_key, pdf_bytes=pdf_f.read()) or {}
-                            d["Informante"] = "Laudo Próprio"
-                            cid_pdf = str(d.get("cidade") or d.get("Cidade") or "").strip()
-                            reg_pdf = str(d.get("regiao") or d.get("Região") or "").strip()
-                            bai_pdf = str(d.get("bairro") or d.get("Bairro") or "").strip()
-                            tip_pdf = _canon_tipologia(d.get("tipologia") or d.get("Tipologia") or tip_atual)
-
-                            mesma_cid = (not cidade_atual) or (not cid_pdf) or (_norm_cmp_texto(cid_pdf) == _norm_cmp_texto(cidade_atual))
-                            mesma_tip = (tip_pdf == _canon_tipologia(tip_atual))
-
-                            if mesma_cid and mesma_tip:
-                                compativeis.append(d)
-                                log_linhas.append({"Arquivo": pdf_f.name, "Cidade": cid_pdf or cidade_atual, "Tipologia": tip_pdf, "Destino": "✅ Entrou no cálculo atual"})
-                            else:
-                                chave_o = (cid_pdf or "Outros", reg_pdf, bai_pdf, tip_pdf)
-                                outros_grupos.setdefault(chave_o, []).append(d)
-                                log_linhas.append({
-                                    "Arquivo": pdf_f.name,
-                                    "Cidade": cid_pdf or "Não identificada",
-                                    "Tipologia": tip_pdf,
-                                    "Destino": "📁 Arquivado em outra pasta do Drive" if arquivar_outros else "⏭️ Ignorado (outra cidade/tipologia)",
-                                })
-                        except Exception as exc:
-                            log_linhas.append({"Arquivo": pdf_f.name, "Cidade": "—", "Tipologia": "—", "Destino": f"⚠️ Erro: {exc}"})
-                        prog.progress((i_p + 1) / len(pdfs_lote))
-
-                    # Arquiva laudos de outras cidades/tipologias nas pastas certas do Drive (se conectado)
-                    n_arquivados_drv = 0
-                    if arquivar_outros and outros_grupos:
-                        srv_o, _ = obter_servico_drive()
-                        if srv_o is not None:
-                            for (c_o, r_o, b_o, t_o), lista_o in outros_grupos.items():
-                                try:
-                                    st.write(f"☁️ Arquivando {len(lista_o)} laudo(s) de **{c_o} / {t_o}** na pasta correta do Drive...")
-                                    drive_alimentar_planilha_mae(
-                                        srv_o, c_o, t_o, pd.DataFrame(lista_o), origem_tag="Laudo PDF", regiao=r_o, bairro=b_o
-                                    )
-                                    n_arquivados_drv += len(lista_o)
-                                except Exception:
-                                    pass
-
-                    st_pdf.update(
-                        label=f"✅ Triagem concluída: {len(compativeis)} no cálculo atual · {sum(len(v) for v in outros_grupos.values())} de outras cidades/tipologias",
-                        state="complete",
-                        expanded=True,
-                    )
-
-                st.session_state["ultimo_log_lote_pdfs"] = {
-                    "compativeis": len(compativeis),
-                    "outros": sum(len(v) for v in outros_grupos.values()),
-                    "arquivados_drv": n_arquivados_drv,
-                    "tabela": log_linhas,
-                }
-                if compativeis:
-                    _integrar_dados_importados(
-                        pd.DataFrame(compativeis),
-                        "➕ Somar à base ativa",
-                        "Laudos PDF",
-                        salvar_no_drive=True,
-                    )
-                st.rerun()
-
-    # ==================================================================
-    # BLOCO 2: BUSCAR NOVOS DADOS NA WEB + MODO DETETIVE / COMPLETAR LACUNAS
-    # ==================================================================
-    st.divider()
-    col_acao1, col_acao2 = st.columns(2)
-
-    with col_acao1:
-        with st.expander("🔎 Buscar Novos Dados na Internet (Automático + Anúncio)", expanded=True):
-            st.markdown("**🌐 1. Varredura Automática na Internet (Imobiliárias e Portais)**")
-            qtd_busca_web = st.slider(
-                "Quantos novos imóveis comparáveis tentar buscar?",
-                min_value=5,
-                max_value=20,
-                value=10,
-                step=5,
-                key="wiz_qtd_busca_web",
-            )
-            if st.button("🌐 Buscar Novos Dados na Internet Agora", type="primary", use_container_width=True):
+        cw1, cw2 = st.columns(2)
+        with cw1:
+            st.markdown("##### 🌐 Varredura Automática na Internet")
+            qtd_busca_web = st.slider("Quantos novos imóveis buscar?", min_value=5, max_value=20, value=10, step=5, key="wiz_qtd_busca_web", help="Busca anúncios reais na mesma cidade, bairro e tipologia.")
+            if st.button("🌐 Buscar Novos Dados Agora", type="primary", use_container_width=True):
                 if not api_key:
-                    st.warning("Informe sua Chave API Gemini na barra lateral esquerda.")
+                    st.warning("Configure sua Chave API Gemini na barra lateral (ou conecte o Drive da empresa).")
                 elif not cidade_atual:
-                    st.warning("Informe ao menos a **Cidade** na Etapa 2 para o robô buscar imóveis na internet.")
+                    st.warning("Informe a **Cidade** na Etapa 2.")
                 else:
                     local_lbl = " — ".join([x for x in [bairro_atual, cidade_atual] if x])
-                    with st.status(f"🌐 Buscando novos dados na internet ({tip_atual} em {local_lbl})...", expanded=True) as status_busca:
-                        st.write(f"🔎 Varrendo portais (ZAP, VivaReal, OLX, Imovelweb) e imobiliárias locais para **{tip_atual}** em **{local_lbl}**...")
-                        df_web_novos, fontes_b, usou_w, aviso_w = buscar_novos_dados_web(
-                            api_key=api_key,
-                            cidade=cidade_atual,
-                            bairro=bairro_atual,
-                            tipologia=tip_atual,
-                            area_ref=meta.get("area_principal") or 100.0,
-                            qtd_desejada=qtd_busca_web,
-                            regiao=regiao_atual,
+                    with st.status(f"🌐 Buscando {tip_atual} em {local_lbl}...", expanded=True) as status_busca:
+                        df_web_novos, fontes_b, _, aviso_w = buscar_novos_dados_web(
+                            api_key=api_key, cidade=cidade_atual, bairro=bairro_atual, tipologia=tip_atual,
+                            area_ref=meta.get("area_principal") or 100.0, qtd_desejada=qtd_busca_web, regiao=regiao_atual,
                         )
-                        n_encontrados = len(df_web_novos)
                         if aviso_w:
                             st.warning(aviso_w)
-
+                        n_encontrados = len(df_web_novos)
                         if n_encontrados == 0:
-                            status_busca.update(label="⚠️ Nenhum anúncio novo completo encontrado nesta varredura.", state="error", expanded=True)
-                            st.session_state["ultimo_log_busca_web"] = {
-                                "encontrados": 0,
-                                "integrados": 0,
-                                "duplicados": 0,
-                                "total_base": len(st.session_state["df_pesquisa"]) if st.session_state["df_pesquisa"] is not None else 0,
-                                "fontes": fontes_b,
-                                "drive_msg": "",
-                                "local": local_lbl,
-                            }
+                            status_busca.update(label="⚠️ Nenhum anúncio novo completo encontrado.", state="error", expanded=False)
+                            st.session_state["ultimo_log_busca_web"] = {"encontrados": 0, "integrados": 0, "duplicados": 0, "total_base": n_base_e3, "fontes": fontes_b, "drive_msg": "", "local": local_lbl}
                         else:
-                            st.write(f"📦 **{n_encontrados} imóvel(is)** encontrado(s). Aplicando padrão regional de terreno e integrando à base...")
-                            n_antes = len(st.session_state["df_pesquisa"]) if st.session_state["df_pesquisa"] is not None else 0
+                            n_antes = n_base_e3
                             df_nov_ant = st.session_state.get("df_novos_sessao")
-                            st.session_state["df_novos_sessao"] = (
-                                mesclar_sem_duplicatas(df_nov_ant, df_web_novos) if df_nov_ant is not None else df_web_novos.copy()
-                            )
+                            st.session_state["df_novos_sessao"] = mesclar_sem_duplicatas(df_nov_ant, df_web_novos) if df_nov_ant is not None else df_web_novos.copy()
                             _reconstruir_base_ativa()
                             if st.session_state["df_pesquisa"] is not None:
-                                st.session_state["df_pesquisa"], _ = estimar_terreno_padrao_regional(
-                                    st.session_state["df_pesquisa"], cidade_padrao=cidade_atual, tipologia_padrao=tip_atual
-                                )
+                                st.session_state["df_pesquisa"], _ = estimar_terreno_padrao_regional(st.session_state["df_pesquisa"], cidade_padrao=cidade_atual, tipologia_padrao=tip_atual)
                             n_depois = len(st.session_state["df_pesquisa"]) if st.session_state["df_pesquisa"] is not None else 0
                             n_integrados = max(0, n_depois - n_antes)
-                            n_duplicados = max(0, n_encontrados - n_integrados)
-
-                            if not st.session_state.get("origem_pesquisa"):
-                                st.session_state["origem_pesquisa"] = "Busca Automática na Internet"
-                            elif "Busca Automática" not in st.session_state["origem_pesquisa"]:
-                                st.session_state["origem_pesquisa"] += " + Busca Automática Web"
-
                             drive_msg_b = ""
-                            srv_b, _ = obter_servico_drive()
-                            if srv_b is not None and n_integrados > 0:
+                            if service_drv is not None and n_integrados > 0:
                                 try:
-                                    st.write("☁️ Sincronizando os novos dados com a Planilha-Mãe no Google Drive...")
-                                    nm_m, nm_c, tot_m, ac_m = drive_alimentar_planilha_mae(
-                                        srv_b,
-                                        cidade_atual or "Geral",
-                                        tip_atual,
-                                        df_web_novos,
-                                        origem_tag="Busca Automática Web",
-                                        regiao=regiao_atual,
-                                        bairro=bairro_atual,
-                                    )
-                                    drive_msg_b = f"Planilha-Mãe `{nm_c}/{nm_m}` {ac_m} no Drive (**{tot_m}** amostras)."
-                                except Exception as e_drv:
-                                    drive_msg_b = f"Aviso ao sincronizar Drive: {e_drv}"
-
-                            st.write(
-                                f"✅ **+{n_integrados} dado(s) novo(s) integraram a base!** "
-                                f"({n_encontrados} encontrado(s) · {n_duplicados} já existia(m) · total: **{n_depois}**)"
-                            )
-                            status_busca.update(
-                                label=f"✅ Busca web concluída: +{n_integrados} novos dados integraram a base (total: {n_depois})",
-                                state="complete",
-                                expanded=True,
-                            )
-                            st.session_state["ultimo_log_busca_web"] = {
-                                "encontrados": n_encontrados,
-                                "integrados": n_integrados,
-                                "duplicados": n_duplicados,
-                                "total_base": n_depois,
-                                "fontes": fontes_b,
-                                "drive_msg": drive_msg_b,
-                                "local": local_lbl,
-                            }
+                                    nm_m, nm_c, tot_m, ac_m = drive_alimentar_planilha_mae(service_drv, cidade_atual or "Geral", tip_atual, df_web_novos, origem_tag="Busca Automática Web", regiao=regiao_atual, bairro=bairro_atual)
+                                    drive_msg_b = f"Planilha-Mãe `{nm_c}/{nm_m}` {ac_m} no Drive ({tot_m} amostras)."
+                                except Exception:
+                                    pass
+                            status_busca.update(label=f"✅ +{n_integrados} novos dados integrados!", state="complete", expanded=False)
+                            st.session_state["ultimo_log_busca_web"] = {"encontrados": n_encontrados, "integrados": n_integrados, "duplicados": max(0, n_encontrados - n_integrados), "total_base": n_depois, "fontes": fontes_b, "drive_msg": drive_msg_b, "local": local_lbl}
                             st.rerun()
 
-            st.divider()
-            st.markdown("**🕵️ 2. Adicionar Anúncio (com Modo Detetive para rua/terreno)**")
+            log_b = st.session_state.get("ultimo_log_busca_web")
+            if log_b:
+                st.success(f"🌐 **{log_b['local']}:** +{log_b['integrados']} novos integrados (de {log_b['encontrados']} encontrados · total base: **{log_b['total_base']}**).")
+                if log_b.get("drive_msg"):
+                    st.caption(f"☁️ {log_b['drive_msg']}")
+
+        with cw2:
+            st.markdown("##### 🕵️ Adicionar Anúncio Individual (com Fotos)")
             termo_q = f"{tip_atual} à venda {bairro_atual} {cidade_atual}".strip()
             q_url = urllib.parse.quote_plus(termo_q)
-            st.markdown(
-                f"Atalhos: [🔍 Google](https://www.google.com/search?q={q_url}) · "
-                f"[🏠 ZAP](https://www.google.com/search?q=site:zapimoveis.com.br+{q_url}) · "
-                f"[🏡 VivaReal](https://www.google.com/search?q=site:vivareal.com.br+{q_url}) · "
-                f"[🟠 OLX](https://www.google.com/search?q=site:olx.com.br+{q_url})"
+            st.caption(
+                f"Atalhos: [Google](https://www.google.com/search?q={q_url}) · "
+                f"[ZAP](https://www.google.com/search?q=site:zapimoveis.com.br+{q_url}) · "
+                f"[VivaReal](https://www.google.com/search?q=site:vivareal.com.br+{q_url}) · "
+                f"[OLX](https://www.google.com/search?q=site:olx.com.br+{q_url})"
             )
-            txt_an = st.text_area("Cole o texto/link de um anúncio (mesmo sem rua ou terreno):", height=95, key="wiz_an_txt")
-            fotos_an = st.file_uploader("Fotos do anúncio (ajuda o Modo Detetive a identificar rua, fachada, padrão e conservação)", type=["jpg", "jpeg", "png"], accept_multiple_files=True, key="wiz_an_ft")
+            txt_an = st.text_area("Cole texto/link do anúncio:", height=95, key="wiz_an_txt", help="Mesmo sem rua ou área de terreno, o Modo Detetive investiga.")
+            fotos_an = st.file_uploader("Fotos do anúncio (opcional — avalia Padrão e Conservação):", type=["jpg", "jpeg", "png"], accept_multiple_files=True, key="wiz_an_ft")
             if st.button("🕵️ Investigar Anúncio e Somar à Base", use_container_width=True):
                 if not api_key:
-                    st.warning("Informe sua Chave API Gemini na barra lateral.")
+                    st.warning("Configure a Chave API Gemini na barra lateral.")
                 elif not txt_an.strip():
                     st.warning("Cole o texto ou link do anúncio.")
                 else:
-                    with st.status("🕵️ Modo Detetive investigando anúncio (fotos + descrição + Google Maps/Web)...", expanded=True) as st_an:
-                        st.write("🔎 Cruzando texto, fotos e portais para descobrir rua, número, terreno e escalas CAIXA...")
+                    with st.spinner("Investigando anúncio e fotos via Modo Detetive..."):
                         ft_list = [(f.read(), f.type) for f in (fotos_an or [])]
-                        dado = modo_detetive_anuncio(
-                            api_key=api_key,
-                            texto_anuncio=txt_an,
-                            fotos_bytes=ft_list,
-                            cidade=cidade_atual,
-                            bairro=bairro_atual,
-                            tipologia=tip_atual,
-                        )
-                        nova_linha = padronizar_para_planilha_mae(
-                            pd.DataFrame([dado]),
-                            cidade_default=cidade_atual,
-                            tipologia_default=tip_atual,
-                            origem_default="Anúncio (Modo Detetive)",
-                        )
-                        st_an.update(label="✅ Anúncio investigado e somado à base!", state="complete", expanded=False)
-                    # Integra somando sem rodar o detetive em lote novamente (já rodou acima)
+                        dado = modo_detetive_anuncio(api_key=api_key, texto_anuncio=txt_an, fotos_bytes=ft_list, cidade=cidade_atual, bairro=bairro_atual, tipologia=tip_atual)
+                        nova_linha = padronizar_para_planilha_mae(pd.DataFrame([dado]), cidade_default=cidade_atual, tipologia_default=tip_atual, origem_default="Anúncio (Modo Detetive)")
                     prev_auto = st.session_state.get("modo_detetive_auto", True)
                     st.session_state["modo_detetive_auto"] = False
                     _integrar_dados_importados(nova_linha, "➕ Somar à base ativa", "Anúncio (Modo Detetive)", salvar_no_drive=True)
                     st.session_state["modo_detetive_auto"] = prev_auto
                     st.rerun()
 
-    with col_acao2:
-        with st.expander("🕵️ Modo Detetive & Completar Lacunas (Web / Maps / Street View)", expanded=True):
-            st.session_state["modo_detetive_auto"] = st.toggle(
-                "🕵️ Ativar Modo Detetive automaticamente ao importar dados",
-                value=bool(st.session_state.get("modo_detetive_auto", True)),
-                help="Quando ligado, ao subir Excel, colar do SisReN ou importar laudos, o robô já investiga lacunas via Web/Maps e estima terrenos pelo padrão regional.",
-            )
-            st.download_button(
-                "📥 Baixar Modelo Vazio da Planilha-Mãe Padrão (50 colunas)",
-                data=gerar_template_planilha_mae_bytes(),
-                file_name="Planilha_Mae_Padrao_AvaliaPro.xlsx",
-                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                use_container_width=True,
-            )
-
-            if st.session_state["df_pesquisa"] is None:
-                st.info("Carregue uma base acima ou conecte o Drive: o Modo Detetive preenche lacunas do SisReN/Excel cruzando anúncios, Google Maps e padrão regional.")
-            else:
-                df_atual = padronizar_para_planilha_mae(
-                    st.session_state["df_pesquisa"],
-                    cidade_default=cidade_atual,
-                    tipologia_default=tip_atual,
-                )
-                st.session_state["df_pesquisa"] = df_atual
-
-                faltantes_dict = {}
-                for c in COLUNAS_PLANILHA_MAE_PADRAO:
-                    if c == "Rastreio_Detetive":
-                        continue
-                    if c in COLUNAS_TEXTO_MAE:
-                        n_v = int(df_atual[c].astype(str).str.strip().isin(["", "nan", "None"]).sum())
-                    else:
-                        n_v = int(pd.to_numeric(df_atual[c], errors="coerce").isna().sum())
-                    if n_v > 0:
-                        faltantes_dict[c] = n_v
-
-                if faltantes_dict:
-                    resumo_falt = ", ".join([f"**{k}** ({v})" for k, v in list(faltantes_dict.items())[:10]])
-                    extra_cnt = f" e +{len(faltantes_dict) - 10} colunas" if len(faltantes_dict) > 10 else ""
-                    st.caption(f"🔎 Lacunas na base atual: {resumo_falt}{extra_cnt}.")
-                else:
-                    st.success("Todas as colunas da Planilha-Mãe Padrão estão preenchidas!")
-
-                grupos_web = st.multiselect(
-                    "Grupos para investigar no Modo Detetive (sob demanda):",
-                    options=[
-                        "Endereço, Localização & Geo (Rua/Nº, CEP, Lat/Lon, Setor Urbano, Renda IBGE)",
-                        "Dimensões & Terreno (Áreas, Terreno padrão regional, Testada, Topografia, Esquina)",
-                        "Qualidade & Conforto (Padrão, Conservação, Idade, Elevador, Dorms, Vagas, Lazer, Varanda)",
-                        "Custos & Mercado (Condomínio, IPTU, Oferta/Transação)",
-                    ],
-                    default=[
-                        "Endereço, Localização & Geo (Rua/Nº, CEP, Lat/Lon, Setor Urbano, Renda IBGE)",
-                        "Dimensões & Terreno (Áreas, Terreno padrão regional, Testada, Topografia, Esquina)",
-                        "Qualidade & Conforto (Padrão, Conservação, Idade, Elevador, Dorms, Vagas, Lazer, Varanda)",
-                    ],
-                    key="wiz_grupos_web",
-                )
-                max_am_web = st.slider("Máximo de amostras para investigar agora:", min_value=5, max_value=50, value=min(15, max(5, len(df_atual))), step=5, key="wiz_max_web")
-
-                if st.button("🕵️ Rodar Modo Detetive na Base Inteira Agora", type="primary", use_container_width=True):
-                    if not api_key:
-                        st.warning("Informe sua Chave API Gemini na barra lateral esquerda.")
-                    else:
-                        mapa_grupos = {
-                            "Endereço, Localização & Geo (Rua/Nº, CEP, Lat/Lon, Setor Urbano, Renda IBGE)": [
-                                "Endereço", "CEP", "Latitude", "Longitude", "Setor Urbano",
-                                "Renda Censitária (IBGE)", "Localização / Vocação", "Infraestrutura Urbana",
-                            ],
-                            "Dimensões & Terreno (Áreas, Terreno padrão regional, Testada, Topografia, Esquina)": [
-                                "Área Privativa (m²)", "Área Total (m²)", "Área Terreno (m²)",
-                                "Testada / Frente (m)", "Topografia", "Situação na Quadra",
-                            ],
-                            "Qualidade & Conforto (Padrão, Conservação, Idade, Elevador, Dorms, Vagas, Lazer, Varanda)": [
-                                "Padrão de Acabamento", "Estado de Conservação", "Idade Aparente",
-                                "Nº de Pavimentos", "Andar", "Elevador", "Dormitórios", "Suítes",
-                                "Banheiros", "Total Geral de Vagas", "Vagas Cobertas", "Varanda",
-                                "Infra Lazer", "Piscina / Área Gourmet", "Posição Solar / Vista",
-                            ],
-                            "Custos & Mercado (Condomínio, IPTU, Oferta/Transação)": [
-                                "Condomínio (R$/mês)", "IPTU Anual (R$)", "Oferta/Transação",
-                            ],
-                        }
-                        cols_alvo_web = []
-                        for g in grupos_web:
-                            cols_alvo_web.extend(mapa_grupos.get(g, []))
-
-                        df_enr, stats_d = _executar_detetive_com_status(
-                            df_atual,
-                            max_rows=max_am_web,
-                            cols_alvo=cols_alvo_web,
-                            contexto_titulo="Modo Detetive (Base Completa)",
-                        )
-                        st.session_state["df_pesquisa"] = df_enr
-                        srv_w, _ = obter_servico_drive()
-                        if srv_w is not None and (stats_d["celulas_web"] > 0 or stats_d["terrenos_base"] > 0):
-                            try:
-                                nm_m, nm_c, tot_m, ac_m = drive_alimentar_planilha_mae(
-                                    srv_w, cidade_atual or "Geral", tip_atual, df_enr, origem_tag="Modo Detetive", regiao=regiao_atual, bairro=bairro_atual
-                                )
-                                st.session_state["ultimo_log_detetive"]["drive_msg"] = f"Planilha-Mãe `{nm_c}/{nm_m}` {ac_m} no Drive (**{tot_m}** amostras)."
-                            except Exception:
-                                pass
-                        st.rerun()
-
-                with st.expander("🗺️ Cruzamento Geográfico Local (KML IBGE, PGV, Polo)", expanded=False):
-                    n_sem_coord = int(
-                        pd.to_numeric(df_atual.get("Latitude"), errors="coerce").isna().sum()
-                        if "Latitude" in df_atual.columns
-                        else len(df_atual)
-                    )
-                    if n_sem_coord > 0:
-                        st.caption(
-                            f"📍 **{n_sem_coord} de {len(df_atual)} amostras** ainda estão sem Latitude/Longitude. "
-                            "Com a opção abaixo ligada, o robô **busca as coordenadas automaticamente pelo endereço** (OpenStreetMap gratuito) "
-                            "e já cruza com o KML do IBGE em 1 clique — sem precisar usar o Modo Detetive nem pagar API!"
-                        )
-                    auto_geo_kml = st.checkbox(
-                        "📍 Buscar Latitude e Longitude automaticamente pelo endereço (gratuito — p/ linhas sem coordenadas)",
-                        value=True,
-                        key="wiz_auto_geo_kml",
-                    )
-                    arq_kml = st.file_uploader("KML do IBGE da cidade (.kml — opcional)", type=["kml"], key="wiz_kml")
-                    arq_pgv = st.file_uploader("Planilha PGV Municipal (.xlsx — opcional)", type=["xlsx"], key="wiz_pgv")
-                    cp1, cp2 = st.columns(2)
-                    polo_lat = cp1.number_input("Latitude Polo (opcional)", value=-19.932000, format="%.6f", key="wiz_plat")
-                    polo_lon = cp2.number_input("Longitude Polo (opcional)", value=-43.938000, format="%.6f", key="wiz_plon")
-
-                    if st.button("⚡ Geocodificar Endereços e Enriquecer com KML / PGV / Polo", type="primary", use_container_width=True):
-                        df_e = df_atual.copy()
-                        setores = None
-                        bbox_kml = None
-                        fmt_kml = ""
-                        if arq_kml:
-                            setores, fmt_kml = carregar_kml_ibge(arq_kml)
-                            bbox_kml = _calcular_bbox_kml(setores)
-                        df_pgv = carregar_pgv_rio(arq_pgv) if arq_pgv else None
-
-                        prog_geo = st.progress(0.0)
-                        cache_geo = {}
-                        n_geo_rua = 0
-                        n_geo_bai = 0
-                        n_renda_ok = 0
-                        total_rows_g = max(1, len(df_e))
-
-                        with st.status("🗺️ Geocodificando endereços e cruzando com o KML do IBGE...", expanded=True) as st_geo:
-                            if setores:
-                                st.write(f"📂 KML carregado: **{len(setores)} setores censitários** ({fmt_kml}).")
-                            lats_out, lons_out, rendas, pgvs, dists = [], [], [], [], []
-                            for pos_r, (idx_r, row) in enumerate(df_e.iterrows()):
-                                lat = pd.to_numeric(row.get("Latitude"), errors="coerce")
-                                lon = pd.to_numeric(row.get("Longitude"), errors="coerce")
-
-                                if (pd.isna(lat) or pd.isna(lon)) and auto_geo_kml:
-                                    g_lat, g_lon, g_prec = geocodificar_endereco_gratuito(
-                                        endereco=row.get("Endereço", ""),
-                                        bairro=row.get("Bairro", ""),
-                                        cidade=row.get("Cidade", "") or cidade_atual,
-                                        uf=row.get("UF", ""),
-                                        bbox_kml=bbox_kml,
-                                        cache_geo=cache_geo,
-                                    )
-                                    if g_lat is not None and g_lon is not None:
-                                        lat, lon = g_lat, g_lon
-                                        if g_prec in ("Exata/Rua", "Rua"):
-                                            n_geo_rua += 1
-                                        else:
-                                            n_geo_bai += 1
-                                        if "Rastreio_Detetive" in df_e.columns:
-                                            df_e.at[idx_r, "Rastreio_Detetive"] = _append_rastreio(
-                                                df_e.at[idx_r, "Rastreio_Detetive"], f"Geo OSM ({g_prec})"
-                                            )
-
-                                lats_out.append(lat)
-                                lons_out.append(lon)
-
-                                if setores and pd.notna(lat) and pd.notna(lon):
-                                    s_hit = consultar_ponto_kml(float(lat), float(lon), setores)
-                                    if s_hit and s_hit.get("renda_media") is not None:
-                                        rendas.append(s_hit["renda_media"])
-                                        n_renda_ok += 1
-                                    else:
-                                        rendas.append(row.get("Renda Censitária (IBGE)"))
-                                else:
-                                    rendas.append(row.get("Renda Censitária (IBGE)"))
-
-                                if df_pgv is not None and str(row.get("Endereço", "")).strip():
-                                    p_hit = consultar_pgv(df_pgv, str(row.get("Endereço", "")), str(row.get("Bairro", "")))
-                                    pgvs.append(p_hit["valor"] if p_hit else row.get("PGV Prefeitura"))
-                                else:
-                                    pgvs.append(row.get("PGV Prefeitura"))
-
-                                if pd.notna(lat) and pd.notna(lon):
-                                    dists.append(distancia_haversine_m(float(lat), float(lon), polo_lat, polo_lon))
-                                else:
-                                    dists.append(row.get("Distância ao Polo (m)"))
-
-                                prog_geo.progress((pos_r + 1) / total_rows_g)
-
-                            df_e["Latitude"] = lats_out
-                            df_e["Longitude"] = lons_out
-                            if setores:
-                                df_e["Renda Censitária (IBGE)"] = rendas
-                            if df_pgv is not None:
-                                df_e["PGV Prefeitura"] = pgvs
-                            df_e["Distância ao Polo (m)"] = dists
-
-                            # Geocodifica também o Imóvel Avaliando para já preencher a Renda IBGE dele na Etapa 4!
-                            renda_av_msg = ""
-                            if setores and (meta.get("endereco") or meta.get("bairro")):
-                                av_lat, av_lon, av_prec = geocodificar_endereco_gratuito(
-                                    endereco=meta.get("endereco", ""),
-                                    bairro=meta.get("bairro", ""),
-                                    cidade=cidade_atual,
-                                    bbox_kml=bbox_kml,
-                                    cache_geo=cache_geo,
-                                )
-                                if av_lat is not None and av_lon is not None:
-                                    s_av = consultar_ponto_kml(float(av_lat), float(av_lon), setores)
-                                    if s_av and s_av.get("renda_media") is not None:
-                                        meta["renda_ibge_kml"] = round(float(s_av["renda_media"]), 2)
-                                        renda_av_msg = f"Avaliando localizado ({av_prec}) → Renda IBGE = **{fmt_moeda_ptbr(meta['renda_ibge_kml'])}**"
-
-                            st_geo.update(
-                                label=(
-                                    f"✅ Concluído: +{n_geo_rua + n_geo_bai} coordenadas encontradas "
-                                    + (f"· {n_renda_ok}/{len(df_e)} rendas IBGE preenchidas pelo KML" if setores else "")
-                                ),
-                                state="complete",
-                                expanded=False,
-                            )
-
-                        st.session_state["df_pesquisa"] = padronizar_para_planilha_mae(df_e)
-                        st.session_state["ultimo_log_kml"] = {
-                            "n_total": len(df_e),
-                            "geo_rua": n_geo_rua,
-                            "geo_bai": n_geo_bai,
-                            "tem_kml": bool(setores),
-                            "n_setores": len(setores) if setores else 0,
-                            "renda_ok": n_renda_ok,
-                            "renda_av_msg": renda_av_msg,
-                        }
-                        st.rerun()
-
-    # ==================================================================
-    # PAINÉIS PERSISTENTES DE RESULTADO (IMPORTAÇÃO, LOTE PDF, WEB, DETETIVE)
-    # ==================================================================
-    if st.session_state.get("ultimo_log_importacao"):
-        st.info(st.session_state["ultimo_log_importacao"])
-
-    log_kml = st.session_state.get("ultimo_log_kml")
-    if log_kml:
-        st.success(
-            f"🗺️ **Geocodificação & Cruzamento KML concluídos:** "
-            f"**+{log_kml['geo_rua'] + log_kml['geo_bai']} coordenadas** "
-            f"({log_kml['geo_rua']} por rua/endereço · {log_kml['geo_bai']} por bairro)"
-            + (f" · **{log_kml['renda_ok']}/{log_kml['n_total']} rendas IBGE** preenchidas pelo KML ({log_kml['n_setores']} setores)" if log_kml["tem_kml"] else "")
-            + (f"  \n🎯 {log_kml['renda_av_msg']}" if log_kml.get("renda_av_msg") else "")
-        )
-
-    log_pdf = st.session_state.get("ultimo_log_lote_pdfs")
-    if log_pdf:
-        with st.expander(
-            f"📂 Triagem do Lote de Laudos PDF: {log_pdf['compativeis']} no cálculo atual · {log_pdf['outros']} de outras cidades/tipologias",
-            expanded=True,
-        ):
-            if log_pdf["arquivados_drv"] > 0:
-                st.caption(f"☁️ {log_pdf['arquivados_drv']} laudo(s) de outras cidades/tipologias arquivado(s) automaticamente nas pastas corretas do Drive.")
-            st.dataframe(pd.DataFrame(log_pdf["tabela"]), use_container_width=True, hide_index=True)
-
-    log_det = st.session_state.get("ultimo_log_detetive")
-    if log_det:
-        st.success(f"🕵️ **Relatório do Modo Detetive:** {log_det['msg']}")
-        md1, md2, md3, md4 = st.columns(4)
-        md1.metric("Amostras Investigadas", log_det["amostras_analisadas"])
-        md2.metric("Células Web / Maps", f"+{log_det['celulas_web']}")
-        md3.metric("Terrenos (Padrão Base)", f"+{log_det['terrenos_base']}")
-        md4.metric("Endereços Descobertos", f"+{log_det['enderecos_descobertos']}")
-        if log_det.get("drive_msg"):
-            st.caption(f"☁️ {log_det['drive_msg']}")
-
-    log_b = st.session_state.get("ultimo_log_busca_web")
-    if log_b:
-        if log_b["integrados"] > 0:
-            st.success(
-                f"🌐 **Busca na internet concluída ({log_b['local']}):** "
-                f"**+{log_b['integrados']} dado(s) novo(s) integraram a base!** "
-                f"(Total na base agora: **{log_b['total_base']}** amostras)"
-            )
+    # ------------------------------------------------------------------
+    # ABA 3: PADRONIZAR & ENRIQUECER (4 SUB-ABAS LIMPAS)
+    # ------------------------------------------------------------------
+    with t3_pad:
+        if st.session_state["df_pesquisa"] is None or len(st.session_state["df_pesquisa"]) == 0:
+            st.info("Carregue uma base na aba **📥 1. Carregar Dados** ou busque na aba **🌐 2. Buscar na Web** primeiro.")
         else:
-            st.info(
-                f"🌐 **Busca na internet concluída ({log_b['local']}):** "
-                f"{log_b['encontrados']} imóvel(is) encontrado(s), **0 novos** integrados "
-                f"({log_b['duplicados']} já existia(m) na base)."
-            )
-        mb1, mb2, mb3, mb4 = st.columns(4)
-        mb1.metric("Encontrados na Web", log_b["encontrados"])
-        mb2.metric("Novos Integrados", f"+{log_b['integrados']}")
-        mb3.metric("Já Existiam (Ignorados)", log_b["duplicados"])
-        mb4.metric("Total Atual na Base", log_b["total_base"])
-        if log_b.get("drive_msg"):
-            st.caption(f"☁️ {log_b['drive_msg']}")
-        if log_b.get("fontes"):
-            with st.expander(f"🔗 Fontes consultadas na busca web ({len(log_b['fontes'])} links)", expanded=False):
-                for fw in log_b["fontes"]:
-                    st.markdown(f"- [{fw['titulo']}]({fw['url']})")
+            df_atual = padronizar_para_planilha_mae(st.session_state["df_pesquisa"], cidade_default=cidade_atual, tipologia_default=tip_atual)
+            st.session_state["df_pesquisa"] = df_atual
 
-    # ==================================================================
-    # GESTOR DE SETOR URBANO POR BAIRRO (ESCALA OFICIAL 1–5 + IA)
-    # ==================================================================
-    if st.session_state["df_pesquisa"] is not None:
-        st.divider()
-        incons_setor = detectar_inconsistencias_setor_bairro(st.session_state["df_pesquisa"])
-        exp_setor_open = bool(incons_setor) or bool(st.session_state.get("ultimo_log_setor_bairro"))
-        titulo_setor = (
-            f"🗺️ Setor Urbano por Bairro — ⚠️ {len(incons_setor)} bairro(s) com setores divergentes na base!"
-            if incons_setor
-            else "🗺️ Setor Urbano por Bairro (Escala Oficial 1–5 • 1 setor único por bairro)"
-        )
-        with st.expander(titulo_setor, expanded=exp_setor_open):
-            if incons_setor:
-                st.warning(
-                    "⚠️ **Variação de Setor Urbano detectada dentro do mesmo bairro:** "
-                    + " · ".join(incons_setor)
-                    + ". Clique abaixo para o robô analisar e unificar toda a planilha (inclusive os dados já existentes) pela escala oficial 1–5."
-                )
-            else:
-                st.caption(
-                    "Escala oficial: **5** Alto · **4** Médio-Alto · **3** Médio · **2** Médio-Baixo · **1** Baixo. "
-                    "Bairros já cadastrados aplicam a nota oficial; bairros novos são classificados pela IA com 1 único setor por bairro."
-                )
+            lbl_p_set = f"🗺️ Setor Urbano ({'⚠️ ' + str(len(incons_setor_e3)) if incons_setor_e3 else '✅'})"
+            lbl_p_con = f"🔧 Conservação 1–6 ({'🚨' if diag_cons_e3.get('escala_suspeita_1_4') else ('⚠️' if not diag_cons_e3.get('micro_ok', True) else '✅')})"
+            sp_set, sp_con, sp_kml, sp_det = st.tabs([lbl_p_set, lbl_p_con, "📍 KML IBGE & PGV", "🕵️ Modo Detetive em Lote"])
 
-            cs_b1, cs_b2, cs_b3 = st.columns([1.8, 1.5, 1.3])
-            if cs_b1.button(
-                "🤖 Analisar e Ajustar Setor Urbano em Toda a Planilha (Inclusive Existentes)",
-                type="primary",
-                use_container_width=True,
-                key="e3_btn_padronizar_setor_all",
-            ):
-                with st.spinner("Padronizando Setor Urbano por bairro (Tabela Oficial + IA para bairros novos)..."):
-                    df_aj_s, tab_s_new, res_s_all = padronizar_setor_urbano_por_bairro(
-                        st.session_state["df_pesquisa"],
-                        st.session_state.get("tabela_setor_urbano_df"),
-                        cidade_padrao=cidade_atual,
-                        api_key=api_key,
-                        usar_ia_novos=bool(api_key),
-                        sobrescrever_existentes=True,
-                    )
-                    st.session_state["df_pesquisa"] = df_aj_s
-                    st.session_state["tabela_setor_urbano_df"] = tab_s_new
-                    st.session_state["ultimo_log_setor_bairro"] = res_s_all
-                    if service_drv is not None:
-                        drive_salvar_tabela_setor(service_drv, tab_s_new)
-                        if not st.session_state.get("base_mesclada_cidades") and cidade_atual:
-                            try:
-                                drive_alimentar_planilha_mae(
-                                    service_drv, cidade_atual, tip_atual, df_aj_s,
-                                    origem_tag="Ajuste Setor Urbano", regiao=regiao_atual, bairro=bairro_atual
-                                )
-                            except Exception:
-                                pass
-                st.rerun()
-
-            up_tab_setor = cs_b2.file_uploader(
-                "Importar/Atualizar Excel de Setor Urbano (.xlsx)",
-                type=["xlsx"],
-                key="e3_up_tab_setor",
-                label_visibility="collapsed",
-            )
-            if up_tab_setor is not None and cs_b3.button("📥 Carregar Excel de Setores", use_container_width=True, key="e3_btn_load_tab_setor"):
-                df_imp_set = importar_excel_setor_urbano(up_tab_setor)
-                if len(df_imp_set) > 0:
-                    tab_merged = _mesclar_tabelas_setor(st.session_state.get("tabela_setor_urbano_df"), df_imp_set)
-                    st.session_state["tabela_setor_urbano_df"] = tab_merged
-                    if service_drv is not None:
-                        drive_salvar_tabela_setor(service_drv, tab_merged)
-                    st.success(f"✅ {len(df_imp_set)} bairros importados na tabela oficial de Setor Urbano!")
-                    st.rerun()
+            with sp_set:
+                if incons_setor_e3:
+                    st.warning("⚠️ Bairros com setores divergentes na mesma base: " + " · ".join(incons_setor_e3))
                 else:
-                    st.warning("Não encontrei colunas de Setor e Bairros nesta planilha.")
-
-            log_sb = st.session_state.get("ultimo_log_setor_bairro")
-            if log_sb and log_sb.get("bairros_resumo"):
-                st.success(
-                    f"✅ **Setor Urbano padronizado por bairro:** **{log_sb['ajustados']} linha(s)** ajustada(s) "
-                    f"({log_sb['bairros_tabela']} bairro(s) da tabela oficial · {log_sb['bairros_ia']} classificado(s) pela IA)."
-                )
-                st.dataframe(pd.DataFrame(log_sb["bairros_resumo"]), use_container_width=True, hide_index=True)
-
-            with st.expander("📝 Editar / Ver Tabela Salva de Setor Urbano por Bairro", expanded=False):
-                st.caption("Qualquer alteração aqui fica salva no app (e no Google Drive `AvaliaPro_Bases/Tabela_Setor_Urbano_Bairros.xlsx`).")
-                tab_cur = st.session_state.get("tabela_setor_urbano_df")
-                if tab_cur is None or len(tab_cur) == 0:
-                    tab_cur = obter_tabela_setor_padrao_df()
-                tab_ed = st.data_editor(
-                    tab_cur,
-                    num_rows="dynamic",
-                    use_container_width=True,
-                    key="e3_editor_tabela_setor",
-                )
-                if st.button("💾 Salvar Tabela de Setores e Reaplicar na Base", key="e3_btn_save_tab_setor"):
-                    tab_limpa = _mesclar_tabelas_setor(tab_ed, pd.DataFrame())
-                    st.session_state["tabela_setor_urbano_df"] = tab_limpa
-                    df_reap, tab_limpa, res_reap = padronizar_setor_urbano_por_bairro(
-                        st.session_state["df_pesquisa"],
-                        tab_limpa,
-                        cidade_padrao=cidade_atual,
-                        api_key="",
-                        usar_ia_novos=False,
-                        sobrescrever_existentes=True,
-                    )
-                    st.session_state["df_pesquisa"] = df_reap
-                    st.session_state["ultimo_log_setor_bairro"] = res_reap
-                    if service_drv is not None:
-                        ok_s, msg_s = drive_salvar_tabela_setor(service_drv, tab_limpa)
-                        if ok_s:
-                            st.success(msg_s)
+                    st.caption("Escala oficial 1–5 (1 setor único por bairro). Clique abaixo para unificar toda a planilha.")
+                cs_b1, cs_b2, cs_b3 = st.columns([1.8, 1.4, 1.2])
+                if cs_b1.button("🤖 Padronizar Setor Urbano em Toda a Base", type="primary", use_container_width=True, key="e3_btn_padronizar_setor_all"):
+                    with st.spinner("Padronizando Setor Urbano por bairro..."):
+                        df_aj_s, tab_s_new, res_s_all = padronizar_setor_urbano_por_bairro(
+                            st.session_state["df_pesquisa"], st.session_state.get("tabela_setor_urbano_df"),
+                            cidade_padrao=cidade_atual, api_key=api_key, usar_ia_novos=bool(api_key), sobrescrever_existentes=True,
+                        )
+                        st.session_state["df_pesquisa"] = df_aj_s
+                        st.session_state["tabela_setor_urbano_df"] = tab_s_new
+                        st.session_state["ultimo_log_setor_bairro"] = res_s_all
+                        if service_drv is not None:
+                            drive_salvar_tabela_setor(service_drv, tab_s_new)
                     st.rerun()
+                up_tab_setor = cs_b2.file_uploader("Excel de Setores", type=["xlsx"], key="e3_up_tab_setor", label_visibility="collapsed")
+                if up_tab_setor is not None and cs_b3.button("📥 Importar Setores", use_container_width=True, key="e3_btn_load_tab_setor"):
+                    df_imp_set = importar_excel_setor_urbano(up_tab_setor)
+                    if len(df_imp_set) > 0:
+                        tab_merged = _mesclar_tabelas_setor(st.session_state.get("tabela_setor_urbano_df"), df_imp_set)
+                        st.session_state["tabela_setor_urbano_df"] = tab_merged
+                        if service_drv is not None:
+                            drive_salvar_tabela_setor(service_drv, tab_merged)
+                        st.rerun()
+                log_sb = st.session_state.get("ultimo_log_setor_bairro")
+                if log_sb and log_sb.get("bairros_resumo"):
+                    st.dataframe(pd.DataFrame(log_sb["bairros_resumo"]), use_container_width=True, hide_index=True)
 
-    # ==================================================================
-    # GESTOR DE ESTADO DE CONSERVAÇÃO (ESCALA OFICIAL 1–6 CAIXA + MICRONUMEROSIDADE)
-    # ==================================================================
-    if st.session_state["df_pesquisa"] is not None:
-        diag_cons_e3 = diagnosticar_escala_conservacao(st.session_state["df_pesquisa"])
-        if diag_cons_e3["tem_coluna"]:
-            alerta_cons = (
-                diag_cons_e3["escala_suspeita_1_4"]
-                or (not diag_cons_e3["micro_ok"])
-                or diag_cons_e3["n_vazios"] > 0
-            )
-            exp_cons_open = (
-                diag_cons_e3["escala_suspeita_1_4"]
-                or (not diag_cons_e3["micro_ok"])
-                or bool(st.session_state.get("ultimo_log_conservacao"))
-            )
-            if diag_cons_e3["escala_suspeita_1_4"]:
-                tit_cons = "🔧 Estado de Conservação — 🚨 Escala fora do padrão (1–4) detectada na base!"
-            elif not diag_cons_e3["micro_ok"]:
-                tit_cons = f"🔧 Estado de Conservação — ⚠️ Violação de micronumerosidade ({len(diag_cons_e3['niveis_violados'])} nível(is) isolado(s))!"
-            else:
-                tit_cons = "🔧 Estado de Conservação (Escala Oficial 1–6 CAIXA • Micronumerosidade OK)"
-
-            with st.expander(tit_cons, expanded=exp_cons_open):
-                if diag_cons_e3["escala_suspeita_1_4"]:
+            with sp_con:
+                if diag_cons_e3.get("escala_suspeita_1_4"):
                     st.error(f"🚨 {diag_cons_e3['motivo_escala']}")
-                if not diag_cons_e3["micro_ok"]:
-                    viol_txt_c = " · ".join([f"Nota **{nv}**: apenas **{q}** dado(s)" for nv, q in diag_cons_e3["niveis_violados"]])
-                    st.warning(
-                        f"⚠️ **Micronumerosidade por nível (ABNT NBR 14.653-2, Anexo A, item A.2.1):** "
-                        f"{viol_txt_c} (mínimo normativo para esta base: **{diag_cons_e3['min_nbr']}** dados por nível)."
-                    )
-                if diag_cons_e3["n_vazios"] > 0:
-                    st.info(f"ℹ️ Há **{diag_cons_e3['n_vazios']} amostra(s)** com `Estado de Conservação` vazio.")
-
-                if diag_cons_e3["tabela_freq"]:
+                if not diag_cons_e3.get("micro_ok", True):
+                    viol_txt_c = " · ".join([f"Nota **{nv}**: **{q}** dado(s)" for nv, q in diag_cons_e3["niveis_violados"]])
+                    st.warning(f"⚠️ Micronumerosidade NBR A.2.1: {viol_txt_c} (mínimo: **{diag_cons_e3['min_nbr']}**).")
+                if diag_cons_e3.get("tabela_freq"):
                     st.dataframe(pd.DataFrame(diag_cons_e3["tabela_freq"]), use_container_width=True, hide_index=True)
 
-                st.markdown("**1. Conversão de Escala Antiga (`1` Pequenos Reparos, `2` Regular, `3` Bom, `4` Novo → Padrão CAIXA `1–6`):**")
                 mc1, mc2, mc3, mc4 = st.columns(4)
                 map_c1 = mc1.number_input("1 (Peq. Reparos) →", min_value=1, max_value=6, value=3, step=1, key="e3_map_c1")
                 map_c2 = mc2.number_input("2 (Regular) →", min_value=1, max_value=6, value=4, step=1, key="e3_map_c2")
@@ -7213,107 +7819,130 @@ elif st.session_state["etapa"] == 3:
                 map_c4 = mc4.number_input("4 (Novo) →", min_value=1, max_value=6, value=6, step=1, key="e3_map_c4")
                 mapa_1_4_ui = {1: int(map_c1), 2: int(map_c2), 3: int(map_c3), 4: int(map_c4)}
 
-                c_op_c1, c_op_c2 = st.columns([1.4, 1.4])
-                acao_iso_lbl = c_op_c1.selectbox(
-                    "Se sobrar nível isolado fora da micronumerosidade (ex.: 1 único dado nota 6):",
-                    options=[
-                        "🔄 Reagrupar nível isolado para o nível vizinho (ex.: 6 → 5)",
-                        "✂️ Desabilitar (*) linhas de níveis isolados",
-                        "⏸️ Apenas avisar (não alterar níveis isolados)",
-                    ],
-                    index=0,
+                c_op1, c_op2 = st.columns(2)
+                acao_iso_lbl = c_op1.selectbox(
+                    "Nível isolado abaixo do mínimo NBR (ex.: 1 único dado nota 6):",
+                    ["🔄 Reagrupar para o nível vizinho (ex.: 6 → 5)", "✂️ Desabilitar (*) linhas isoladas", "⏸️ Apenas avisar"],
                     key="e3_acao_iso_conserv",
                 )
                 acao_iso_cod = "reagrupar" if "Reagrupar" in acao_iso_lbl else ("desabilitar" if "Desabilitar" in acao_iso_lbl else "nenhum")
-                reest_all_ia = c_op_c2.checkbox(
-                    "🤖 Recalibrar TODA a base com IA (além das lacunas) para o padrão 1–6 CAIXA",
-                    value=False,
-                    key="e3_chk_reest_cons_all",
-                )
+                reest_all_ia = c_op2.checkbox("🤖 Recalibrar TODA a base com IA para 1–6 CAIXA", value=False, key="e3_chk_reest_cons_all")
 
                 bc1, bc2 = st.columns(2)
-                if bc1.button(
-                    "🔄 Converter 1–4 → 1–6 e Ajustar Micronumerosidade Agora",
-                    type="primary" if diag_cons_e3["escala_suspeita_1_4"] else "secondary",
-                    use_container_width=True,
-                    key="e3_btn_conv_conserv",
-                ):
-                    df_c_out, log_c = estimar_estado_conservacao_base(
-                        st.session_state["df_pesquisa"],
-                        api_key="",
-                        cidade_padrao=cidade_atual,
-                        tipologia_padrao=tip_atual,
-                        usar_ia=False,
-                        converter_1_4_antes=True,
-                        mapa_1_4=mapa_1_4_ui,
-                        tratar_niveis_isolados=acao_iso_cod,
-                        reestimar_todos_com_ia=False,
-                    )
-                    # Se o usuário clicou explícito em Converter mesmo quando já havia alguns 5/6, garante a conversão
-                    if log_c["convertidos"] == 0 and diag_cons_e3["escala_suspeita_1_4"]:
-                        df_c_out, n_cv2 = converter_escala_conservacao_1_4_para_1_6(df_c_out, mapa_conv=mapa_1_4_ui, proteger_origens_1_6=True)
-                        log_c["convertidos"] += n_cv2
+                if bc1.button("🔄 Converter 1–4 → 1–6 e Ajustar Micronumerosidade", type="primary" if diag_cons_e3.get("escala_suspeita_1_4") else "secondary", use_container_width=True, key="e3_btn_conv_conserv"):
+                    df_c_out, log_c = estimar_estado_conservacao_base(st.session_state["df_pesquisa"], api_key="", cidade_padrao=cidade_atual, tipologia_padrao=tip_atual, usar_ia=False, converter_1_4_antes=True, mapa_1_4=mapa_1_4_ui, tratar_niveis_isolados=acao_iso_cod)
                     st.session_state["df_pesquisa"] = df_c_out
                     st.session_state["ultimo_log_conservacao"] = log_c["msg"]
-                    if service_drv is not None and not st.session_state.get("base_mesclada_cidades") and cidade_atual:
-                        try:
-                            drive_alimentar_planilha_mae(
-                                service_drv, cidade_atual, tip_atual, df_c_out,
-                                origem_tag="Ajuste Conservação 1-6", regiao=regiao_atual, bairro=bairro_atual
-                            )
-                        except Exception:
-                            pass
                     st.rerun()
-
-                if bc2.button(
-                    "🤖 Estimar / Padronizar Conservação (1–6 CAIXA) com IA + Mercado",
-                    type="primary" if (not diag_cons_e3["escala_suspeita_1_4"] and alerta_cons) else "secondary",
-                    use_container_width=True,
-                    key="e3_btn_est_conserv_ia",
-                ):
-                    with st.spinner("Padronizando e estimando Estado de Conservação na escala oficial 1–6 CAIXA..."):
-                        df_c_out, log_c = estimar_estado_conservacao_base(
-                            st.session_state["df_pesquisa"],
-                            api_key=api_key,
-                            cidade_padrao=cidade_atual,
-                            tipologia_padrao=tip_atual,
-                            usar_ia=bool(api_key),
-                            converter_1_4_antes=True,
-                            mapa_1_4=mapa_1_4_ui,
-                            tratar_niveis_isolados=acao_iso_cod,
-                            reestimar_todos_com_ia=reest_all_ia,
-                        )
+                if bc2.button("🤖 Estimar / Padronizar Conservação com IA", type="primary" if not diag_cons_e3.get("escala_suspeita_1_4") else "secondary", use_container_width=True, key="e3_btn_est_conserv_ia"):
+                    with st.spinner("Padronizando e estimando Estado de Conservação (1–6 CAIXA)..."):
+                        df_c_out, log_c = estimar_estado_conservacao_base(st.session_state["df_pesquisa"], api_key=api_key, cidade_padrao=cidade_atual, tipologia_padrao=tip_atual, usar_ia=bool(api_key), converter_1_4_antes=True, mapa_1_4=mapa_1_4_ui, tratar_niveis_isolados=acao_iso_cod, reestimar_todos_com_ia=reest_all_ia)
                     st.session_state["df_pesquisa"] = df_c_out
                     st.session_state["ultimo_log_conservacao"] = log_c["msg"]
-                    if service_drv is not None and not st.session_state.get("base_mesclada_cidades") and cidade_atual:
-                        try:
-                            drive_alimentar_planilha_mae(
-                                service_drv, cidade_atual, tip_atual, df_c_out,
-                                origem_tag="Conservação IA 1-6", regiao=regiao_atual, bairro=bairro_atual
-                            )
-                        except Exception:
-                            pass
                     st.rerun()
-
                 if st.session_state.get("ultimo_log_conservacao"):
                     st.success(f"✅ {st.session_state['ultimo_log_conservacao']}")
 
-    # ==================================================================
-    # PRÉVIA EDITÁVEL DA BASE ATUAL
-    # ==================================================================
-    if st.session_state["df_pesquisa"] is not None:
-        st.divider()
-        st.subheader(f"📋 Base Ativa ({len(st.session_state['df_pesquisa'])} amostras) — {st.session_state['origem_pesquisa']}")
-        st.caption(
-            "Você pode editar qualquer célula diretamente abaixo. A última coluna **`Rastreio_Detetive`** mostra exatamente o que foi inferido/estimado pelo robô."
-        )
-        df_editado = st.data_editor(
-            st.session_state["df_pesquisa"],
-            num_rows="dynamic",
+            with sp_kml:
+                auto_geo_kml = st.checkbox("📍 Buscar Latitude e Longitude automaticamente pelo endereço (gratuito — OSM)", value=True, key="wiz_auto_geo_kml")
+                ck1, ck2 = st.columns(2)
+                arq_kml = ck1.file_uploader("KML do IBGE da cidade (.kml)", type=["kml"], key="wiz_kml", help="Preenche automaticamente a Renda Censitária (IBGE) para cada amostra e para o avaliando.")
+                arq_pgv = ck2.file_uploader("Planilha PGV Municipal (.xlsx — opcional)", type=["xlsx"], key="wiz_pgv")
+                cp1, cp2 = st.columns(2)
+                polo_lat = cp1.number_input("Latitude Polo (opcional)", value=-19.932000, format="%.6f", key="wiz_plat")
+                polo_lon = cp2.number_input("Longitude Polo (opcional)", value=-43.938000, format="%.6f", key="wiz_plon")
+                if st.button("⚡ Geocodificar e Cruzar KML / PGV / Polo", type="primary", use_container_width=True):
+                    df_e = df_atual.copy()
+                    setores, bbox_kml, fmt_kml = None, None, ""
+                    if arq_kml:
+                        setores, fmt_kml = carregar_kml_ibge(arq_kml)
+                        bbox_kml = _calcular_bbox_kml(setores)
+                    df_pgv = carregar_pgv_rio(arq_pgv) if arq_pgv else None
+                    prog_geo = st.progress(0.0)
+                    cache_geo, n_geo_rua, n_geo_bai, n_renda_ok = {}, 0, 0, 0
+                    lats_out, lons_out, rendas, pgvs, dists = [], [], [], [], []
+                    for pos_r, (idx_r, row) in enumerate(df_e.iterrows()):
+                        lat = pd.to_numeric(row.get("Latitude"), errors="coerce")
+                        lon = pd.to_numeric(row.get("Longitude"), errors="coerce")
+                        if (pd.isna(lat) or pd.isna(lon)) and auto_geo_kml:
+                            g_lat, g_lon, g_prec = geocodificar_endereco_gratuito(row.get("Endereço", ""), row.get("Bairro", ""), row.get("Cidade", "") or cidade_atual, row.get("UF", ""), bbox_kml=bbox_kml, cache_geo=cache_geo)
+                            if g_lat is not None and g_lon is not None:
+                                lat, lon = g_lat, g_lon
+                                if g_prec in ("Exata/Rua", "Rua"):
+                                    n_geo_rua += 1
+                                else:
+                                    n_geo_bai += 1
+                        lats_out.append(lat); lons_out.append(lon)
+                        if setores and pd.notna(lat) and pd.notna(lon):
+                            s_hit = consultar_ponto_kml(float(lat), float(lon), setores)
+                            if s_hit and s_hit.get("renda_media") is not None:
+                                rendas.append(s_hit["renda_media"]); n_renda_ok += 1
+                            else:
+                                rendas.append(row.get("Renda Censitária (IBGE)"))
+                        else:
+                            rendas.append(row.get("Renda Censitária (IBGE)"))
+                        if df_pgv is not None and str(row.get("Endereço", "")).strip():
+                            p_hit = consultar_pgv(df_pgv, str(row.get("Endereço", "")), str(row.get("Bairro", "")))
+                            pgvs.append(p_hit["valor"] if p_hit else row.get("PGV Prefeitura"))
+                        else:
+                            pgvs.append(row.get("PGV Prefeitura"))
+                        dists.append(distancia_haversine_m(float(lat), float(lon), polo_lat, polo_lon) if (pd.notna(lat) and pd.notna(lon)) else row.get("Distância ao Polo (m)"))
+                        prog_geo.progress((pos_r + 1) / max(1, len(df_e)))
+
+                    df_e["Latitude"] = lats_out; df_e["Longitude"] = lons_out
+                    if setores:
+                        df_e["Renda Censitária (IBGE)"] = rendas
+                    if df_pgv is not None:
+                        df_e["PGV Prefeitura"] = pgvs
+                    df_e["Distância ao Polo (m)"] = dists
+                    renda_av_msg = ""
+                    if setores and (meta.get("endereco") or meta.get("bairro")):
+                        av_lat, av_lon, av_prec = geocodificar_endereco_gratuito(meta.get("endereco", ""), meta.get("bairro", ""), cidade_atual, bbox_kml=bbox_kml, cache_geo=cache_geo)
+                        if av_lat is not None and av_lon is not None:
+                            s_av = consultar_ponto_kml(float(av_lat), float(av_lon), setores)
+                            if s_av and s_av.get("renda_media") is not None:
+                                meta["renda_ibge_kml"] = round(float(s_av["renda_media"]), 2)
+                                renda_av_msg = f"Avaliando ({av_prec}) → Renda IBGE = **{fmt_moeda_ptbr(meta['renda_ibge_kml'])}**"
+                    st.session_state["df_pesquisa"] = padronizar_para_planilha_mae(df_e)
+                    st.session_state["ultimo_log_kml"] = {"n_total": len(df_e), "geo_rua": n_geo_rua, "geo_bai": n_geo_bai, "tem_kml": bool(setores), "n_setores": len(setores) if setores else 0, "renda_ok": n_renda_ok, "renda_av_msg": renda_av_msg}
+                    st.rerun()
+
+                log_kml = st.session_state.get("ultimo_log_kml")
+                if log_kml:
+                    st.success(f"🗺️ **+{log_kml['geo_rua'] + log_kml['geo_bai']} coordenadas** · {log_kml['renda_ok']}/{log_kml['n_total']} rendas IBGE. {log_kml.get('renda_av_msg', '')}")
+
+            with sp_det:
+                st.caption("Investiga lacunas na base inteira cruzando anúncios, Google Maps e padrão regional (sem sobrescrever dados preenchidos).")
+                max_am_web = st.slider("Máximo de amostras para investigar agora:", min_value=5, max_value=50, value=min(15, max(5, len(df_atual))), step=5, key="wiz_max_web")
+                if st.button("🕵️ Rodar Modo Detetive na Base Inteira", type="primary", use_container_width=True):
+                    if not api_key:
+                        st.warning("Configure a Chave API Gemini na barra lateral.")
+                    else:
+                        df_enr, _ = _executar_detetive_com_status(df_atual, max_rows=max_am_web, contexto_titulo="Modo Detetive (Base Completa)")
+                        st.session_state["df_pesquisa"] = df_enr
+                        st.rerun()
+                log_det = st.session_state.get("ultimo_log_detetive")
+                if log_det:
+                    st.success(f"🕵️ {log_det['msg']}")
+
+    # ------------------------------------------------------------------
+    # ABA 4: VER / EDITAR PLANILHA ATIVA
+    # ------------------------------------------------------------------
+    with t3_ver:
+        c_v1, c_v2 = st.columns([2.4, 1.2])
+        c_v1.caption("Edite qualquer célula diretamente. A coluna `Rastreio_Detetive` mostra tudo o que foi inferido ou padronizado pelo robô.")
+        c_v2.download_button(
+            "📥 Baixar Modelo Vazio Estilizado",
+            data=gerar_template_planilha_mae_bytes(),
+            file_name="Planilha_Mae_Padrao_AvaliaPro.xlsx",
+            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             use_container_width=True,
-            key="wiz_editor_base",
         )
-        st.session_state["df_pesquisa"] = df_editado
+        if st.session_state["df_pesquisa"] is not None:
+            df_editado = st.data_editor(st.session_state["df_pesquisa"], num_rows="dynamic", use_container_width=True, key="wiz_editor_base")
+            st.session_state["df_pesquisa"] = df_editado
+        else:
+            st.info("Nenhuma amostra carregada ainda. Vá na aba **📥 1. Carregar Dados** ou **🌐 2. Buscar na Web**.")
 
     st.divider()
     nav1, nav2 = st.columns([1, 1])
@@ -7321,7 +7950,7 @@ elif st.session_state["etapa"] == 3:
         st.session_state["etapa"] = 2
         st.rerun()
     if nav2.button(
-        "Avançar para Escolha das Variáveis ➡️",
+        "Avançar para Variáveis & Modelo ➡️",
         type="primary",
         use_container_width=True,
         disabled=(st.session_state["df_pesquisa"] is None or len(st.session_state["df_pesquisa"]) == 0),
@@ -7331,124 +7960,82 @@ elif st.session_state["etapa"] == 3:
 
 
 # ==============================================================================
-# ETAPA 4 — ESCOLHA DAS VARIÁVEIS E CONFERÊNCIA DO AVALIANDO
+# ETAPA 4 — VARIÁVEIS & SIMULAÇÃO (2 ABAS LIMPAS: AUTO/BUSCA VS MANUAL)
 # ==============================================================================
 elif st.session_state["etapa"] == 4:
     mostrar_stepper(4)
     meta = st.session_state["avaliando_meta"]
     df_base = st.session_state["df_pesquisa"].copy()
 
-    st.header("Etapa 4 — Escolha as Variáveis do Modelo")
+    st.header("Etapa 4 — Escolha das Variáveis & Modelagem")
+    balao_guia(
+        "💡 Dois jeitos simples de modelar",
+        "Na aba <b>🤖 1. Auto-Simulações & Busca de Valor</b> o robô testa dezenas de combinações e busca o melhor modelo <b>dentro da NBR 14.653-2</b> "
+        "mais próximo do mercado ou do valor que você estipular. Na aba <b>🎛️ 2. Seleção Manual</b> você escolhe exatamente as variáveis que quiser.",
+        tipo="dica",
+    )
 
     col_vu = next((c for c in df_base.columns if "VALOR UNIT" in c.upper()), None)
     if not col_vu:
-        st.error("Não encontrei uma coluna de **Valor Unitário** na sua base. Volte na Etapa 3 e verifique o nome da coluna.")
+        st.error("Não encontrei a coluna **Valor Unitário** na base. Volte na Etapa 3 para conferir.")
         if st.button("⬅️ Voltar para Base de Pesquisa"):
             st.session_state["etapa"] = 3
             st.rerun()
     else:
-        # Controle explícito dos dados marcados com '*' (Habilitado = False) na base
         df_trab = df_base.copy()
-        if "Habilitado" in df_trab.columns:
-            hab_mask = _parse_bool_habilitado(df_trab["Habilitado"])
-            n_hab_b = int(hab_mask.sum())
-            n_des_b = int((~hab_mask).sum())
-            if n_des_b > 0:
-                modo_ast_e4 = st.radio(
-                    f"📌 Sua base tem **{n_hab_b} dados habilitados** e **{n_des_b} desabilitados (`*`)**. Como deseja rodar o cálculo?",
-                    [
-                        f"🔒 Respeitar os `*` da base (usar apenas os {n_hab_b} habilitados)",
-                        f"🔓 Liberar todos os {len(df_trab)} dados para o robô testar habilitar/desabilitar",
-                    ],
-                    horizontal=True,
-                    key="wiz_modo_ast_e4",
-                )
-                if "Respeitar" in modo_ast_e4:
-                    df_trab = df_trab[hab_mask].copy()
-
-        # Filtro opcional de bairros
-        col_bairro = next((c for c in df_trab.columns if c.upper() == "BAIRRO"), None)
-        if col_bairro:
-            bairros_disp = sorted(df_trab[col_bairro].dropna().astype(str).unique().tolist())
-            if "wiz_bairros_sel_e4" in st.session_state:
-                st.session_state["wiz_bairros_sel_e4"] = [b for b in st.session_state["wiz_bairros_sel_e4"] if b in bairros_disp]
-            bairros_sel = st.multiselect(
-                "Filtrar Bairros da Pesquisa (deixe vazio para usar todos):",
-                options=bairros_disp,
-                key="wiz_bairros_sel_e4",
-            )
-            if bairros_sel:
-                df_trab = df_trab[df_trab[col_bairro].astype(str).isin(bairros_sel)].copy()
-
-        # ==============================================================
-        # MODO DO SETOR URBANO: POR BAIRRO (SALVOS) VS. POR CIDADE
-        # ==============================================================
-        col_setor_e4 = next((c for c in df_trab.columns if "SETOR" in c.upper() and "CD_SETOR" not in c.upper()), None)
-        cidades_na_base = []
-        if "Cidade" in df_trab.columns:
-            cidades_na_base = sorted({
-                str(x).strip() for x in df_trab["Cidade"].dropna().tolist()
-                if str(x).strip() and str(x).strip().lower() not in ("nan", "none")
-            })
-        cid_av_str = str(meta.get("cidade") or "").strip()
-        if cid_av_str and all(_norm_cidade_setor(c) != _norm_cidade_setor(cid_av_str) for c in cidades_na_base):
-            cidades_na_base.append(cid_av_str)
-
-        if col_setor_e4 or len(cidades_na_base) >= 2:
-            if col_setor_e4 is None:
-                col_setor_e4 = "Setor Urbano"
-                df_trab[col_setor_e4] = np.nan
-
-            st.markdown("##### 🗺️ Configuração da Variável `Setor Urbano`")
-            opcoes_modo_setor = [
-                "🏘️ Por Bairro (usar índices 1–5 já salvos por bairro)",
-                "🏙️ Por Cidade (cidades pequenas / bases mescladas — ex.: Santana do Paraíso = 1, Ipatinga = 2)",
-            ]
-            idx_def_setor = 1 if (st.session_state.get("modo_setor_urbano") == "Por Cidade" or (len(cidades_na_base) >= 2 and st.session_state.get("base_mesclada_cidades"))) else 0
-            esc_modo_setor = st.radio(
-                "Como deseja classificar o `Setor Urbano` neste cálculo?",
-                options=opcoes_modo_setor,
-                index=idx_def_setor,
-                horizontal=True,
-                key="wiz_radio_modo_setor",
-            )
-            if "Por Cidade" in esc_modo_setor:
-                st.session_state["modo_setor_urbano"] = "Por Cidade"
-                if len(cidades_na_base) == 0:
-                    cidades_na_base = [cid_av_str or "Cidade Principal"]
-                st.caption("Defina o índice numérico de `Setor Urbano` para cada cidade presente na amostra (ex.: Santana do Paraíso = 1, Ipatinga = 2):")
-                mapa_atual_c = dict(st.session_state.get("mapa_setor_cidades") or {})
-                cols_cid_ui = st.columns(min(4, max(1, len(cidades_na_base))))
-                novo_mapa_c = {}
-                for i_c, cid_nm in enumerate(cidades_na_base):
-                    def_val_c = float(mapa_atual_c.get(cid_nm, float(i_c + 1)))
-                    novo_mapa_c[cid_nm] = cols_cid_ui[i_c % len(cols_cid_ui)].number_input(
-                        f"Índice: {cid_nm}",
-                        min_value=1.0,
-                        max_value=20.0,
-                        value=def_val_c,
-                        step=1.0,
-                        key=f"wiz_setor_cid_{_norm_cidade_setor(cid_nm)}",
+        # Filtros compactos de amostra
+        with st.expander("⚙️ Filtros da Amostra (Dados `*`, Bairros e Modo do Setor Urbano)", expanded=bool(st.session_state.get("base_mesclada_cidades"))):
+            if "Habilitado" in df_trab.columns:
+                hab_mask = _parse_bool_habilitado(df_trab["Habilitado"])
+                n_hab_b, n_des_b = int(hab_mask.sum()), int((~hab_mask).sum())
+                if n_des_b > 0:
+                    modo_ast_e4 = st.radio(
+                        f"Sua base tem **{n_hab_b} habilitados** e **{n_des_b} desabilitados (`*`)**:",
+                        [f"🔒 Respeitar os `*` (usar só os {n_hab_b} habilitados)", f"🔓 Liberar todos os {len(df_trab)} dados para o robô testar"],
+                        horizontal=True,
+                        key="wiz_modo_ast_e4",
                     )
-                st.session_state["mapa_setor_cidades"] = novo_mapa_c
-                mapa_norm_c = {_norm_cidade_setor(k): float(v) for k, v in novo_mapa_c.items()}
-                if "Cidade" in df_trab.columns:
-                    df_trab[col_setor_e4] = df_trab["Cidade"].apply(
-                        lambda x: mapa_norm_c.get(_norm_cidade_setor(x), np.nan)
-                    )
-                if len(cidades_na_base) < 2:
-                    st.info("ℹ️ Como só há 1 cidade na amostra atual, o índice por cidade será constante (não entrará como variável na regressão). Para comparar 2 cidades, mescle as bases na Etapa 3.")
-            else:
-                st.session_state["modo_setor_urbano"] = "Por Bairro"
-                incons_e4 = detectar_inconsistencias_setor_bairro(df_trab)
-                if incons_e4:
-                    st.warning(
-                        "⚠️ Ainda há bairros com mais de um Setor Urbano nesta base: "
-                        + " · ".join(incons_e4)
-                        + ". Volte na Etapa 3 e clique em **Analisar e Ajustar Setor Urbano em Toda a Planilha**."
-                    )
+                    if "Respeitar" in modo_ast_e4:
+                        df_trab = df_trab[hab_mask].copy()
 
-        # Colunas numéricas candidatas
+            col_bairro = next((c for c in df_trab.columns if c.upper() == "BAIRRO"), None)
+            if col_bairro:
+                bairros_disp = sorted(df_trab[col_bairro].dropna().astype(str).unique().tolist())
+                if "wiz_bairros_sel_e4" in st.session_state:
+                    st.session_state["wiz_bairros_sel_e4"] = [b for b in st.session_state["wiz_bairros_sel_e4"] if b in bairros_disp]
+                bairros_sel = st.multiselect("Filtrar Bairros (vazio = todos):", options=bairros_disp, key="wiz_bairros_sel_e4")
+                if bairros_sel:
+                    df_trab = df_trab[df_trab[col_bairro].astype(str).isin(bairros_sel)].copy()
+
+            col_setor_e4 = next((c for c in df_trab.columns if "SETOR" in c.upper() and "CD_SETOR" not in c.upper()), None)
+            cidades_na_base = sorted({str(x).strip() for x in df_trab["Cidade"].dropna().tolist() if str(x).strip() and str(x).strip().lower() not in ("nan", "none")}) if "Cidade" in df_trab.columns else []
+            cid_av_str = str(meta.get("cidade") or "").strip()
+            if cid_av_str and all(_norm_cidade_setor(c) != _norm_cidade_setor(cid_av_str) for c in cidades_na_base):
+                cidades_na_base.append(cid_av_str)
+
+            if col_setor_e4 or len(cidades_na_base) >= 2:
+                if col_setor_e4 is None:
+                    col_setor_e4 = "Setor Urbano"
+                    df_trab[col_setor_e4] = np.nan
+                opcoes_modo_setor = ["🏘️ Por Bairro (índices 1–5)", "🏙️ Por Cidade (bases mescladas — ex.: Cidade A = 1, Cidade B = 2)"]
+                idx_def_setor = 1 if (st.session_state.get("modo_setor_urbano") == "Por Cidade" or (len(cidades_na_base) >= 2 and st.session_state.get("base_mesclada_cidades"))) else 0
+                esc_modo_setor = st.radio("Modo do `Setor Urbano`:", options=opcoes_modo_setor, index=idx_def_setor, horizontal=True, key="wiz_radio_modo_setor")
+                if "Por Cidade" in esc_modo_setor:
+                    st.session_state["modo_setor_urbano"] = "Por Cidade"
+                    if not cidades_na_base:
+                        cidades_na_base = [cid_av_str or "Cidade Principal"]
+                    mapa_atual_c = dict(st.session_state.get("mapa_setor_cidades") or {})
+                    cols_cid_ui = st.columns(min(4, max(1, len(cidades_na_base))))
+                    novo_mapa_c = {}
+                    for i_c, cid_nm in enumerate(cidades_na_base):
+                        novo_mapa_c[cid_nm] = cols_cid_ui[i_c % len(cols_cid_ui)].number_input(f"Índice: {cid_nm}", min_value=1.0, max_value=20.0, value=float(mapa_atual_c.get(cid_nm, float(i_c + 1))), step=1.0, key=f"wiz_setor_cid_{_norm_cidade_setor(cid_nm)}")
+                    st.session_state["mapa_setor_cidades"] = novo_mapa_c
+                    mapa_norm_c = {_norm_cidade_setor(k): float(v) for k, v in novo_mapa_c.items()}
+                    if "Cidade" in df_trab.columns:
+                        df_trab[col_setor_e4] = df_trab["Cidade"].apply(lambda x: mapa_norm_c.get(_norm_cidade_setor(x), np.nan))
+                else:
+                    st.session_state["modo_setor_urbano"] = "Por Bairro"
+
         vars_candidatas = []
         for c in df_trab.columns:
             if any(k in c.upper() for k in IGNORA_COLUNAS_VAR):
@@ -7460,29 +8047,21 @@ elif st.session_state["etapa"] == 4:
         df_trab[col_vu] = _normalizar_num_ptbr(df_trab[col_vu])
 
         if len(vars_candidatas) == 0:
-            st.error(
-                f"🚫 **Nenhuma variável independente numérica válida foi encontrada na base filtrada ({len(df_trab)} linha(s) ativa(s)).**  \n"
-                "Para entrar no modelo, uma variável precisa ter pelo menos **3 dados numéricos preenchidos** e **2 valores diferentes**."
-            )
-            st.info(
-                "🔎 **O que costuma causar isso:**  \n"
-                "• Filtro de bairro acima deixou menos de 3 imóveis ativos (limpe o filtro de bairros);  \n"
-                "• A opção **Respeitar os `*`** deixou menos de 3 dados habilitados (mude para **Liberar todos os dados**);  \n"
-                "• As colunas numéricas (Área, Padrão, Conservação, Setor, etc.) ainda estão vazias ou com um único valor igual em todas as linhas."
-            )
-            if st.button("⬅️ Voltar para Base de Pesquisa (Etapa 3)", type="primary", key="e4_back_no_vars"):
+            st.error(f"🚫 Nenhuma variável independente numérica válida encontrada ({len(df_trab)} linha(s) ativa(s)). Limpe o filtro de bairros ou libere os dados `*`.")
+            if st.button("⬅️ Voltar para Base de Pesquisa", type="primary"):
                 st.session_state["etapa"] = 3
                 st.rerun()
             st.stop()
 
-        # ==============================================================
-        # AUTO-SIMULAÇÕES + 🎯 BUSCA DE VALOR (MERCADO OU VALOR ESTIPULADO)
-        # ==============================================================
+        diag_cons_e4 = diagnosticar_escala_conservacao(df_trab)
+        if diag_cons_e4["escala_suspeita_1_4"]:
+            st.error(f"🚨 **Estado de Conservação fora do padrão 1–6 CAIXA:** {diag_cons_e4['motivo_escala']} Ajuste na Etapa 3 → aba `🛠️ Padronizar`.")
+
+        # Referência de mercado para Busca de Valor
         area_av_e4 = float(meta.get("area_principal") or 100.0)
         ref_local_e4 = estimar_referencia_local_amostra(df_trab, meta, st.session_state.get("av_valores_vars"), col_vu)
         mkt_web_e4 = st.session_state.get("mercado_regional_res")
         tem_web_e4 = bool(mkt_web_e4 and mkt_web_e4.get("sucesso") and float(mkt_web_e4.get("vu_medio") or 0) > 0)
-
         if tem_web_e4:
             vu_mkt_e4 = float(mkt_web_e4["vu_medio"])
             v_tot_mkt_e4 = float(mkt_web_e4.get("valor_total_medio") or (vu_mkt_e4 * area_av_e4))
@@ -7492,275 +8071,139 @@ elif st.session_state["etapa"] == 4:
             v_tot_mkt_e4 = float(ref_local_e4.get("valor_total_medio") or (vu_mkt_e4 * area_av_e4))
             fonte_mkt_e4 = ref_local_e4["fonte"]
         else:
-            vu_mkt_e4 = 0.0
-            v_tot_mkt_e4 = 0.0
-            fonte_mkt_e4 = "Sem referência"
+            vu_mkt_e4, v_tot_mkt_e4, fonte_mkt_e4 = 0.0, 0.0, "Sem referência"
 
-        with st.expander("🤖 Auto-Simulações Inteligentes & 🎯 Busca de Valor (ABNT NBR 14.653-2)", expanded=True):
-            st.caption(
-                "O robô seleciona e testa automaticamente combinações das variáveis disponíveis, transformações SisReN e dados habilitados/desabilitados "
-                "para encontrar o melhor modelo **dentro das normas ABNT NBR 14.653-2** (evitando oscilações bruscas de valor) mais próximo do valor de mercado ou do valor que você estipular."
-            )
+        # Objetivo da Busca de Valor (compartilhado entre Auto e Manual para evitar oscilações!)
+        opcoes_busca = [
+            "🏘️ Buscar Valor de Mercado (Web + Base Local)",
+            "🎯 Buscar Valor Estipulado por Mim",
+            "📊 Apenas Melhor Ajuste Estatístico (R² / Grau III)",
+        ]
+        idx_bv_def = 0 if st.session_state.get("modo_busca_valor") == "mercado" else (1 if st.session_state.get("modo_busca_valor") == "estipulado" else 2)
+        esc_busca = st.radio(
+            "🎯 Objetivo da Busca de Valor (sempre respeitando a ABNT NBR 14.653-2):",
+            options=opcoes_busca,
+            index=idx_bv_def,
+            horizontal=True,
+            key="wiz_radio_busca_valor",
+            help="Ancora a seleção de transformações e modelos dentro da NBR para evitar oscilações bruscas de valor.",
+        )
 
-            # --- Painel de Escolha do Alvo da Busca de Valor ---
-            opcoes_busca = [
-                "🏘️ Buscar Valor de Mercado (Pesquisa Web + Base Local)",
-                "🎯 Buscar Valor Estipulado por Mim",
-                "📊 Apenas Melhor Ajuste Estatístico (R² / Grau III)",
-            ]
-            idx_bv_def = 0 if st.session_state.get("modo_busca_valor") == "mercado" else (1 if st.session_state.get("modo_busca_valor") == "estipulado" else 2)
-            esc_busca = st.radio(
-                "🎯 Objetivo da Busca de Valor:",
-                options=opcoes_busca,
-                index=idx_bv_def,
-                horizontal=True,
-                key="wiz_radio_busca_valor",
-            )
-
-            vu_alvo_efetivo = None
-            v_tot_alvo_efetivo = 0.0
-            modo_busca_ativo = False
-            rotulo_alvo = ""
-
-            if "Valor de Mercado" in esc_busca:
-                st.session_state["modo_busca_valor"] = "mercado"
-                modo_busca_ativo = True
-                vu_alvo_efetivo = vu_mkt_e4 if vu_mkt_e4 > 0 else None
-                v_tot_alvo_efetivo = v_tot_mkt_e4
-                rotulo_alvo = fonte_mkt_e4
-
-                cm1, cm2 = st.columns([2.3, 1.3])
-                if v_tot_mkt_e4 > 0:
-                    cm1.info(
-                        f"📌 **Valor de Mercado de Referência ({fonte_mkt_e4}):** "
-                        f"**{fmt_moeda_ptbr(v_tot_mkt_e4)}** ({fmt_moeda_ptbr(vu_mkt_e4)}/m² para {area_av_e4:.2f} m²)"
-                    )
+        vu_alvo_efetivo, v_tot_alvo_efetivo, modo_busca_ativo = None, 0.0, False
+        if "Valor de Mercado" in esc_busca:
+            st.session_state["modo_busca_valor"] = "mercado"
+            modo_busca_ativo = True
+            vu_alvo_efetivo = vu_mkt_e4 if vu_mkt_e4 > 0 else None
+            v_tot_alvo_efetivo = v_tot_mkt_e4
+            cm1, cm2 = st.columns([2.4, 1.2])
+            if v_tot_mkt_e4 > 0:
+                cm1.info(f"📌 **Referência de Mercado ({fonte_mkt_e4}):** **{fmt_moeda_ptbr(v_tot_mkt_e4)}** ({fmt_moeda_ptbr(vu_mkt_e4)}/m²)")
+            if cm2.button("🔄 Atualizar Mercado Web" if tem_web_e4 else "🌐 Consultar Mercado Web", use_container_width=True, key="e4_btn_consultar_mkt_web"):
+                if not api_key:
+                    st.warning("Configure a Chave API Gemini na barra lateral.")
                 else:
-                    cm1.warning("Ainda sem referência de mercado calculada — clique ao lado para consultar a web.")
-
-                lbl_btn_web_e4 = "🔄 Atualizar Mercado Web" if tem_web_e4 else "🌐 Consultar Mercado Regional (Web)"
-                if cm2.button(lbl_btn_web_e4, use_container_width=True, key="e4_btn_consultar_mkt_web"):
-                    if not api_key:
-                        st.warning("Informe sua Chave API Gemini na barra lateral (ou conecte o Drive da empresa) para consultar imóveis assemelhados na web.")
-                    elif not str(meta.get("cidade") or "").strip():
-                        st.warning("Informe a **Cidade** na Etapa 2 para consultar o mercado regional na web.")
-                    else:
-                        with st.status("🌐 Consultando imóveis assemelhados na região para definir o Valor de Mercado...", expanded=False) as st_m4:
-                            try:
-                                res_m4 = estimar_valor_mercado_regional_web(
-                                    api_key=api_key,
-                                    meta=meta,
-                                    av_valores=st.session_state.get("av_valores_vars"),
-                                )
-                                st.session_state["mercado_regional_res"] = res_m4
-                                st.session_state["mercado_regional_chave"] = (
-                                    f"{meta.get('cidade')}|{meta.get('bairro')}|{meta.get('tipologia')}|{round(area_av_e4, 1)}"
-                                )
-                                st_m4.update(label="✅ Valor de mercado regional atualizado!", state="complete", expanded=False)
-                                st.rerun()
-                            except Exception as exc_m4:
-                                st_m4.update(label=f"⚠️ Falha na consulta web ({exc_m4}) — mantendo referência local.", state="error", expanded=True)
-
-            elif "Estipulado" in esc_busca:
-                st.session_state["modo_busca_valor"] = "estipulado"
-                modo_busca_ativo = True
-                rotulo_alvo = "Valor Estipulado"
-
-                ce1, ce2 = st.columns([1.8, 1.8])
-                val_est_init = st.session_state.get("valor_estipulado_txt", "")
-                if not val_est_init:
-                    sug_est_tot = float(meta.get("valor_compra_venda") or 0.0) or v_tot_mkt_e4
-                    if sug_est_tot > 0:
-                        val_est_init = fmt_moeda_ptbr(sug_est_tot).replace("R$ ", "")
-                val_est_txt = ce1.text_input(
-                    "💰 Valor Total que o robô deve buscar (R$):",
-                    value=val_est_init,
-                    placeholder="Ex.: 480.000,00",
-                    key="e4_input_val_estipulado",
-                )
-                st.session_state["valor_estipulado_txt"] = val_est_txt
-                v_est_num, est_ok = parse_moeda_ptbr(val_est_txt)
-                st.session_state["valor_estipulado_num"] = v_est_num
-                if est_ok and v_est_num > 0 and area_av_e4 > 0:
-                    vu_alvo_efetivo = round(v_est_num / area_av_e4, 2)
-                    v_tot_alvo_efetivo = v_est_num
-                    ce2.info(
-                        f"🎯 **Alvo definido:** **{fmt_moeda_ptbr(v_est_num)}**  \n"
-                        f"Equivalente unitário: **{fmt_moeda_ptbr(vu_alvo_efetivo)}/m²** ({area_av_e4:.2f} m²)"
-                    )
-                else:
-                    ce2.warning("Digite um valor total válido (ex.: `480.000,00`). Enquanto vazio, usa a referência local.")
-                    vu_alvo_efetivo = vu_mkt_e4 if vu_mkt_e4 > 0 else None
-                    v_tot_alvo_efetivo = v_tot_mkt_e4
+                    with st.spinner("Consultando imóveis assemelhados na região..."):
+                        res_m4 = estimar_valor_mercado_regional_web(api_key=api_key, meta=meta, av_valores=st.session_state.get("av_valores_vars"))
+                        st.session_state["mercado_regional_res"] = res_m4
+                        st.session_state["mercado_regional_chave"] = f"{meta.get('cidade')}|{meta.get('bairro')}|{meta.get('tipologia')}|{round(area_av_e4, 1)}"
+                    st.rerun()
+        elif "Estipulado" in esc_busca:
+            st.session_state["modo_busca_valor"] = "estipulado"
+            modo_busca_ativo = True
+            ce1, ce2 = st.columns([1.8, 1.8])
+            val_est_init = st.session_state.get("valor_estipulado_txt", "")
+            if not val_est_init:
+                sug_est_tot = float(meta.get("valor_compra_venda") or 0.0) or v_tot_mkt_e4
+                if sug_est_tot > 0:
+                    val_est_init = fmt_moeda_ptbr(sug_est_tot).replace("R$ ", "")
+            val_est_txt = ce1.text_input("💰 Valor Total Alvo (R$):", value=val_est_init, placeholder="Ex.: 480.000,00", key="e4_input_val_estipulado", help="O robô busca o modelo NBR mais próximo deste valor; se não conseguir dentro da norma, avisa que faltam dados.")
+            st.session_state["valor_estipulado_txt"] = val_est_txt
+            v_est_num, est_ok = parse_moeda_ptbr(val_est_txt)
+            st.session_state["valor_estipulado_num"] = v_est_num
+            if est_ok and v_est_num > 0 and area_av_e4 > 0:
+                vu_alvo_efetivo = round(v_est_num / area_av_e4, 2)
+                v_tot_alvo_efetivo = v_est_num
+                ce2.info(f"🎯 **Alvo:** **{fmt_moeda_ptbr(v_est_num)}** ({fmt_moeda_ptbr(vu_alvo_efetivo)}/m²)")
             else:
-                st.session_state["modo_busca_valor"] = "estatistico"
-                modo_busca_ativo = False
                 vu_alvo_efetivo = vu_mkt_e4 if vu_mkt_e4 > 0 else None
                 v_tot_alvo_efetivo = v_tot_mkt_e4
-                rotulo_alvo = "Referência Anti-Oscilação"
+        else:
+            st.session_state["modo_busca_valor"] = "estatistico"
+            modo_busca_ativo = False
+            vu_alvo_efetivo = vu_mkt_e4 if vu_mkt_e4 > 0 else None
+            v_tot_alvo_efetivo = v_tot_mkt_e4
 
-            # --- Controles da Auto-Simulação ---
+        # 2 ABAS LIMPAS: AUTO-SIMULAÇÕES VS SELEÇÃO MANUAL
+        t4_auto, t4_man = st.tabs([
+            "🤖 1. Auto-Simulações & Busca de Valor (Recomendado)",
+            "🎛️ 2. Seleção Manual de Variáveis",
+        ])
+
+        with t4_auto:
             oa1, oa2, oa3, oa4 = st.columns([1.8, 1.3, 0.9, 0.9])
             if "wiz_auto_obrig" in st.session_state:
                 st.session_state["wiz_auto_obrig"] = [v for v in st.session_state["wiz_auto_obrig"] if v in vars_candidatas]
-            vars_obrig_sel = oa1.multiselect(
-                "Variáveis obrigatórias (opcional):",
-                options=vars_candidatas,
-                key="wiz_auto_obrig",
-                help="Se quiser forçar que alguma variável (ex.: Área Total) entre em todas as simulações.",
-            )
-            meta_sig_lbl = oa2.selectbox(
-                "Meta de Significância NBR:",
-                options=["Grau III (≤ 9,9%)", "Grau II (≤ 20%)", "Grau I (≤ 29,9%)"],
-                index=0,
-                key="wiz_meta_sig_nbr",
-                help="Modelos com significância > 29,9% (fora da NBR 14.653-2) são automaticamente rejeitados.",
-            )
+            vars_obrig_sel = oa1.multiselect("Variáveis obrigatórias (opcional):", options=vars_candidatas, key="wiz_auto_obrig", help="Força essas variáveis em todas as simulações.")
+            meta_sig_lbl = oa2.selectbox("Meta Significância NBR:", ["Grau III (≤ 9,9%)", "Grau II (≤ 20%)", "Grau I (≤ 29,9%)"], index=0, key="wiz_meta_sig_nbr", help="Modelos >29,9% ou com violação de micronumerosidade por nível são rejeitados.")
             sig_limite_sel = 9.9 if "9,9%" in meta_sig_lbl else (20.0 if "20%" in meta_sig_lbl else 29.9)
 
             max_lim_vars = min(7, max(1, len(vars_candidatas)))
-            val_min_def = max(1, min(2, max_lim_vars))
             if "wiz_auto_minv" in st.session_state:
                 st.session_state["wiz_auto_minv"] = max(1, min(int(st.session_state["wiz_auto_minv"]), max_lim_vars))
-            min_v_auto = oa3.number_input(
-                "Mín. vars",
-                min_value=1,
-                max_value=max_lim_vars,
-                value=val_min_def,
-                step=1,
-                key="wiz_auto_minv",
-            )
-
+            min_v_auto = oa3.number_input("Mín. vars", min_value=1, max_value=max_lim_vars, value=max(1, min(2, max_lim_vars)), step=1, key="wiz_auto_minv")
             min_para_max = int(min_v_auto)
-            val_max_def = max(min_para_max, min(5, max_lim_vars))
             if "wiz_auto_maxv" in st.session_state:
                 st.session_state["wiz_auto_maxv"] = max(min_para_max, min(int(st.session_state["wiz_auto_maxv"]), max_lim_vars))
-            max_v_auto = oa4.number_input(
-                "Máx. vars",
-                min_value=min_para_max,
-                max_value=max_lim_vars,
-                value=val_max_def,
-                step=1,
-                key="wiz_auto_maxv",
-            )
+            max_v_auto = oa4.number_input("Máx. vars", min_value=min_para_max, max_value=max_lim_vars, value=max(min_para_max, min(5, max_lim_vars)), step=1, key="wiz_auto_maxv")
 
             eh_casa_av = str(meta.get("tipologia", "")).strip().lower() == "casa"
             ob1, ob2, ob3, ob4 = st.columns([1.3, 1.2, 1.0, 0.9])
-            exigir_terreno_auto = ob1.checkbox(
-                "🏡 Exigir variável de terreno (Área Terreno OU Relação T/C)",
-                value=eh_casa_av,
-                key="wiz_auto_terreno",
-                help="Para Casas (padrão CAIXA), garante que todas as simulações incluam Área Terreno ou Relação Terreno/Construção.",
-            )
-            desab_dados_auto = ob2.checkbox(
-                "🎯 Habilitar/desabilitar dados via DFBETA/Resíduo (p/ enquadrar na NBR)",
-                value=True,
-                key="wiz_auto_out",
-            )
-            max_desab_auto = ob3.slider(
-                "Máx. dados p/ desabilitar:",
-                min_value=1,
-                max_value=20,
-                value=min(14, max(4, int(len(df_trab) * 0.30))),
-                step=1,
-                disabled=(not desab_dados_auto),
-                key="wiz_max_desab_auto",
-            )
-            tol_alvo_pct = ob4.selectbox(
-                "Tolerância alerta:",
-                options=[10, 15, 20],
-                index=1,
-                format_func=lambda x: f"±{x}%",
-                key="wiz_tol_alvo_pct",
-                help="Se o melhor modelo dentro da NBR ficar mais distante que esta tolerância frente ao alvo, o robô emite alerta pedindo novos dados.",
-            )
+            exigir_terreno_auto = ob1.checkbox("🏡 Exigir terreno (Casas CAIXA)", value=eh_casa_av, key="wiz_auto_terreno", help="Mantém Área Terreno ou Relação Terreno/Construção em todas as simulações.")
+            desab_dados_auto = ob2.checkbox("🎯 Poda inteligente (DFBETA/Micro)", value=True, key="wiz_auto_out", help="Habilita/desabilita dados influentes ou isolados para enquadrar na NBR 14.653-2.")
+            max_desab_auto = ob3.slider("Máx. dados desab.:", min_value=1, max_value=20, value=min(14, max(4, int(len(df_trab) * 0.30))), step=1, disabled=(not desab_dados_auto), key="wiz_max_desab_auto")
+            tol_alvo_pct = ob4.selectbox("Tolerância alerta:", options=[10, 15, 20], index=1, format_func=lambda x: f"±{x}%", key="wiz_tol_alvo_pct", help="Emite alerta pedindo novos dados se o melhor modelo NBR ficar fora dessa tolerância do alvo.")
 
             lbl_btn_auto = (
                 f"✨ Rodar Auto-Simulações + Busca de Valor ({fmt_moeda_ptbr(v_tot_alvo_efetivo)})"
                 if (modo_busca_ativo and v_tot_alvo_efetivo > 0)
-                else "✨ Rodar Auto-Simulações Inteligentes (Somente Modelos Enquadrados na NBR)"
+                else "✨ Rodar Auto-Simulações Inteligentes (Somente Modelos NBR)"
             )
             if st.button(lbl_btn_auto, type="primary", use_container_width=True, key="e4_btn_rodar_auto_sim"):
                 prog_opt = st.progress(0.0)
-                with st.status("🤖 Rodando Auto-Simulações + Busca de Valor dentro da ABNT NBR 14.653-2...", expanded=True) as st_opt:
-                    if (
-                        st.session_state.get("modo_busca_valor") == "mercado"
-                        and not tem_web_e4
-                        and bool(api_key)
-                        and bool(str(meta.get("cidade") or "").strip())
-                    ):
-                        st.write("🌐 Consultando imóveis assemelhados na região para calibrar o Valor de Mercado antes das simulações...")
+                with st.status("🤖 Simulando combinações de variáveis, transformações e dados dentro da ABNT NBR 14.653-2...", expanded=True) as st_opt:
+                    if st.session_state.get("modo_busca_valor") == "mercado" and not tem_web_e4 and bool(api_key) and bool(str(meta.get("cidade") or "").strip()):
                         try:
-                            res_m_auto = estimar_valor_mercado_regional_web(
-                                api_key=api_key,
-                                meta=meta,
-                                av_valores=st.session_state.get("av_valores_vars"),
-                            )
+                            res_m_auto = estimar_valor_mercado_regional_web(api_key=api_key, meta=meta, av_valores=st.session_state.get("av_valores_vars"))
                             if res_m_auto and res_m_auto.get("sucesso") and float(res_m_auto.get("vu_medio") or 0) > 0:
                                 st.session_state["mercado_regional_res"] = res_m_auto
-                                st.session_state["mercado_regional_chave"] = (
-                                    f"{meta.get('cidade')}|{meta.get('bairro')}|{meta.get('tipologia')}|{round(area_av_e4, 1)}"
-                                )
+                                st.session_state["mercado_regional_chave"] = f"{meta.get('cidade')}|{meta.get('bairro')}|{meta.get('tipologia')}|{round(area_av_e4, 1)}"
                                 vu_alvo_efetivo = float(res_m_auto["vu_medio"])
                                 v_tot_alvo_efetivo = float(res_m_auto.get("valor_total_medio") or (vu_alvo_efetivo * area_av_e4))
-                                st.write(f"📌 Valor de Mercado apurado na web: **{fmt_moeda_ptbr(v_tot_alvo_efetivo)}** ({fmt_moeda_ptbr(vu_alvo_efetivo)}/m²).")
                         except Exception:
-                            st.write("ℹ️ Usando referência de mercado local da própria base.")
-
-                    st.write(
-                        f"📊 Testando combinações de {int(min_v_auto)} a {int(max_v_auto)} variáveis dentre **{len(vars_candidatas)} disponíveis** "
-                        + (f"buscando proximidade a **{fmt_moeda_ptbr(v_tot_alvo_efetivo)}** ({fmt_moeda_ptbr(vu_alvo_efetivo)}/m²) " if (modo_busca_ativo and vu_alvo_efetivo) else "")
-                        + "respeitando rigorosamente a ABNT NBR 14.653-2 (Sig. ≤ 9,9% priorizado, nunca > 29,9% e FIV < 10)..."
-                    )
+                            pass
                     top_mods, diag_opt = otimizar_modelos_nbr(
-                        df_trab=df_trab,
-                        vars_candidatas=vars_candidatas,
-                        col_y=col_vu,
-                        dados_ia=st.session_state["dados_rascunho_ia"],
-                        meta=meta,
-                        modo_sw=st.session_state["modo_software"],
-                        vars_obrigatorias=vars_obrig_sel,
-                        min_vars=int(min_v_auto),
-                        max_vars=int(max_v_auto),
-                        permitir_desabilitar_dados=desab_dados_auto,
-                        max_dados_desab=int(max_desab_auto),
-                        sig_limite=sig_limite_sel,
-                        exigir_var_terreno=exigir_terreno_auto,
-                        vu_ref_mercado=vu_alvo_efetivo,
-                        modo_busca_valor=modo_busca_ativo,
+                        df_trab=df_trab, vars_candidatas=vars_candidatas, col_y=col_vu,
+                        dados_ia=st.session_state["dados_rascunho_ia"], meta=meta, modo_sw=st.session_state["modo_software"],
+                        vars_obrigatorias=vars_obrig_sel, min_vars=int(min_v_auto), max_vars=int(max_v_auto),
+                        permitir_desabilitar_dados=desab_dados_auto, max_dados_desab=int(max_desab_auto),
+                        sig_limite=sig_limite_sel, exigir_var_terreno=exigir_terreno_auto,
+                        vu_ref_mercado=vu_alvo_efetivo, modo_busca_valor=modo_busca_ativo,
                         tolerancia_alvo_pct=float(tol_alvo_pct),
                         callback_progresso=lambda p: prog_opt.progress(min(1.0, p)),
                     )
                     st.session_state["sugestoes_modelos_nbr"] = top_mods
                     st.session_state["diag_otimizacao_nbr"] = diag_opt
                     st.session_state["total_combos_testadas"] = diag_opt.get("total_testadas", 0)
-                    if top_mods and not diag_opt.get("precisa_mais_dados_alvo"):
-                        st_opt.update(
-                            label=f"✅ {diag_opt['total_testadas']} combinações simuladas — Top {len(top_mods)} modelos ENQUADRADOS NA NBR prontos!",
-                            state="complete",
-                            expanded=False,
-                        )
-                    elif top_mods and diag_opt.get("precisa_mais_dados_alvo"):
-                        st_opt.update(
-                            label=f"⚠️ {diag_opt['total_testadas']} combinações simuladas — modelos na NBR encontrados, mas distantes do alvo (novos dados recomendados).",
-                            state="complete",
-                            expanded=False,
-                        )
-                    else:
-                        st_opt.update(label="🚨 Nenhum modelo atendeu à NBR 14.653-2 — base precisa de mais dados.", state="error", expanded=True)
+                    st_opt.update(
+                        label=f"✅ {diag_opt['total_testadas']} combinações simuladas — Top {len(top_mods)} modelos NBR prontos!" if top_mods else "🚨 Base precisa de mais dados para enquadrar na NBR.",
+                        state="complete" if top_mods else "error",
+                        expanded=False,
+                    )
 
             diag_opt_st = st.session_state.get("diag_otimizacao_nbr")
-            if diag_opt_st and diag_opt_st.get("precisa_mais_dados"):
-                st.error(
-                    f"🚨 **ATENÇÃO — BASE PRECISA DE MAIS DADOS:** {diag_opt_st['motivo_alerta']}  \n"
-                    f"💡 Recomendação: adicione pelo menos **+{diag_opt_st['dados_sugeridos_buscar']} novas amostras** semelhantes na Etapa 3."
-                )
-                if st.button("🌐 Ir para Etapa 3 Buscar Mais Dados na Internet", type="primary", use_container_width=True, key="wiz_opt_go_e3"):
-                    st.session_state["etapa"] = 3
-                    st.rerun()
-            elif diag_opt_st and diag_opt_st.get("precisa_mais_dados_alvo"):
+            if diag_opt_st and (diag_opt_st.get("precisa_mais_dados") or diag_opt_st.get("precisa_mais_dados_alvo")):
                 st.error(f"🚨 {diag_opt_st['motivo_alerta']}")
-                if st.button("🌐 Ir para Etapa 3 Adicionar Mais Amostras Nessa Faixa de Valor", type="primary", use_container_width=True, key="wiz_opt_go_e3_alvo"):
+                if st.button("🌐 Ir para Etapa 3 Adicionar Mais Amostras", type="primary", use_container_width=True, key="wiz_opt_go_e3"):
                     st.session_state["etapa"] = 3
                     st.rerun()
             elif diag_opt_st and diag_opt_st.get("motivo_alerta"):
@@ -7768,42 +8211,29 @@ elif st.session_state["etapa"] == 4:
 
             sugestoes = st.session_state.get("sugestoes_modelos_nbr") or []
             if sugestoes:
-                vu_alvo_d = (diag_opt_st or {}).get("vu_alvo_usado")
-                tit_alvo_s = f" · Alvo: {fmt_moeda_ptbr(float(vu_alvo_d) * area_av_e4)}" if (vu_alvo_d and area_av_e4 > 0) else ""
-                st.markdown(f"**🏆 Top {len(sugestoes)} Modelos Aprovados na NBR 14.653-2 (de {st.session_state.get('total_combos_testadas', 0)} combinações testadas{tit_alvo_s}):**")
                 linhas_rank = []
                 for idx_r, item_r in enumerate(sugestoes, start=1):
-                    v_r = item_r["res"]["vencedor"]
-                    d_r = item_r["res"]["diagnosticos"]
+                    v_r, d_r = item_r["res"]["vencedor"], item_r["res"]["diagnosticos"]
                     ap_r = item_r["res"].get("avaliando_pred") or {}
-                    n_out_r = len(item_r["outliers_desabilitados"])
                     desv_a = item_r.get("desvio_alvo_pct")
-                    if desv_a is not None:
-                        sinal_d = "🟢" if abs(desv_a) <= 10.0 else ("🟡" if abs(desv_a) <= 15.0 else "🔴")
-                        desv_str = f"{sinal_d} {desv_a:+.1f}%".replace(".", ",")
-                    else:
-                        desv_str = "—"
+                    desv_str = (f"{'🟢' if abs(desv_a) <= 10 else ('🟡' if abs(desv_a) <= 15 else '🔴')} {desv_a:+.1f}%".replace(".", ",")) if desv_a is not None else "—"
                     linhas_rank.append({
                         "Rank": f"#{idx_r}",
-                        "Norma NBR": "✅ Meta OK" if item_r.get("atende_meta") else "✅ NBR (≤30%)",
+                        "NBR": "✅ Meta" if item_r.get("atende_meta") else "✅ NBR",
                         "Score": item_r["score"],
-                        "Variáveis Sugeridas": ", ".join(item_r["vars"]),
-                        "Dados (n)": item_r["res"]["micro"]["n_valido"],
-                        "Desab.": n_out_r,
-                        "Sig. Máx.": f"{v_r['max_sig_pct']:.2f}% ({d_r['g_reg']})",
-                        "IC 80%": f"{ap_r.get('amplitude_ic80_pct', 0):.2f}% ({ap_r.get('grau_precisao', '—')})" if ap_r else "—",
-                        "FIV Máx.": round(float(d_r["max_vif"]), 2),
+                        "Variáveis": ", ".join(item_r["vars"]),
+                        "n": item_r["res"]["micro"]["n_valido"],
+                        "Desab.": len(item_r["outliers_desabilitados"]),
+                        "Sig. Máx.": f"{v_r['max_sig_pct']:.2f}%",
+                        "IC 80%": f"{ap_r.get('amplitude_ic80_pct', 0):.1f}% ({ap_r.get('grau_precisao', '—')})" if ap_r else "—",
                         "R² aj.": round(float(v_r["r2_adj"]), 4),
-                        "Valor Total Est.": fmt_moeda_ptbr(ap_r.get("valor_total_mediana", 0.0)) if ap_r else "—",
-                        "Desvio vs. Alvo": desv_str,
+                        "Valor Total": fmt_moeda_ptbr(ap_r.get("valor_total_mediana", 0.0)) if ap_r else "—",
+                        "vs. Alvo": desv_str,
                     })
                 st.dataframe(pd.DataFrame(linhas_rank), use_container_width=True, hide_index=True)
-
-                st.caption("Clique em um modelo abaixo para aplicar suas variáveis e dados desabilitados e ir direto para o Resultado:")
                 cols_ap = st.columns(len(sugestoes))
                 for idx_r, item_r in enumerate(sugestoes):
-                    lbl_ap = f"✅ Usar #{idx_r + 1} (Score {item_r['score']:.0f})"
-                    if cols_ap[idx_r].button(lbl_ap, type="primary" if idx_r == 0 else "secondary", use_container_width=True, key=f"wiz_apply_opt_{idx_r}"):
+                    if cols_ap[idx_r].button(f"✅ Usar #{idx_r + 1}", type="primary" if idx_r == 0 else "secondary", use_container_width=True, key=f"wiz_apply_opt_{idx_r}"):
                         st.session_state["vars_selecionadas"] = list(item_r["vars"])
                         st.session_state["wiz_vars_manuais_sel"] = list(item_r["vars"])
                         st.session_state["av_valores_vars"] = dict(item_r["av_valores"])
@@ -7814,225 +8244,122 @@ elif st.session_state["etapa"] == 4:
                         st.session_state["calculo_salvo_drive"] = False
                         st.session_state["info_salvamento_drive"] = ""
                         st.session_state["aderencia_web_res"] = None
-                        st.session_state["aderencia_web_chave"] = ""
                         st.session_state["etapa"] = 5
                         st.rerun()
 
-        st.divider()
-        c_man_h1, c_man_h2 = st.columns([3.0, 1.0])
-        c_man_h1.subheader("🎛️ Ou selecione manualmente as variáveis do modelo")
+        with t4_man:
+            vars_ast_desab = set(st.session_state.get("vars_desabilitadas_asterisco") or [])
+            def _calcular_sugestao_padrao_vars():
+                base_def = [v for v in vars_candidatas if v not in vars_ast_desab] or vars_candidatas
+                sug = list(base_def[: min(5, len(base_def))])
+                if str(meta.get("tipologia", "")).strip().lower() == "casa":
+                    var_t_def = next((v for v in base_def if _eh_variavel_terreno(v)), None)
+                    if var_t_def and var_t_def not in sug:
+                        sug.append(var_t_def)
+                return sug
 
-        vars_ast_desab = set(st.session_state.get("vars_desabilitadas_asterisco") or [])
-        if vars_ast_desab:
-            st.caption(f"📌 Variáveis detectadas com `*` (desabilitadas no SisReN): **{', '.join(sorted(vars_ast_desab))}** (mantidas desmarcadas por padrão).")
-
-        def _calcular_sugestao_padrao_vars():
-            cands_ativos_ast = [v for v in vars_candidatas if v not in vars_ast_desab]
-            base_def = cands_ativos_ast if cands_ativos_ast else vars_candidatas
-            sug = list(base_def[: min(5, len(base_def))])
-            if str(meta.get("tipologia", "")).strip().lower() == "casa":
-                var_t_def = next((v for v in base_def if _eh_variavel_terreno(v)), None)
-                if var_t_def and var_t_def not in sug:
-                    sug.append(var_t_def)
-            return sug
-
-        # Inicialização estável (corrigido: NÃO recria o multiselect a cada clique nem desmarca opções!)
-        cands_sig = tuple(vars_candidatas)
-        if "wiz_vars_manuais_sel" not in st.session_state:
-            prev_v = [v for v in (st.session_state.get("vars_selecionadas") or []) if v in vars_candidatas]
-            st.session_state["wiz_vars_manuais_sel"] = prev_v if prev_v else _calcular_sugestao_padrao_vars()
-            st.session_state["_vars_manuais_inited_sig"] = cands_sig
-        else:
-            filtradas = [v for v in st.session_state["wiz_vars_manuais_sel"] if v in vars_candidatas]
-            if st.session_state.get("_vars_manuais_inited_sig") != cands_sig and len(filtradas) == 0 and len(st.session_state["wiz_vars_manuais_sel"]) > 0:
-                filtradas = _calcular_sugestao_padrao_vars()
-            st.session_state["wiz_vars_manuais_sel"] = filtradas
-            st.session_state["_vars_manuais_inited_sig"] = cands_sig
-
-        if c_man_h2.button("🔄 Sugestão Padrão", use_container_width=True, key="e4_btn_reset_vars_padrao"):
-            sug_p = _calcular_sugestao_padrao_vars()
-            st.session_state["wiz_vars_manuais_sel"] = list(sug_p)
-            st.session_state["vars_selecionadas"] = list(sug_p)
-            st.rerun()
-
-        vars_sel = st.multiselect(
-            "Selecione as variáveis independentes que você quer usar no cálculo:",
-            options=vars_candidatas,
-            key="wiz_vars_manuais_sel",
-        )
-        st.session_state["vars_selecionadas"] = list(vars_sel)
-
-        if str(meta.get("tipologia", "")).strip().lower() == "casa" and vars_sel and not any(_eh_variavel_terreno(v) for v in vars_sel):
-            st.warning(
-                "🏡 **Regra para Casas (CAIXA):** nenhuma variável de terreno está selecionada. "
-                "Inclua **`Área Terreno (m²)`** ou **`Relação Terreno/Construção`** no modelo."
-            )
-
-        # Alerta imediato na Etapa 4 se Estado de Conservação estiver na escala antiga 1–4
-        diag_cons_e4 = diagnosticar_escala_conservacao(df_trab)
-        if diag_cons_e4["escala_suspeita_1_4"]:
-            st.error(
-                f"🚨 **Estado de Conservação fora do padrão 1–6 CAIXA:** {diag_cons_e4['motivo_escala']} "
-                "Volte na **Etapa 3 → 🔧 Estado de Conservação** para converter 1–4 → 1–6 e estimar os dados antes de rodar."
-            )
-
-        # Termômetro de Micronumerosidade ao vivo (Global + Por Nível/Classe NBR 14.653-2, Anexo A, item A.2.1)
-        if vars_sel:
-            df_comp_e4 = df_trab.dropna(subset=vars_sel + [col_vu])
-            n_comp = int(len(df_comp_e4))
-            n_min = 3 * (len(vars_sel) + 1)
-            mn_e4 = verificar_micronumerosidade_niveis(df_comp_e4, vars_sel)
-
-            if n_comp >= n_min and mn_e4["ok"]:
-                st.success(
-                    f"✅ **Micronumerosidade OK (Global e por Nível — NBR 14.653-2):** "
-                    f"{n_comp} amostras completas para {len(vars_sel)} variável(is) (mín. global: {n_min} · mín. por nível qualitativo: {mn_e4['min_nbr']})."
-                )
-            elif n_comp < n_min:
-                st.error(
-                    f"🚫 **Atenção à Micronumerosidade Global:** {n_comp} amostras completas para {len(vars_sel)} variáveis "
-                    f"(mínimo NBR: {n_min}). Reduza variáveis ou complete dados na Etapa 3."
-                )
-            if not mn_e4["ok"]:
-                st.error(
-                    f"🚨 **VIOLAÇÃO DE MICRONUMEROSIDADE POR NÍVEL (NBR 14.653-2, Anexo A, item A.2.1):**  \n"
-                    f"{mn_e4['resumo_str']}.  \n"
-                    "Ter apenas 1 ou 2 dados em um nível de variável qualitativa/código alocado (ex.: 1 único dado com Conservação 6) "
-                    "viola a norma e distorce a regressão!"
-                )
-                cm_fix1, cm_fix2 = st.columns(2)
-                if cm_fix1.button(
-                    f"✂️ Desabilitar (*) {len(mn_e4['indices_isolados'])} dado(s) de nível isolado na base",
-                    type="primary",
-                    use_container_width=True,
-                    key="e4_btn_desab_isolados",
-                ):
-                    df_p_up = st.session_state["df_pesquisa"].copy()
-                    if "Habilitado" not in df_p_up.columns:
-                        df_p_up["Habilitado"] = True
-                    for idx_iso in mn_e4["indices_isolados"]:
-                        if idx_iso in df_p_up.index:
-                            df_p_up.at[idx_iso, "Habilitado"] = False
-                            if "Rastreio_Detetive" in df_p_up.columns:
-                                df_p_up.at[idx_iso, "Rastreio_Detetive"] = _append_rastreio(
-                                    df_p_up.at[idx_iso, "Rastreio_Detetive"], "Desabilitado (*) — nível isolado (NBR A.2.1)"
-                                )
-                    st.session_state["df_pesquisa"] = df_p_up
-                    st.rerun()
-                if cm_fix2.button("🔧 Ajustar / Reagrupar Escala na Etapa 3", use_container_width=True, key="e4_btn_go_e3_micro"):
-                    st.session_state["etapa"] = 3
-                    st.rerun()
-
-        # Valores do Avaliando para cada variável escolhida
-        st.subheader("🎯 Valores do Imóvel Avaliando nas Variáveis Escolhidas")
-        st.caption("Se você subiu o Laudo Rascunho na Etapa 2, os valores encontrados já vêm pré-preenchidos. Confira ou ajuste:")
-        av_valores = {"AREA_PRINCIPAL": float(meta["area_principal"])}
-        if vars_sel:
-            idade_rasc = _parse_float_seguro(
-                (st.session_state.get("dados_rascunho_ia") or {}).get("idade_aparente")
-                or (st.session_state.get("dados_rascunho_ia") or {}).get("idade")
-            )
-            if idade_rasc is not None and idade_rasc >= 3:
-                st.caption(
-                    f"🛡️ **Conferência automática:** Área Principal sincronizada da Etapa 2 (**{meta['area_principal']:.2f} m²**) · "
-                    f"Idade aparente detectada (**{int(round(idade_rasc))} anos**) — Estado de Conservação travado em no máximo **5 (Bom)** (não usar 6 = Novo)."
-                )
+            cands_sig = tuple(vars_candidatas)
+            if "wiz_vars_manuais_sel" not in st.session_state:
+                prev_v = [v for v in (st.session_state.get("vars_selecionadas") or []) if v in vars_candidatas]
+                st.session_state["wiz_vars_manuais_sel"] = prev_v if prev_v else _calcular_sugestao_padrao_vars()
+                st.session_state["_vars_manuais_inited_sig"] = cands_sig
             else:
-                st.caption(f"📐 Área Principal sincronizada da Etapa 2: **{meta['area_principal']:.2f} m²** (confira se todas as variáveis abaixo batem com o laudo rascunho).")
-            cols_av = st.columns(min(4, len(vars_sel)))
-            for idx_v, v in enumerate(vars_sel):
-                val_sug = sugerir_valor_avaliando_por_coluna(v, df_trab, st.session_state["dados_rascunho_ia"], meta=meta)
-                av_valores[v] = cols_av[idx_v % len(cols_av)].number_input(
-                    f"{v}",
-                    value=float(val_sug),
-                    key=f"wiz_av_{v}",
-                )
+                filtradas = [v for v in st.session_state["wiz_vars_manuais_sel"] if v in vars_candidatas]
+                if st.session_state.get("_vars_manuais_inited_sig") != cands_sig and len(filtradas) == 0 and len(st.session_state["wiz_vars_manuais_sel"]) > 0:
+                    filtradas = _calcular_sugestao_padrao_vars()
+                st.session_state["wiz_vars_manuais_sel"] = filtradas
+                st.session_state["_vars_manuais_inited_sig"] = cands_sig
 
-        otimizar_dados_manual = st.checkbox(
-            "🎯 Otimizar automaticamente dados (habilitar/desabilitar) ao rodar para manter TODAS as variáveis ≤ 9,9% (Grau III) e aderência ao valor-alvo",
-            value=True,
-            key="wiz_opt_dados_manual",
-            help="Se alguma variável escolhida ficar acima de 9,9% ou o valor divergir do alvo, o robô testa desabilitar e reabilitar dados influentes (DFBETA/Resíduo/Cook) até enquadrar em Grau III.",
-        )
+            cm_s1, cm_s2 = st.columns([3.0, 1.0])
+            vars_sel = cm_s1.multiselect("Variáveis independentes do modelo:", options=vars_candidatas, key="wiz_vars_manuais_sel", help="Marque ou desmarque livremente — sua seleção fica fixa.")
+            cm_s2.markdown("<div style='height: 26px'></div>", unsafe_allow_html=True)
+            if cm_s2.button("🔄 Sugestão Padrão", use_container_width=True, key="e4_btn_reset_vars_padrao"):
+                sug_p = _calcular_sugestao_padrao_vars()
+                st.session_state["wiz_vars_manuais_sel"] = list(sug_p)
+                st.session_state["vars_selecionadas"] = list(sug_p)
+                st.rerun()
+            st.session_state["vars_selecionadas"] = list(vars_sel)
+
+            if str(meta.get("tipologia", "")).strip().lower() == "casa" and vars_sel and not any(_eh_variavel_terreno(v) for v in vars_sel):
+                st.warning("🏡 **Regra CAIXA para Casas:** inclua `Área Terreno (m²)` ou `Relação Terreno/Construção`.")
+
+            if vars_sel:
+                df_comp_e4 = df_trab.dropna(subset=vars_sel + [col_vu])
+                n_comp, n_min = int(len(df_comp_e4)), 3 * (len(vars_sel) + 1)
+                mn_e4 = verificar_micronumerosidade_niveis(df_comp_e4, vars_sel)
+                if n_comp >= n_min and mn_e4["ok"]:
+                    st.success(f"✅ **Micronumerosidade OK (Global e por Nível):** {n_comp} amostras (mín. global: {n_min} · mín. por nível: {mn_e4['min_nbr']}).")
+                elif n_comp < n_min:
+                    st.error(f"🚫 **Micronumerosidade Global insuficiente:** {n_comp} amostras (mínimo NBR: {n_min}).")
+                if not mn_e4["ok"]:
+                    st.error(f"🚨 **Violação de Micronumerosidade por Nível (NBR A.2.1):** {mn_e4['resumo_str']}")
+                    cf1, cf2 = st.columns(2)
+                    if cf1.button(f"✂️ Desabilitar (*) {len(mn_e4['indices_isolados'])} dado(s) isolado(s)", type="primary", use_container_width=True, key="e4_btn_desab_isolados"):
+                        df_p_up = st.session_state["df_pesquisa"].copy()
+                        if "Habilitado" not in df_p_up.columns:
+                            df_p_up["Habilitado"] = True
+                        for idx_iso in mn_e4["indices_isolados"]:
+                            if idx_iso in df_p_up.index:
+                                df_p_up.at[idx_iso, "Habilitado"] = False
+                        st.session_state["df_pesquisa"] = df_p_up
+                        st.rerun()
+                    if cf2.button("🔧 Ajustar Escala na Etapa 3", use_container_width=True, key="e4_btn_go_e3_micro"):
+                        st.session_state["etapa"] = 3
+                        st.rerun()
+
+            st.markdown("##### 🎯 Valores do Avaliando nas Variáveis Escolhidas (sincronizados da Etapa 2)")
+            av_valores = {"AREA_PRINCIPAL": float(meta["area_principal"])}
+            if vars_sel:
+                cols_av = st.columns(min(4, len(vars_sel)))
+                for idx_v, v in enumerate(vars_sel):
+                    val_sug = sugerir_valor_avaliando_por_coluna(v, df_trab, st.session_state["dados_rascunho_ia"], meta=meta)
+                    av_valores[v] = cols_av[idx_v % len(cols_av)].number_input(f"{v}", value=float(val_sug), key=f"wiz_av_{v}")
+
+            otimizar_dados_manual = st.checkbox("🎯 Otimizar dados (habilitar/desabilitar) automaticamente para manter Sig. ≤ 9,9% e aderência ao alvo", value=True, key="wiz_opt_dados_manual")
+
+            if st.button("🚀 RODAR CÁLCULO MANUAL (NBR 14.653-2)", type="primary", use_container_width=True):
+                if not vars_sel:
+                    st.error("Selecione ao menos 1 variável independente.")
+                else:
+                    ref_loc_m = estimar_referencia_local_amostra(df_trab, meta, av_valores, col_vu)
+                    vu_ref_m = vu_alvo_efetivo if (vu_alvo_efetivo and vu_alvo_efetivo > 0) else (ref_loc_m["vu_medio"] if ref_loc_m else None)
+                    with st.spinner("Ajustando modelo SisReN e otimizando dados dentro da ABNT NBR 14.653-2..."):
+                        res = _construir_resultado_sisren(df_base=df_trab, vars_x=vars_sel, col_y=col_vu, avaliando=av_valores, modo=st.session_state["modo_software"], sig_limite=9.9, vu_ref_mercado=vu_ref_m, modo_busca_valor=modo_busca_ativo)
+                        df_usado_m, out_map_m = df_trab.copy(), {}
+                        if otimizar_dados_manual and res and res.get("sucesso"):
+                            sig_ini_m = float(res["vencedor"].get("max_sig_pct", 100.0))
+                            vu_ini_m = float((res.get("avaliando_pred") or {}).get("vu_mediana") or 0.0)
+                            desv_ini_m = abs(vu_ini_m - float(vu_ref_m)) / float(vu_ref_m) if (vu_ref_m and vu_ini_m > 0) else 0.0
+                            if sig_ini_m > 9.9 or float(res["vencedor"].get("r2_adj", 0.0)) < 0.85 or (modo_busca_ativo and desv_ini_m > 0.08):
+                                cands_m = _podar_dados_para_eficiencia(df_inicial=df_trab, comb=list(vars_sel), col_y=col_vu, av_sub=dict(av_valores), modo_sw=st.session_state["modo_software"], res_inicial=res, max_desab=min(14, max(4, int(len(df_trab) * 0.30))), sig_limite=9.9, max_testes_por_passo=8, vu_ref_mercado=vu_ref_m, modo_busca_valor=modo_busca_ativo, max_checkpoints_eval=3)
+                                if cands_m:
+                                    cands_m.sort(key=lambda x: (x["atende_meta"], x["atende_norma"], x["score"]), reverse=True)
+                                    mel_m = cands_m[0]
+                                    sc_ini_m = _pontuar_modelo_nbr(res, n_dados_desab=0, sig_limite=9.9, vu_ref_mercado=vu_ref_m, modo_busca_valor=modo_busca_ativo)
+                                    if (mel_m["atende_meta"] and sig_ini_m > 9.9) or (mel_m["score"] > sc_ini_m + 3.0):
+                                        res = mel_m["res"]
+                                        df_usado_m = mel_m["df_trab_usado"].copy()
+                                        out_map_m = _formatar_mapa_desabilitados(mel_m["outliers_desabilitados"])
+
+                    st.session_state["ultimo_resultado"] = res
+                    st.session_state["ultimo_col_y"] = col_vu
+                    st.session_state["ultimo_df_trab"] = df_usado_m
+                    st.session_state["av_valores_vars"] = dict(av_valores)
+                    st.session_state["calculo_salvo_drive"] = False
+                    st.session_state["info_salvamento_drive"] = ""
+                    st.session_state["outliers_desabilitados_map"] = out_map_m
+                    st.session_state["aderencia_web_res"] = None
+                    st.session_state["etapa"] = 5
+                    st.rerun()
 
         st.divider()
-        nav1, nav2 = st.columns([1, 2])
-        if nav1.button("⬅️ Voltar", use_container_width=True):
+        if st.button("⬅️ Voltar para Base de Pesquisa", use_container_width=True):
             st.session_state["etapa"] = 3
             st.rerun()
-        if nav2.button("🚀 RODAR CÁLCULO CIENTÍFICO (NBR 14.653-2)", type="primary", use_container_width=True):
-            if not vars_sel:
-                st.error("Selecione ao menos 1 variável independente.")
-            else:
-                ref_loc_m = estimar_referencia_local_amostra(df_trab, meta, av_valores, col_vu)
-                vu_ref_m = vu_alvo_efetivo if (vu_alvo_efetivo and vu_alvo_efetivo > 0) else (ref_loc_m["vu_medio"] if ref_loc_m else None)
-                with st.spinner("Testando transformações SisReN (ln(y), y, 1/y) e otimizando dados habilitados/desabilitados para ≤ 9,9%..."):
-                    res = _construir_resultado_sisren(
-                        df_base=df_trab,
-                        vars_x=vars_sel,
-                        col_y=col_vu,
-                        avaliando=av_valores,
-                        modo=st.session_state["modo_software"],
-                        sig_limite=9.9,
-                        vu_ref_mercado=vu_ref_m,
-                        modo_busca_valor=modo_busca_ativo,
-                    )
-                    df_usado_m = df_trab.copy()
-                    out_map_m = {}
-                    if otimizar_dados_manual and res and res.get("sucesso"):
-                        sig_ini_m = float(res["vencedor"].get("max_sig_pct", 100.0))
-                        vu_ini_m = float((res.get("avaliando_pred") or {}).get("vu_mediana") or 0.0)
-                        desv_ini_m = abs(vu_ini_m - float(vu_ref_m)) / float(vu_ref_m) if (vu_ref_m and vu_ini_m > 0) else 0.0
-                        precisa_podar_m = (
-                            sig_ini_m > 9.9
-                            or float(res["vencedor"].get("r2_adj", 0.0)) < 0.85
-                            or (modo_busca_ativo and desv_ini_m > 0.08)
-                        )
-                        if precisa_podar_m:
-                            cands_m = _podar_dados_para_eficiencia(
-                                df_inicial=df_trab,
-                                comb=list(vars_sel),
-                                col_y=col_vu,
-                                av_sub=dict(av_valores),
-                                modo_sw=st.session_state["modo_software"],
-                                res_inicial=res,
-                                max_desab=min(14, max(4, int(len(df_trab) * 0.30))),
-                                sig_limite=9.9,
-                                max_testes_por_passo=8,
-                                vu_ref_mercado=vu_ref_m,
-                                modo_busca_valor=modo_busca_ativo,
-                                max_checkpoints_eval=3,
-                            )
-                            if cands_m:
-                                cands_m.sort(key=lambda x: (x["atende_meta"], x["atende_norma"], x["score"]), reverse=True)
-                                mel_m = cands_m[0]
-                                sc_ini_m = _pontuar_modelo_nbr(
-                                    res,
-                                    n_dados_desab=0,
-                                    sig_limite=9.9,
-                                    vu_ref_mercado=vu_ref_m,
-                                    modo_busca_valor=modo_busca_ativo,
-                                )
-                                if (mel_m["atende_meta"] and sig_ini_m > 9.9) or (mel_m["score"] > sc_ini_m + 3.0):
-                                    res = mel_m["res"]
-                                    df_usado_m = mel_m["df_trab_usado"].copy()
-                                    out_map_m = _formatar_mapa_desabilitados(mel_m["outliers_desabilitados"])
-
-                st.session_state["ultimo_resultado"] = res
-                st.session_state["ultimo_col_y"] = col_vu
-                st.session_state["ultimo_df_trab"] = df_usado_m
-                st.session_state["av_valores_vars"] = dict(av_valores)
-                st.session_state["calculo_salvo_drive"] = False
-                st.session_state["info_salvamento_drive"] = ""
-                st.session_state["outliers_desabilitados_map"] = out_map_m
-                st.session_state["aderencia_web_res"] = None
-                st.session_state["aderencia_web_chave"] = ""
-                st.session_state["etapa"] = 5
-                st.rerun()
 
 
 # ==============================================================================
-# ETAPA 5 — RESULTADO FINAL, EQUAÇÃO PRONTA E ENTREGA
+# ETAPA 5 — RESULTADO EXECUTIVO EM 4 ABAS LIMPAS
 # ==============================================================================
 elif st.session_state["etapa"] == 5:
     mostrar_stepper(5)
@@ -8040,491 +8367,171 @@ elif st.session_state["etapa"] == 5:
     meta = st.session_state["avaliando_meta"]
     modo_sw = st.session_state["modo_software"]
 
-    st.header(f"Etapa 5 — Resultado do Cálculo ({modo_sw})")
+    st.header(f"Etapa 5 — Resultado & Entrega ({modo_sw})")
 
     if not res or not res.get("sucesso"):
         if res and res.get("erro") == "MICRONUMEROSIDADE":
             m = res["micro"]
-            st.error(
-                f"🚫 **Gatilho de Micronumerosidade (NBR 14.653-2):** "
-                f"Restaram apenas **n = {m['n_valido']}** amostras completas para **k = {m['k']}** variáveis "
-                f"(mínimo normativo: **3×(k+1) = {m['n_min_g1']}**)."
-            )
-            if m.get("var_gargalo"):
-                st.warning(f"💡 **Variável gargalo:** `{m['var_gargalo']}` tem células em branco. Volte na Etapa 4 para desativá-la ou na Etapa 3 para completar.")
+            st.error(f"🚫 **Micronumerosidade Global insuficiente:** n = {m['n_valido']} para k = {m['k']} variáveis (mínimo NBR: {m['n_min_g1']}).")
         else:
-            st.error("Não foi possível ajustar um modelo estatístico válido com esta combinação de variáveis.")
+            st.error("Não foi possível ajustar um modelo estatístico válido com esta combinação.")
         if st.button("⬅️ Voltar e Ajustar Variáveis", type="primary"):
             st.session_state["etapa"] = 4
             st.rerun()
     else:
         venc = res["vencedor"]
         diag = res["diagnosticos"]
-        av_p = res["avaliando_pred"]
-
-        if res.get("nota_interacao"):
-            st.info(res["nota_interacao"])
-
-        # Identifica qual variável tem a maior significância (p-valor)
+        av_p = res["avaliando_pred"] or {}
         pvals_dict = venc.get("pvals_pct") or {}
         var_pior_sig = max(pvals_dict, key=lambda k: pvals_dict[k]) if pvals_dict else ""
         val_pior_sig = float(pvals_dict.get(var_pior_sig, venc["max_sig_pct"])) if var_pior_sig else float(venc["max_sig_pct"])
-
-        # KPIs com distinção explícita entre GRAU DE FUNDAMENTAÇÃO e GRAU DE PRECISÃO (NBR 14.653-2)
-        k1, k2, k3, k4, k5 = st.columns(5)
-        k1.metric("R² (Modelo)", f"{venc['r2']:.4f}", f"Orig: {venc['r2_orig']:.4f}")
-        k2.metric("AICc (Akaike)", f"{venc['aicc']:.2f}", f"R² aj: {venc['r2_adj']:.4f}")
-        k3.metric(
-            "Sig. Máx. Regressores",
-            f"{val_pior_sig:.2f}%".replace(".", ","),
-            f"Fundamentação: {diag['g_reg']}",
-            help="NBR 14.653-2 (Tabela 1 — Grau de Fundamentação, item 6): significância máxima dos regressores ≤10% = Grau III | ≤20% = Grau II | ≤30% = Grau I.",
-        )
-        k4.metric("FIV Máximo", f"{diag['max_vif']:.2f}", "OK < 5" if diag["max_vif"] < 5 else "Atenção")
-        k5.metric(
-            "Amostra (n)",
-            f"{res['micro']['n_valido']}",
-            f"Fundamentação: {diag['g_dados']}",
-            help="NBR 14.653-2 (Tabela 1 — Grau de Fundamentação, item 3): quantidade mínima de dados de mercado.",
-        )
-
-        # ==============================================================
-        # SEMÁFORO DE SIGNIFICÂNCIA DE TODAS AS VARIÁVEIS (IMEDIATO)
-        # <= 9,9% Verde | > 9,9% Amarelo | > 29,9% Vermelho
-        # ==============================================================
-        st.markdown("##### 🚦 Significância Individual das Variáveis (p-valor)")
-        if pvals_dict:
-            sig_cols = st.columns(min(4, len(res["vars_ativas"])))
-            for idx_s, v_nome in enumerate(res["vars_ativas"]):
-                s_pct = float(pvals_dict.get(v_nome, 100.0))
-                s_fmt = f"{s_pct:.2f}%".replace(".", ",")
-                transf_v = venc["transf_x"].get(v_nome, "x")
-                box_col = sig_cols[idx_s % len(sig_cols)]
-                if s_pct > 29.9:
-                    box_col.error(f"🔴 **{v_nome}** ({transf_v})  \nSig.: **{s_fmt}** — Fora da norma (>29,9%)")
-                elif s_pct > 9.9:
-                    grau_am = "Grau I" if s_pct > 20.0 else "Grau II"
-                    box_col.warning(f"🟡 **{v_nome}** ({transf_v})  \nSig.: **{s_fmt}** — Alerta (>9,9% • {grau_am})")
-                else:
-                    box_col.success(f"🟢 **{v_nome}** ({transf_v})  \nSig.: **{s_fmt}** — OK (Grau III)")
-
-        # Barra de controle se houver dados desabilitados na otimização (permite reabilitar todos)
         out_map_e5 = st.session_state.get("outliers_desabilitados_map") or {}
-        if out_map_e5:
-            c_re1, c_re2 = st.columns([2.8, 1.2])
-            c_re1.info(
-                f"✂️ **{len(out_map_e5)} dado(s) desabilitado(s) pelo robô** para otimizar significância/eficiência "
-                "(veja quais dados e o motivo exato na aba 2 do Kit de Replicação abaixo)."
-            )
-            if c_re2.button("🔄 Reabilitar Todos os Dados", use_container_width=True, key="e5_reabilitar_todos"):
-                df_full_re = st.session_state["df_pesquisa"].copy()
-                for c_r in res["vars_ativas"] + [st.session_state["ultimo_col_y"]]:
-                    if c_r in df_full_re.columns:
-                        df_full_re[c_r] = _normalizar_num_ptbr(df_full_re[c_r])
-                with st.spinner("Recalculando com todos os dados reabilitados..."):
-                    res_re = _construir_resultado_sisren(
-                        df_base=df_full_re,
-                        vars_x=res["vars_ativas"],
-                        col_y=st.session_state["ultimo_col_y"],
-                        avaliando=st.session_state["av_valores_vars"],
-                        modo=modo_sw,
-                        sig_limite=9.9,
-                    )
-                st.session_state["ultimo_resultado"] = res_re
-                st.session_state["ultimo_df_trab"] = df_full_re.copy()
-                st.session_state["outliers_desabilitados_map"] = {}
-                st.session_state["calculo_salvo_drive"] = False
-                st.session_state["info_salvamento_drive"] = ""
-                st.session_state["aderencia_web_res"] = None
-                st.rerun()
+        eh_casa_e5 = str(meta.get("tipologia", "")).strip().lower() == "casa"
 
-        # Alerta / Bloqueio normativo de Micronumerosidade por Nível (ABNT NBR 14.653-2, Anexo A, item A.2.1)
+        v_tot_med = float(av_p.get("valor_total_mediana") or 0.0)
+        vu_med = float(av_p.get("vu_mediana") or 0.0)
+        arb_tot_inf = v_tot_med * 0.85 if v_tot_med > 0 else float(av_p.get("arbitrio_inf") or 0.0)
+        arb_tot_sup = v_tot_med * 1.15 if v_tot_med > 0 else float(av_p.get("arbitrio_sup") or 0.0)
+
+        # Faixa Executiva no Topo (Sempre Visível!)
+        k1, k2, k3, k4, k5 = st.columns(5)
+        k1.metric("💰 Valor Total Estimado", fmt_moeda_ptbr(v_tot_med) if v_tot_med > 0 else "—", f"{fmt_moeda_ptbr(vu_med)}/m²")
+        k2.metric("🎯 Precisão (IC 80%)", f"{av_p.get('amplitude_ic80_pct', 0):.2f}%".replace(".", ","), av_p.get("grau_precisao", "—"))
+        k3.metric("📐 Sig. Máx. Regressores", f"{val_pior_sig:.2f}%".replace(".", ","), f"Fund.: {diag['g_reg']}")
+        k4.metric("📊 R² Ajustado / FIV", f"{venc['r2_adj']:.4f}", f"FIV: {diag['max_vif']:.2f}")
+        k5.metric("📋 Amostra (n)", f"{res['micro']['n_valido']}", f"Fund.: {diag['g_dados']}")
+
+        # Alertas normativos imediatos com correção em 1 clique
         mn_e5 = (res.get("micro") or {}).get("niveis") or {}
         if mn_e5 and not mn_e5.get("ok", True):
-            st.error(
-                f"🚨 **VIOLAÇÃO DE MICRONUMEROSIDADE POR NÍVEL (ABNT NBR 14.653-2, Anexo A, item A.2.1):**  \n"
-                f"{mn_e5.get('resumo_str', '')}.  \n"
-                "Níveis isolados em variáveis qualitativas/códigos alocados invalidam a regressão na auditoria CAIXA."
-            )
+            st.error(f"🚨 **VIOLAÇÃO DE MICRONUMEROSIDADE POR NÍVEL (NBR A.2.1):** {mn_e5.get('resumo_str', '')}")
             cm5_1, cm5_2 = st.columns(2)
             idxs_iso_e5 = list(mn_e5.get("indices_isolados") or [])
-            if idxs_iso_e5 and cm5_1.button(
-                f"✂️ Desabilitar {len(idxs_iso_e5)} dado(s) isolado(s) e Recalcular",
-                type="primary",
-                use_container_width=True,
-                key="e5_btn_fix_micro_niveis",
-            ):
-                df_t_e5 = st.session_state["ultimo_df_trab"].drop(
-                    index=[i for i in idxs_iso_e5 if i in st.session_state["ultimo_df_trab"].index]
-                ).copy()
-                with st.spinner("Recalculando sem os dados de níveis isolados..."):
-                    res_fix_mn = _construir_resultado_sisren(
-                        df_base=df_t_e5,
-                        vars_x=res["vars_ativas"],
-                        col_y=st.session_state["ultimo_col_y"],
-                        avaliando=st.session_state["av_valores_vars"],
-                        modo=modo_sw,
-                        sig_limite=9.9,
-                    )
+            if idxs_iso_e5 and cm5_1.button(f"✂️ Desabilitar {len(idxs_iso_e5)} dado(s) isolado(s) e Recalcular", type="primary", use_container_width=True, key="e5_btn_fix_micro_niveis"):
+                df_t_e5 = st.session_state["ultimo_df_trab"].drop(index=[i for i in idxs_iso_e5 if i in st.session_state["ultimo_df_trab"].index]).copy()
+                res_fix_mn = _construir_resultado_sisren(df_base=df_t_e5, vars_x=res["vars_ativas"], col_y=st.session_state["ultimo_col_y"], avaliando=st.session_state["av_valores_vars"], modo=modo_sw, sig_limite=9.9)
                 novo_map_mn = dict(out_map_e5)
-                mot_mn_e5 = f"Micronumerosidade NBR A.2.1 ({mn_e5.get('resumo_str', 'nível isolado')[:70]})"
                 for idx_im in idxs_iso_e5:
-                    novo_map_mn[idx_im] = (0.0, mot_mn_e5)
+                    novo_map_mn[idx_im] = (0.0, f"Micronumerosidade NBR A.2.1 ({mn_e5.get('resumo_str', '')[:60]})")
                 st.session_state["ultimo_resultado"] = res_fix_mn
                 st.session_state["ultimo_df_trab"] = df_t_e5
                 st.session_state["outliers_desabilitados_map"] = novo_map_mn
                 st.session_state["calculo_salvo_drive"] = False
-                st.session_state["info_salvamento_drive"] = ""
-                st.session_state["aderencia_web_res"] = None
                 st.rerun()
-            if cm5_2.button("🔧 Ajustar Escala / Dados na Etapa 3", use_container_width=True, key="e5_btn_go_e3_micro"):
+            if cm5_2.button("🔧 Ajustar Escala na Etapa 3", use_container_width=True, key="e5_btn_go_e3_micro"):
                 st.session_state["etapa"] = 3
                 st.rerun()
 
-        # Diagnóstico normativo ABNT NBR 14.653-2 (Bloqueio visual para Sig > 29,9% + Otimização dirigida de dados/variáveis)
-        eh_casa_e5 = str(meta.get("tipologia", "")).strip().lower() == "casa"
         vars_fora_norma = [f"`{k}` ({float(v):.2f}%)" for k, v in pvals_dict.items() if float(v) > 29.9]
-
-        def _rodar_poda_mesmas_vars(sig_meta_alvo):
-            with st.spinner("Testando desabilitar dados de maior influência (DFBETA/Cook/Resíduo) mantendo suas variáveis..."):
-                cands_same = _podar_dados_para_eficiencia(
-                    df_inicial=st.session_state["ultimo_df_trab"],
-                    comb=list(res["vars_ativas"]),
-                    col_y=st.session_state["ultimo_col_y"],
-                    av_sub=dict(st.session_state["av_valores_vars"]),
-                    modo_sw=modo_sw,
-                    res_inicial=res,
-                    max_desab=14,
-                    sig_limite=sig_meta_alvo,
-                    max_testes_por_passo=8,
-                )
-            if not cands_same:
-                return None, "Desabilitar dados isolados não reduziu a significância mantendo exatamente essas variáveis."
-            cands_same.sort(key=lambda x: (x["atende_meta"], x["atende_norma"], x["score"]), reverse=True)
-            melhor_s = cands_same[0]
-            return melhor_s, ""
-
         if vars_fora_norma:
-            st.error(
-                f"🚨 **MODELO FORA DA NORMA ABNT NBR 14.653-2 (Tabela 1, item 6):** "
-                f"variável(is) acima de 29,9%: **{', '.join(vars_fora_norma)}**. "
-                "Use os botões abaixo para o robô desabilitar dados influentes (DFBETA) mantendo suas variáveis ou buscar a melhor combinação dentro da norma"
-                + (" (sempre mantendo variável de terreno para Casas)." if eh_casa_e5 else ".")
-            )
-            cb_o1, cb_o2, cb_o3 = st.columns([1.6, 1.7, 1.1])
-            if cb_o1.button(
-                "🎯 Ajustar Dados (Manter Estas Variáveis)",
-                type="primary",
-                use_container_width=True,
-                key="e5_podar_same_vars_30",
-                help="Mantém exatamente as variáveis atuais (incluindo terreno) e desabilita os dados de maior influência (DFBETA/Resíduo) para tentar reduzir a significância.",
-            ):
-                melhor_s, msg_err = _rodar_poda_mesmas_vars(sig_meta_alvo=20.0)
-                if melhor_s is not None:
-                    novo_map = dict(out_map_e5)
-                    novo_map.update(_formatar_mapa_desabilitados(melhor_s["outliers_desabilitados"]))
-                    st.session_state["ultimo_resultado"] = melhor_s["res"]
-                    st.session_state["ultimo_df_trab"] = melhor_s["df_trab_usado"].copy()
-                    st.session_state["outliers_desabilitados_map"] = novo_map
-                    st.session_state["calculo_salvo_drive"] = False
-                    st.session_state["info_salvamento_drive"] = ""
-                    st.session_state["aderencia_web_res"] = None
-                    st.rerun()
-                else:
-                    st.warning(f"⚠️ {msg_err} Tente **🤖 Auto-Corrigir (Variáveis + Dados)** ou busque mais amostras na Etapa 3.")
-
-            if cb_o2.button(
-                "🤖 Auto-Corrigir (Variáveis + Dados na NBR)",
-                use_container_width=True,
-                key="e5_auto_fix_nbr",
-            ):
+            st.error(f"🚨 **MODELO FORA DA NORMA (>29,9%):** {', '.join(vars_fora_norma)}.")
+            cb1, cb2 = st.columns(2)
+            if cb1.button("🤖 Auto-Corrigir (Variáveis + Dados na NBR)", type="primary", use_container_width=True, key="e5_auto_fix_nbr"):
                 df_base_e5 = st.session_state["df_pesquisa"].copy()
-                vars_cand_e5 = [
-                    c for c in df_base_e5.columns
-                    if not any(k in c.upper() for k in IGNORA_COLUNAS_VAR)
-                    and _normalizar_num_ptbr(df_base_e5[c]).notna().sum() >= 3
-                    and _normalizar_num_ptbr(df_base_e5[c]).nunique() >= 2
-                ]
+                vars_cand_e5 = [c for c in df_base_e5.columns if not any(k in c.upper() for k in IGNORA_COLUNAS_VAR) and _normalizar_num_ptbr(df_base_e5[c]).notna().sum() >= 3 and _normalizar_num_ptbr(df_base_e5[c]).nunique() >= 2]
                 for c_n5 in vars_cand_e5 + [st.session_state["ultimo_col_y"]]:
                     df_base_e5[c_n5] = _normalizar_num_ptbr(df_base_e5[c_n5])
-                with st.spinner("Testando combinações (com terreno p/ Casas) e desabilitando dados influentes via DFBETA/Resíduo..."):
-                    top_fix, diag_fix = otimizar_modelos_nbr(
-                        df_trab=df_base_e5,
-                        vars_candidatas=vars_cand_e5,
-                        col_y=st.session_state["ultimo_col_y"],
-                        dados_ia=st.session_state["dados_rascunho_ia"],
-                        meta=meta,
-                        modo_sw=modo_sw,
-                        min_vars=min(2, len(vars_cand_e5)),
-                        max_vars=min(5, len(vars_cand_e5)),
-                        permitir_desabilitar_dados=True,
-                        max_dados_desab=14,
-                        sig_limite=9.9,
-                        exigir_var_terreno=eh_casa_e5,
-                    )
+                with st.spinner("Buscando melhor modelo dentro da NBR 14.653-2..."):
+                    top_fix, _ = otimizar_modelos_nbr(df_trab=df_base_e5, vars_candidatas=vars_cand_e5, col_y=st.session_state["ultimo_col_y"], dados_ia=st.session_state["dados_rascunho_ia"], meta=meta, modo_sw=modo_sw, min_vars=min(2, len(vars_cand_e5)), max_vars=min(5, len(vars_cand_e5)), permitir_desabilitar_dados=True, max_dados_desab=14, sig_limite=9.9, exigir_var_terreno=eh_casa_e5)
                 if top_fix:
-                    melhor_f = top_fix[0]
-                    st.session_state["vars_selecionadas"] = list(melhor_f["vars"])
-                    st.session_state["wiz_vars_manuais_sel"] = list(melhor_f["vars"])
-                    st.session_state["av_valores_vars"] = dict(melhor_f["av_valores"])
-                    st.session_state["ultimo_resultado"] = melhor_f["res"]
-                    st.session_state["ultimo_df_trab"] = melhor_f["df_trab_usado"].copy()
-                    st.session_state["outliers_desabilitados_map"] = _formatar_mapa_desabilitados(melhor_f["outliers_desabilitados"])
+                    mf = top_fix[0]
+                    st.session_state["vars_selecionadas"] = list(mf["vars"])
+                    st.session_state["wiz_vars_manuais_sel"] = list(mf["vars"])
+                    st.session_state["av_valores_vars"] = dict(mf["av_valores"])
+                    st.session_state["ultimo_resultado"] = mf["res"]
+                    st.session_state["ultimo_df_trab"] = mf["df_trab_usado"].copy()
+                    st.session_state["outliers_desabilitados_map"] = _formatar_mapa_desabilitados(mf["outliers_desabilitados"])
                     st.session_state["calculo_salvo_drive"] = False
-                    st.session_state["info_salvamento_drive"] = ""
-                    st.session_state["aderencia_web_res"] = None
                     st.rerun()
                 else:
-                    st.error(
-                        f"🚨 **PRECISA DE MAIS DADOS NA BASE:** {diag_fix.get('motivo_alerta', 'Nenhum modelo atingiu ≤ 30% de significância.')} "
-                        f"Recomendado buscar **+{diag_fix.get('dados_sugeridos_buscar', 8)} amostras** na Etapa 3."
-                    )
-
-            if cb_o3.button("🌐 Mais Dados (Etapa 3)", use_container_width=True, key="e5_go_e3_more"):
+                    st.warning("Nenhum modelo atingiu ≤29,9% — adicione mais amostras na Etapa 3.")
+            if cb2.button("🌐 Ir para Etapa 3 (Mais Dados)", use_container_width=True, key="e5_go_e3_more"):
                 st.session_state["etapa"] = 3
                 st.rerun()
 
-        elif var_pior_sig and val_pior_sig > 9.9:
-            lim_txt = "Grau I de Fundamentação (limite 30%)" if val_pior_sig > 20.0 else "Grau II de Fundamentação (limite 20%)"
-            st.warning(
-                f"⚠️ **Significância acima de 9,9% em `{var_pior_sig}` ({val_pior_sig:.2f}%):** "
-                f"puxando o item 6 da Tabela 1 para **{lim_txt}** (≤9,9% = Grau III | ≤20% = Grau II | ≤30% = Grau I)."
-            )
-            c_s1, c_s2 = st.columns(2)
-            if c_s1.button(
-                "🎯 Ajustar Dados p/ Grau III (Manter Estas Variáveis)",
-                type="primary",
-                use_container_width=True,
-                key="e5_podar_same_vars_99",
-            ):
-                melhor_s, msg_err = _rodar_poda_mesmas_vars(sig_meta_alvo=9.9)
-                if melhor_s is not None:
-                    novo_map = dict(out_map_e5)
-                    novo_map.update(_formatar_mapa_desabilitados(melhor_s["outliers_desabilitados"]))
-                    st.session_state["ultimo_resultado"] = melhor_s["res"]
-                    st.session_state["ultimo_df_trab"] = melhor_s["df_trab_usado"].copy()
-                    st.session_state["outliers_desabilitados_map"] = novo_map
-                    st.session_state["calculo_salvo_drive"] = False
-                    st.session_state["info_salvamento_drive"] = ""
-                    st.session_state["aderencia_web_res"] = None
-                    st.rerun()
-                else:
-                    st.info(f"ℹ️ {msg_err}")
+        # Prepara equação e pacotes de replicação uma única vez
+        eq_laudo = gerar_equacao_laudo_caixa(venc, res["vars_ativas"], st.session_state["av_valores_vars"], obs_extra=meta.get("obs_equacao", ""))
+        df_colar_rep, df_aud_rep = montar_auditoria_replicacao(st.session_state["df_pesquisa"], st.session_state["ultimo_df_trab"], res, st.session_state["ultimo_col_y"])
+        df_micro_idx_e5, n_tot_micro_e5 = montar_tabela_micronumerosidade_indices(st.session_state["ultimo_df_trab"], res, st.session_state["ultimo_col_y"])
+        nome_arq_laudo = f"{_sanitizar_nome_arquivo(meta.get('endereco') or meta.get('bairro') or meta.get('cidade') or 'Calculo_Avaliando')}.xlsx"
+        xlsx_laudo_dedicado = gerar_excel_calculo_laudo(st.session_state["ultimo_df_trab"], res, st.session_state["ultimo_col_y"], meta, st.session_state["av_valores_vars"], eq_laudo, modo_sw, df_base_completa=st.session_state["df_pesquisa"])
 
-            pode_remover_pior = len(res["vars_ativas"]) > 1 and not (
-                eh_casa_e5 and _eh_variavel_terreno(var_pior_sig) and sum(1 for v in res["vars_ativas"] if _eh_variavel_terreno(v)) == 1
-            )
-            if pode_remover_pior and c_s2.button(
-                f"⚡ Re-rodar sem `{var_pior_sig}`",
-                use_container_width=True,
-                key="e5_drop_worst_99",
-            ):
-                novas_vars = [v for v in res["vars_ativas"] if v != var_pior_sig]
-                novos_av = {k: v for k, v in st.session_state["av_valores_vars"].items() if k != var_pior_sig}
-                with st.spinner(f"Recalculando modelo sem {var_pior_sig}..."):
-                    res_novo = _construir_resultado_sisren(
-                        df_base=st.session_state["ultimo_df_trab"],
-                        vars_x=novas_vars,
-                        col_y=st.session_state["ultimo_col_y"],
-                        avaliando=novos_av,
-                        modo=modo_sw,
-                        sig_limite=9.9,
-                    )
-                st.session_state["vars_selecionadas"] = novas_vars
-                st.session_state["wiz_vars_manuais_sel"] = list(novas_vars)
-                st.session_state["av_valores_vars"] = novos_av
-                st.session_state["ultimo_resultado"] = res_novo
-                st.session_state["calculo_salvo_drive"] = False
-                st.session_state["info_salvamento_drive"] = ""
-                st.session_state["aderencia_web_res"] = None
-                st.rerun()
+        n_verm_m = int((df_micro_idx_e5["_cor"] == "vermelho").sum()) if len(df_micro_idx_e5) > 0 else 0
+        lbl_tab_stat = f"📊 2. Micronumerosidade & Estatística ({'🔴 ' + str(n_verm_m) if n_verm_m > 0 else '🟢 OK'})"
 
-        # ==============================================================
-        # DESTAQUE DOS PARÂMETROS DO AVALIANDO USADOS NO CÁLCULO
-        # ==============================================================
-        st.subheader("📌 Parâmetros do Imóvel Avaliando Usados no Cálculo")
-        av_vals_map = st.session_state.get("av_valores_vars") or {}
-        itens_param = [
-            f"📐 **Área Principal (para Valor Total):** {float(meta.get('area_principal') or 0):.2f} m²".replace(".", ","),
-        ]
-        for v_p in res["vars_ativas"]:
-            if v_p in av_vals_map and av_vals_map[v_p] is not None:
-                desc_p = _explicar_indice_variavel(v_p, float(av_vals_map[v_p]))
-                itens_param.append(f"🔹 **{desc_p}**")
+        # 4 ABAS EXECUTIVAS LIMPAS
+        t5_res, t5_stat, t5_kit, t5_fin = st.tabs([
+            "🎯 1. Valor, Equação & Mercado",
+            lbl_tab_stat,
+            f"🧩 3. Kit Replicação ({modo_sw})",
+            "🏁 4. Finalizar, Salvar no Drive & Baixar",
+        ])
 
-        local_cab = " — ".join([x for x in [meta.get("endereco"), meta.get("bairro"), meta.get("cidade")] if str(x or "").strip()])
-        st.info(
-            (f"🏠 **{meta.get('tipologia', 'Imóvel')}** · {local_cab}  \n" if local_cab else "")
-            + "  |  ".join(itens_param)
-        )
+        # --- ABA 1: RESUMO, EQUAÇÃO & MERCADO ---
+        with t5_res:
+            av_vals_map = st.session_state.get("av_valores_vars") or {}
+            itens_param = [f"📐 **Área:** {float(meta.get('area_principal') or 0):.2f} m²".replace(".", ",")]
+            for v_p in res["vars_ativas"]:
+                if v_p in av_vals_map and av_vals_map[v_p] is not None:
+                    itens_param.append(f"🔹 **{_explicar_indice_variavel(v_p, float(av_vals_map[v_p]))}**")
+            st.info(f"🏠 **{meta.get('tipologia', 'Imóvel')}** · {meta.get('endereco', '')} — {meta.get('bairro', '')} / {meta.get('cidade', '')}  \n" + "  |  ".join(itens_param))
+            st.caption(f"📏 **Campo de Arbítrio (±15%):** **{fmt_moeda_ptbr(arb_tot_inf)}** a **{fmt_moeda_ptbr(arb_tot_sup)}**")
 
-        if av_p:
-            st.subheader("🎯 Valor Estimado para o Avaliando")
-            v_tot_med = float(av_p.get("valor_total_mediana") or 0.0)
-            vu_med = float(av_p.get("vu_mediana") or 0.0)
-            arb_tot_inf = v_tot_med * 0.85 if v_tot_med > 0 else float(av_p.get("arbitrio_inf") or 0.0)
-            arb_tot_sup = v_tot_med * 1.15 if v_tot_med > 0 else float(av_p.get("arbitrio_sup") or 0.0)
+            if av_p.get("extrapolacoes"):
+                st.warning("⚠️ **Alerta de Extrapolação:** " + " · ".join(av_p["extrapolacoes"]))
 
-            a1, a2, a3 = st.columns(3)
-            a1.metric("Valor Unitário (Mediana)", f"{fmt_moeda_ptbr(vu_med)}/m²")
-            a2.metric(
-                f"Valor Total ({float(meta.get('area_principal') or 0):.2f} m²)".replace(".", ","),
-                fmt_moeda_ptbr(v_tot_med) if v_tot_med > 0 else "—",
-            )
-            a3.metric(
-                "Amplitude IC 80%",
-                f"{av_p['amplitude_ic80_pct']:.2f}%".replace(".", ","),
-                f"Precisão: {av_p['grau_precisao']}",
-                help="NBR 14.653-2 (Tabela 2 — Grau de Precisão): amplitude do intervalo de confiança de 80% ≤30% = Grau III | 30%–40% = Grau II | 40%–50% = Grau I.",
-            )
-            st.caption(
-                f"📏 **Campo de Arbítrio (±15% sobre o Valor Total):** **{fmt_moeda_ptbr(arb_tot_inf)}** a **{fmt_moeda_ptbr(arb_tot_sup)}**  |  "
-                f"**Resumo NBR 14.653-2:** Fundamentação (Regressores: **{diag['g_reg']}** · Amostra: **{diag['g_dados']}**) · Precisão (IC 80%: **{av_p['grau_precisao']}**)."
-            )
+            st.subheader("📋 Equação Pronta para Colar no Laudo (CAIXA / SisReN)")
+            st.text_area("Copie e cole direto no campo de fundamentação do laudo:", value=eq_laudo, height=105, key="wiz_eq_final")
 
-            # ==============================================================
-            # ESTIMATIVA DE MERCADO REGIONAL (IMÓVEIS ASSEMELHADOS) VS. CÁLCULO
-            # ==============================================================
+            # Comparativo de Mercado Regional vs Cálculo
             st.divider()
-            st.subheader("🏘️ Estimativa de Mercado Regional (Imóveis Assemelhados) vs. Cálculo")
-            ref_local = estimar_referencia_local_amostra(
-                st.session_state["df_pesquisa"], meta, st.session_state.get("av_valores_vars"), st.session_state["ultimo_col_y"]
-            )
+            st.subheader("🏘️ Mercado Regional vs. Valor do Cálculo")
+            ref_local = estimar_referencia_local_amostra(st.session_state["df_pesquisa"], meta, av_vals_map, st.session_state["ultimo_col_y"])
             chave_mkt = f"{meta.get('cidade')}|{meta.get('bairro')}|{meta.get('tipologia')}|{round(float(meta.get('area_principal') or 0), 1)}"
-
-            # Dispara consulta automática de imóveis assemelhados na região (1x por imóvel avaliando) se tiver API Key
             rodar_mkt_auto = bool(api_key) and bool(str(meta.get("cidade") or "").strip()) and (st.session_state.get("mercado_regional_chave") != chave_mkt)
-            c_mk_hdr1, c_mk_hdr2 = st.columns([2.6, 1.4])
-            c_mk_hdr1.caption(
-                "Comparação direta entre o valor encontrado pela regressão e a **estimativa de mercado em imóveis assemelhados na região** "
-                "(imobiliárias/portais web + referência local), para detectar discrepâncias na hora."
-            )
-            rodar_mkt_btn = c_mk_hdr2.button(
-                "🔄 Atualizar Consulta Regional (Web)",
-                use_container_width=True,
-                key="e5_btn_refresh_mkt",
-            )
-
-            if rodar_mkt_auto or rodar_mkt_btn:
-                if not api_key:
-                    st.warning("Informe sua Chave API Gemini na barra lateral (ou conecte o Drive da empresa) para consultar anúncios assemelhados na web.")
-                else:
-                    with st.status("🌐 Consultando imóveis assemelhados na região para estimar o valor de mercado...", expanded=False) as st_mkt:
+            if rodar_mkt_auto or st.button("🔄 Atualizar Estimativa de Mercado (Web)", key="e5_btn_refresh_mkt"):
+                if api_key:
+                    with st.spinner("Consultando imóveis assemelhados na região..."):
                         try:
-                            res_mkt = estimar_valor_mercado_regional_web(
-                                api_key=api_key,
-                                meta=meta,
-                                av_valores=st.session_state.get("av_valores_vars"),
-                            )
-                            st.session_state["mercado_regional_res"] = res_mkt
+                            st.session_state["mercado_regional_res"] = estimar_valor_mercado_regional_web(api_key=api_key, meta=meta, av_valores=av_vals_map)
                             st.session_state["mercado_regional_chave"] = chave_mkt
-                            st_mkt.update(label="✅ Estimativa de mercado regional atualizada!", state="complete", expanded=False)
-                        except Exception as exc_mkt:
-                            st_mkt.update(label=f"⚠️ Consulta web indisponível ({exc_mkt}) — usando referência local.", state="error", expanded=False)
+                        except Exception:
+                            pass
 
             mkt_web = st.session_state.get("mercado_regional_res")
             usar_web_mkt = bool(mkt_web and mkt_web.get("sucesso") and float(mkt_web.get("valor_total_medio") or 0) > 0)
-
             if usar_web_mkt:
-                v_mkt_tot = float(mkt_web["valor_total_medio"])
-                vu_mkt = float(mkt_web["vu_medio"])
-                v_mkt_min = float(mkt_web.get("valor_total_min") or 0.0)
-                v_mkt_max = float(mkt_web.get("valor_total_max") or 0.0)
-                fonte_mkt_lbl = "Consulta Web (Imóveis Assemelhados)"
+                v_mkt_tot, vu_mkt, fonte_mkt_lbl = float(mkt_web["valor_total_medio"]), float(mkt_web["vu_medio"]), "Consulta Web"
             elif ref_local and float(ref_local.get("valor_total_medio") or 0) > 0:
-                v_mkt_tot = float(ref_local["valor_total_medio"])
-                vu_mkt = float(ref_local["vu_medio"])
-                v_mkt_min = float(ref_local.get("valor_total_min") or 0.0)
-                v_mkt_max = float(ref_local.get("valor_total_max") or 0.0)
-                fonte_mkt_lbl = ref_local["fonte"]
+                v_mkt_tot, vu_mkt, fonte_mkt_lbl = float(ref_local["valor_total_medio"]), float(ref_local["vu_medio"]), ref_local["fonte"]
             else:
-                v_mkt_tot = 0.0
-                vu_mkt = 0.0
-                v_mkt_min = 0.0
-                v_mkt_max = 0.0
-                fonte_mkt_lbl = ""
+                v_mkt_tot, vu_mkt, fonte_mkt_lbl = 0.0, 0.0, ""
 
             if v_mkt_tot > 0 and v_tot_med > 0:
                 disc_rs = v_tot_med - v_mkt_tot
                 disc_pct = (disc_rs / v_mkt_tot) * 100.0
-
-                mc1, mc2, mc3, mc4 = st.columns(4)
-                mc1.metric(
-                    "📌 Estimativa de Mercado (Região)",
-                    fmt_moeda_ptbr(v_mkt_tot),
-                    f"{fmt_moeda_ptbr(vu_mkt)}/m²",
-                )
-                mc2.metric(
-                    "🧮 Valor do Cálculo (Modelo)",
-                    fmt_moeda_ptbr(v_tot_med),
-                    f"{fmt_moeda_ptbr(vu_med)}/m²",
-                )
-                mc3.metric(
-                    "⚖️ Discrepância (Cálculo vs. Mercado)",
-                    f"{disc_pct:+.1f}%".replace(".", ","),
-                    fmt_moeda_ptbr(disc_rs),
-                )
-                mc4.metric(
-                    "📊 Faixa de Mercado Regional",
-                    f"{fmt_moeda_ptbr(v_mkt_min)}" if v_mkt_min > 0 else "—",
-                    f"até {fmt_moeda_ptbr(v_mkt_max)}" if v_mkt_max > 0 else fonte_mkt_lbl,
-                )
+                mc1, mc2, mc3 = st.columns(3)
+                mc1.metric(f"📌 Mercado ({fonte_mkt_lbl})", fmt_moeda_ptbr(v_mkt_tot), f"{fmt_moeda_ptbr(vu_mkt)}/m²")
+                mc2.metric("🧮 Valor do Cálculo", fmt_moeda_ptbr(v_tot_med), f"{fmt_moeda_ptbr(vu_med)}/m²")
+                mc3.metric("⚖️ Discrepância", f"{disc_pct:+.1f}%".replace(".", ","), fmt_moeda_ptbr(disc_rs))
 
                 if abs(disc_pct) <= 12.0:
-                    st.success(
-                        f"✅ **CÁLCULO COERENTE COM O MERCADO REGIONAL ({fonte_mkt_lbl}):** "
-                        f"o valor estatístico ({fmt_moeda_ptbr(v_tot_med)}) está a apenas **{disc_pct:+.1f}%** da estimativa de mercado ({fmt_moeda_ptbr(v_mkt_tot)})."
-                    )
+                    st.success(f"✅ Cálculo coerente com o mercado regional ({disc_pct:+.1f}%).")
                 elif abs(disc_pct) <= 20.0:
-                    st.warning(
-                        f"⚠️ **ATENÇÃO — DIVERGÊNCIA MODERADA ({disc_pct:+.1f}%):** "
-                        f"o cálculo ({fmt_moeda_ptbr(v_tot_med)}) difere em **{fmt_moeda_ptbr(disc_rs)}** da estimativa de mercado regional ({fmt_moeda_ptbr(v_mkt_tot)}). "
-                        "Confira os parâmetros do imóvel avaliando acima (padrão, conservação, setor, relação terreno/construção) ou avalie o campo de arbítrio (±15%)."
-                    )
+                    st.warning(f"⚠️ Divergência moderada ({disc_pct:+.1f}%). Verifique os parâmetros ou o campo de arbítrio.")
                 else:
-                    st.error(
-                        f"🚨 **ALERTA DE DISCREPÂNCIA CRÍTICA ({disc_pct:+.1f}% / {fmt_moeda_ptbr(disc_rs)}):** "
-                        f"o valor do cálculo ({fmt_moeda_ptbr(v_tot_med)}) está MUITO distante da estimativa de mercado regional ({fmt_moeda_ptbr(v_mkt_tot)})! "
-                        "NÃO entregue sem revisar: verifique se há extrapolação nas variáveis do avaliando, transformação instável (ex.: `1/y`), erro de unidade/área ou amostras fora do padrão."
-                    )
+                    st.error(f"🚨 Discrepância crítica ({disc_pct:+.1f}%). Revise variáveis ou re-otimize abaixo.")
 
-                # Atalho direto na Etapa 5: Busca de Valor pelo Valor de Mercado Regional (dentro da NBR)
                 if abs(disc_pct) > 10.0 and vu_mkt > 0:
-                    if st.button(
-                        f"🎯 Re-otimizar (Auto-Simulações + Busca de Valor) buscando {fmt_moeda_ptbr(v_mkt_tot)} dentro da NBR",
-                        type="primary" if abs(disc_pct) > 15.0 else "secondary",
-                        use_container_width=True,
-                        key="e5_btn_busca_valor_mkt",
-                    ):
+                    if st.button(f"🎯 Re-otimizar (Busca de Valor) aproximando de {fmt_moeda_ptbr(v_mkt_tot)} dentro da NBR", type="primary" if abs(disc_pct) > 15 else "secondary", use_container_width=True, key="e5_btn_busca_valor_mkt"):
                         df_b5 = st.session_state["df_pesquisa"].copy()
                         if "Habilitado" in df_b5.columns and st.session_state.get("wiz_modo_ast_e4", "").startswith("🔒"):
                             df_b5 = df_b5[_parse_bool_habilitado(df_b5["Habilitado"])].copy()
-                        vars_c5 = [
-                            c for c in df_b5.columns
-                            if not any(k in c.upper() for k in IGNORA_COLUNAS_VAR)
-                            and _normalizar_num_ptbr(df_b5[c]).notna().sum() >= 3
-                            and _normalizar_num_ptbr(df_b5[c]).nunique() >= 2
-                        ]
+                        vars_c5 = [c for c in df_b5.columns if not any(k in c.upper() for k in IGNORA_COLUNAS_VAR) and _normalizar_num_ptbr(df_b5[c]).notna().sum() >= 3 and _normalizar_num_ptbr(df_b5[c]).nunique() >= 2]
                         for c_n in vars_c5 + [st.session_state["ultimo_col_y"]]:
                             df_b5[c_n] = _normalizar_num_ptbr(df_b5[c_n])
-                        with st.spinner(f"Buscando melhor modelo dentro da NBR 14.653-2 mais próximo de {fmt_moeda_ptbr(v_mkt_tot)}..."):
-                            top_bv, diag_bv = otimizar_modelos_nbr(
-                                df_trab=df_b5,
-                                vars_candidatas=vars_c5,
-                                col_y=st.session_state["ultimo_col_y"],
-                                dados_ia=st.session_state["dados_rascunho_ia"],
-                                meta=meta,
-                                modo_sw=modo_sw,
-                                min_vars=min(2, len(vars_c5)),
-                                max_vars=min(5, len(vars_c5)),
-                                permitir_desabilitar_dados=True,
-                                max_dados_desab=min(14, max(4, int(len(df_b5) * 0.30))),
-                                sig_limite=9.9,
-                                exigir_var_terreno=eh_casa_e5,
-                                vu_ref_mercado=vu_mkt,
-                                modo_busca_valor=True,
-                                tolerancia_alvo_pct=15.0,
-                            )
+                        with st.spinner("Buscando modelo NBR mais próximo do valor de mercado..."):
+                            top_bv, diag_bv = otimizar_modelos_nbr(df_trab=df_b5, vars_candidatas=vars_c5, col_y=st.session_state["ultimo_col_y"], dados_ia=st.session_state["dados_rascunho_ia"], meta=meta, modo_sw=modo_sw, min_vars=min(2, len(vars_c5)), max_vars=min(5, len(vars_c5)), permitir_desabilitar_dados=True, max_dados_desab=min(14, max(4, int(len(df_b5) * 0.30))), sig_limite=9.9, exigir_var_terreno=eh_casa_e5, vu_ref_mercado=vu_mkt, modo_busca_valor=True, tolerancia_alvo_pct=15.0)
                         if top_bv:
                             mel_bv = top_bv[0]
                             st.session_state["vars_selecionadas"] = list(mel_bv["vars"])
@@ -8533,376 +8540,157 @@ elif st.session_state["etapa"] == 5:
                             st.session_state["ultimo_resultado"] = mel_bv["res"]
                             st.session_state["ultimo_df_trab"] = mel_bv["df_trab_usado"].copy()
                             st.session_state["outliers_desabilitados_map"] = _formatar_mapa_desabilitados(mel_bv["outliers_desabilitados"])
-                            st.session_state["sugestoes_modelos_nbr"] = top_bv
-                            st.session_state["diag_otimizacao_nbr"] = diag_bv
                             st.session_state["calculo_salvo_drive"] = False
-                            st.session_state["info_salvamento_drive"] = ""
-                            st.session_state["aderencia_web_res"] = None
                             st.rerun()
                         else:
-                            st.error(
-                                f"🚨 **Novos dados necessários:** {diag_bv.get('motivo_alerta', 'Nenhum modelo dentro da NBR convergiu para o valor de mercado.')} "
-                                "Volte na Etapa 3 para adicionar mais amostras comparáveis."
-                            )
+                            st.error(f"🚨 {diag_bv.get('motivo_alerta', 'Base precisa de novos dados na Etapa 3.')}")
 
-                if usar_web_mkt:
-                    with st.expander(f"🔎 Ver imóveis assemelhados consultados na região ({len(mkt_web.get('assemelhados') or [])} registros)", expanded=False):
-                        if mkt_web.get("resumo_tecnico"):
-                            st.info(mkt_web["resumo_tecnico"])
-                        if mkt_web.get("assemelhados"):
-                            st.dataframe(pd.DataFrame(mkt_web["assemelhados"]), use_container_width=True, hide_index=True)
-                        if ref_local:
-                            st.caption(
-                                f"📊 Referência cruzada da própria base ({ref_local['n_comp']} mais próximos): "
-                                f"**{fmt_moeda_ptbr(ref_local['valor_total_medio'])}** ({fmt_moeda_ptbr(ref_local['vu_medio'])}/m²)."
-                            )
-                        if mkt_web.get("fontes"):
-                            st.markdown("**🔗 Fontes consultadas:**")
-                            for fw in mkt_web["fontes"]:
-                                st.markdown(f"- [{fw['titulo']}]({fw['url']})")
-
-            # Quadro Completo de Aderência Compra & Venda vs. Cálculo + Justificativa com Pesquisa Web
+            # Aderência Compra & Venda (se informado na Etapa 2)
             v_cv = float(meta.get("valor_compra_venda", 0.0))
             v_fin = float(meta.get("valor_financiado", 0.0))
             if v_cv > 0 and v_tot_med > 0:
+                st.divider()
+                st.subheader("⚖️ Aderência: Compra & Venda vs. Cálculo")
                 desvio_rs = v_cv - v_tot_med
                 desvio_pct = (desvio_rs / v_tot_med) * 100.0
-                area_av = float(meta.get("area_principal") or 1.0)
-                vu_cv = v_cv / area_av if area_av > 0 else 0.0
-
-                st.divider()
-                st.subheader("⚖️ Aderência: Valor de Compra & Venda vs. Valor do Cálculo")
-                ad1, ad2, ad3, ad4 = st.columns(4)
-                ad1.metric("Valor Total Compra & Venda", fmt_moeda_ptbr(v_cv), f"{fmt_moeda_ptbr(vu_cv)}/m²")
-                ad2.metric("Valor Total do Cálculo", fmt_moeda_ptbr(v_tot_med), f"{fmt_moeda_ptbr(vu_med)}/m²")
-                ad3.metric("Diferença (C&V − Cálculo)", fmt_moeda_ptbr(desvio_rs), f"{desvio_pct:+.1f}%".replace(".", ","))
-                ad4.metric(
-                    "Valor a Financiar",
-                    fmt_moeda_ptbr(v_fin) if v_fin > 0 else "Não informado",
-                    f"{(v_fin / v_tot_med * 100):.1f}% do cálculo" if (v_fin > 0 and v_tot_med > 0) else "—",
-                )
-
-                if abs(desvio_pct) <= 15:
-                    st.success(
-                        f"✅ **Aderente ao Campo de Arbítrio (±15%):** Compra & Venda ({fmt_moeda_ptbr(v_cv)}) está a **{desvio_pct:+.1f}%** "
-                        f"do Valor do Cálculo ({fmt_moeda_ptbr(v_tot_med)})."
-                    )
-                elif abs(desvio_pct) <= 25:
-                    st.warning(
-                        f"⚠️ **Levemente fora do Campo de Arbítrio (±15%):** Compra & Venda ({fmt_moeda_ptbr(v_cv)}) está **{desvio_pct:+.1f}%** "
-                        f"({fmt_moeda_ptbr(desvio_rs)}) em relação ao Valor do Cálculo ({fmt_moeda_ptbr(v_tot_med)}). Recomenda-se justificar com pesquisa de mercado abaixo."
-                    )
-                else:
-                    st.error(
-                        f"🚨 **Fora da faixa de aderência:** Compra & Venda ({fmt_moeda_ptbr(v_cv)}) apresenta diferença de **{desvio_pct:+.1f}%** "
-                        f"({fmt_moeda_ptbr(desvio_rs)}) em relação ao Valor do Cálculo ({fmt_moeda_ptbr(v_tot_med)}). "
-                        "Confira a análise com anúncios semelhantes na região abaixo."
-                    )
-
-                # Pesquisa automática na web (quando fora da faixa >15% e chave ativa) ou sob demanda pelo botão
-                chave_ad = f"{round(v_cv, 2)}|{round(v_tot_med, 2)}|{meta.get('cidade')}|{meta.get('bairro')}|{meta.get('area_principal')}"
-                rodar_ad_auto = (abs(desvio_pct) > 15.0) and bool(api_key) and (st.session_state.get("aderencia_web_chave") != chave_ad)
-                rodar_ad_btn = st.button(
-                    "🌐 Pesquisar Anúncios Semelhantes na Região e Gerar Justificativa Fundamentada",
-                    type="primary" if st.session_state.get("aderencia_web_res") is None else "secondary",
-                    use_container_width=True,
-                )
-                if rodar_ad_auto or rodar_ad_btn:
-                    if not api_key:
-                        st.warning("Conecte o Drive da empresa (ou informe sua Chave API Gemini na barra lateral) para rodar a pesquisa web de aderência.")
-                    else:
-                        with st.status("🌐 Pesquisando anúncios semelhantes na região para fundamentar a aderência de valor...", expanded=True) as st_ad:
-                            st.write(
-                                f"🔎 Comparando **{meta.get('tipologia')} de {area_av:.2f} m²** em **{meta.get('bairro')} — {meta.get('cidade')}** "
-                                f"(C&V {fmt_moeda_ptbr(v_cv)} vs. Cálculo {fmt_moeda_ptbr(v_tot_med)}) com anúncios ativos..."
-                            )
-                            res_ad = analisar_aderencia_mercado_web(
-                                api_key=api_key,
-                                meta=meta,
-                                valor_calculo=v_tot_med,
-                                vu_calculo=vu_med,
-                                valor_compra_venda=v_cv,
-                                valor_financiado=v_fin,
-                                arbitrio_inf=arb_tot_inf,
-                                arbitrio_sup=arb_tot_sup,
-                                av_valores=st.session_state.get("av_valores_vars"),
-                            )
-                            st.session_state["aderencia_web_res"] = res_ad
-                            st.session_state["aderencia_web_chave"] = chave_ad
-                            st_ad.update(label="✅ Justificativa de aderência fundamentada com pesquisa web pronta!", state="complete", expanded=False)
-
+                ad1, ad2, ad3 = st.columns(3)
+                ad1.metric("Compra & Venda", fmt_moeda_ptbr(v_cv))
+                ad2.metric("Diferença (C&V − Cálculo)", fmt_moeda_ptbr(desvio_rs), f"{desvio_pct:+.1f}%".replace(".", ","))
+                ad3.metric("Valor a Financiar", fmt_moeda_ptbr(v_fin) if v_fin > 0 else "—", f"{(v_fin / v_tot_med * 100):.1f}% do cálculo" if v_fin > 0 else "")
+                if st.button("🌐 Gerar Justificativa Técnica com Anúncios Web", use_container_width=True):
+                    if api_key:
+                        with st.spinner("Pesquisando anúncios semelhantes e redigindo justificativa..."):
+                            st.session_state["aderencia_web_res"] = analisar_aderencia_mercado_web(api_key, meta, v_tot_med, vu_med, v_cv, v_fin, arb_tot_inf, arb_tot_sup, av_vals_map)
                 if st.session_state.get("aderencia_web_res"):
-                    res_ad = st.session_state["aderencia_web_res"]
-                    with st.expander("📑 Justificativa Técnica de Aderência com Pesquisa de Mercado na Web", expanded=True):
-                        if res_ad.get("aviso"):
-                            st.warning(res_ad["aviso"])
-                        st.markdown(res_ad.get("texto_md", ""))
-                        if res_ad.get("fontes"):
-                            st.markdown("**🔗 Fontes consultadas na pesquisa web:**")
-                            for fw in res_ad["fontes"]:
-                                st.markdown(f"- [{fw['titulo']}]({fw['url']})")
+                    st.markdown(st.session_state["aderencia_web_res"].get("texto_md", ""))
 
-            if av_p["extrapolacoes"]:
-                st.warning("⚠️ **Alerta de Extrapolação:** " + " | ".join(av_p["extrapolacoes"]))
+        # --- ABA 2: MICRONUMEROSIDADE POR ÍNDICE & ESTATÍSTICA ---
+        with t5_stat:
+            if len(df_micro_idx_e5) > 0:
+                st.subheader(f"📊 Micronumerosidade por Índice ({n_tot_micro_e5} dados ativos no modelo)")
+                balao_guia(
+                    "🚦 Como ler as cores desta tabela",
+                    "🟢 <b>Verde:</b> bastante dados para operar com segurança (≥18% e folga ≥3). · "
+                    "🟡 <b>Amarelo:</b> poucos dados (cuidado ao desabilitar). · "
+                    "🔴 <b>Vermelho:</b> abaixo de 10% ou abaixo do mínimo da ABNT NBR 14.653-2 (Anexo A, item A.2.1).",
+                )
+                st.dataframe(_estilizar_tabela_micro_st(df_micro_idx_e5), use_container_width=True, hide_index=True)
 
-        # Equação Pronta para Laudo CAIXA / Emergência
-        eq_laudo = gerar_equacao_laudo_caixa(
-            venc=venc,
-            vars_ativas=res["vars_ativas"],
-            av_valores=st.session_state["av_valores_vars"],
-            obs_extra=meta.get("obs_equacao", ""),
-        )
-        st.subheader("📋 Equação Pronta para Colar no Laudo (Padrão CAIXA / SisReN)")
-        st.text_area("Copie e cole direto no laudo:", value=eq_laudo, height=115, key="wiz_eq_final")
-
-        # Tabela de coeficientes
-        with st.expander("📐 Ver Tabela de Coeficientes, Transformações e Semáforo Econométrico", expanded=True):
+            st.subheader("🚦 Significância Individual & Coeficientes")
             eq_rows = [
                 {
                     "Variável": v,
-                    "Parâmetro Avaliando": _explicar_indice_variavel(v, float(av_vals_map[v])) if (v in av_vals_map and av_vals_map[v] is not None) else "—",
-                    "Transformação": venc["transf_x"][v],
-                    "Coeficiente (β)": round(float(venc["model"].params[v]), 6),
-                    "Significância (%)": round(venc["pvals_pct"][v], 2),
-                    "Status Sig.": "🔴 >29,9% (Fora NBR)" if float(venc["pvals_pct"][v]) > 29.9 else ("🟡 >9,9% (Atenção)" if float(venc["pvals_pct"][v]) > 9.9 else "🟢 ≤9,9% (Grau III)"),
-                    "FIV / VIF": venc["vifs"][v],
+                    "Avaliando": _explicar_indice_variavel(v, float(av_vals_map[v])) if (v in av_vals_map and av_vals_map[v] is not None) else "—",
+                    "Transf.": venc["transf_x"][v],
+                    "Coef. (β)": round(float(venc["model"].params[v]), 6),
+                    "Sig. (%)": round(venc["pvals_pct"][v], 2),
+                    "Status": "🔴 >29,9%" if float(venc["pvals_pct"][v]) > 29.9 else ("🟡 >9,9%" if float(venc["pvals_pct"][v]) > 9.9 else "🟢 Grau III"),
+                    "FIV": venc["vifs"][v],
                 }
                 for v in res["vars_ativas"]
             ]
             st.dataframe(pd.DataFrame(eq_rows), use_container_width=True, hide_index=True)
             st.caption(f"Variável Dependente: **{venc['transf_y']}** | Intercepto (β₀): **{float(venc['model'].params['const']):.6f}**")
 
-            s1, s2, s3, s4 = st.columns(4)
+            s1, s2, s3 = st.columns(3)
             s1.metric("Shapiro-Wilk", f"p = {diag['shapiro_p']}", "OK" if (diag["shapiro_p"] or 0) > 0.05 else "Atenção")
             s2.metric("Breusch-Pagan", f"p = {diag['bp_p']}", "OK" if (diag["bp_p"] or 1) > 0.05 else "Atenção")
             s3.metric("Durbin-Watson", f"{diag['durbin_watson']}", "OK" if 1.5 <= diag["durbin_watson"] <= 2.5 else "Verificar")
-            if diag.get("moran"):
-                s4.metric("Moran's I", f"I = {diag['moran']['I']}", f"p = {diag['moran']['p_value']}")
+
+            g1, g2 = st.columns(2)
+            with g1:
+                fig1, ax1 = plt.subplots(figsize=(5.4, 3.2))
+                ax1.scatter(venc["y_raw"], venc["y_pred_orig"], alpha=0.85, color="#1F4E78")
+                mn_g, mx_g = min(venc["y_raw"].min(), venc["y_pred_orig"].min()), max(venc["y_raw"].max(), venc["y_pred_orig"].max())
+                ax1.plot([mn_g, mx_g], [mn_g, mx_g], "--", color="#B91C1C", linewidth=1.2)
+                ax1.set_title("Observado vs. Estimado (R$/m²)"); ax1.grid(alpha=0.25)
+                st.pyplot(fig1); plt.close(fig1)
+            with g2:
+                fig2, ax2 = plt.subplots(figsize=(5.4, 3.2))
+                ax2.scatter(np.arange(1, len(diag["resid_stud"]) + 1), diag["resid_stud"], alpha=0.85, color="#2E5B4E")
+                ax2.axhline(2.0, color="#B91C1C", linestyle="--", linewidth=1); ax2.axhline(-2.0, color="#B91C1C", linestyle="--", linewidth=1); ax2.axhline(0.0, color="#64748B", linewidth=0.8)
+                ax2.set_title("Resíduos Studentizados (±2σ)"); ax2.grid(alpha=0.25)
+                st.pyplot(fig2); plt.close(fig2)
+
+            with st.expander("🎓 Defesa Técnica Pronta para o Laudo", expanded=False):
+                st.text_area("Justificativa metodológica:", value=res["defesa_texto"], height=180, key="wiz_defesa")
+
+        # --- ABA 3: KIT REPLICAÇÃO SISREN / SISDEA ---
+        with t5_kit:
+            n_hab_r = int((df_aud_rep["Status_SisReN_SisDEA"] == "HABILITADO").sum())
+            n_des_r = int((df_aud_rep["Status_SisReN_SisDEA"] == "DESABILITADO").sum())
+            balao_guia(
+                f"🧩 Como replicar no {modo_sw} em 3 passos",
+                f"1) Baixe o Kit na aba 4 e cole a aba <code>1_Colar_SisReN_SisDEA</code> ({n_hab_r} dados habilitados) no {modo_sw}. "
+                f"2) Configure as transformações (Y = <code>{venc['transf_y']}</code>). "
+                "3) Digite os parâmetros do avaliando e confira se R² e Valor Unitário batem.",
+            )
+            if out_map_e5:
+                if st.button(f"🔄 Reabilitar Todos os {len(out_map_e5)} Dados Desabilitados pelo Robô", key="e5_reabilitar_todos"):
+                    df_full_re = st.session_state["df_pesquisa"].copy()
+                    for c_r in res["vars_ativas"] + [st.session_state["ultimo_col_y"]]:
+                        if c_r in df_full_re.columns:
+                            df_full_re[c_r] = _normalizar_num_ptbr(df_full_re[c_r])
+                    st.session_state["ultimo_resultado"] = _construir_resultado_sisren(df_base=df_full_re, vars_x=res["vars_ativas"], col_y=st.session_state["ultimo_col_y"], avaliando=st.session_state["av_valores_vars"], modo=modo_sw, sig_limite=9.9)
+                    st.session_state["ultimo_df_trab"] = df_full_re.copy()
+                    st.session_state["outliers_desabilitados_map"] = {}
+                    st.session_state["calculo_salvo_drive"] = False
+                    st.rerun()
+
+            kt1, kt2 = st.tabs([f"✅ Habilitados p/ Colar ({n_hab_r})", f"🔍 Auditoria Completa ({n_hab_r} hab. / {n_des_r} desab.)"])
+            with kt1:
+                st.dataframe(df_colar_rep, use_container_width=True, hide_index=True)
+            with kt2:
+                st.dataframe(df_aud_rep, use_container_width=True, hide_index=True)
+
+        # --- ABA 4: FINALIZAR, SALVAR NO DRIVE & BAIXAR ---
+        with t5_fin:
+            service_save, err_save_drv = obter_servico_drive()
+            if st.session_state.get("calculo_salvo_drive") and st.session_state.get("info_salvamento_drive"):
+                st.success(st.session_state["info_salvamento_drive"])
             else:
-                s4.metric("Moran's I", "N/D", "Sem Lat/Lon")
+                balao_guia(
+                    "🏁 Modo Rascunho — Só grava no Drive quando você confirmar",
+                    "Teste quantas variáveis quiser sem duplicar arquivos no Drive. Quando aprovar este cálculo, clique abaixo para salvar o Excel do laudo e "
+                    "gravar o imóvel avaliado (com <b>todos os dados da unidade, vagas e condomínio</b>) na Planilha-Mãe estilizada.",
+                    tipo="ok",
+                )
 
-        # Gráficos
-        g1, g2 = st.columns(2)
-        with g1:
-            fig1, ax1 = plt.subplots(figsize=(5.5, 3.4))
-            ax1.scatter(venc["y_raw"], venc["y_pred_orig"], alpha=0.85, color="#1F4E78")
-            mn = min(venc["y_raw"].min(), venc["y_pred_orig"].min())
-            mx = max(venc["y_raw"].max(), venc["y_pred_orig"].max())
-            ax1.plot([mn, mx], [mn, mx], "--", color="#B91C1C", linewidth=1.2)
-            ax1.set_title("Observado vs. Estimado (R$/m²)")
-            ax1.set_xlabel("Observado (R$/m²)")
-            ax1.set_ylabel("Estimado (R$/m²)")
-            ax1.grid(alpha=0.25)
-            st.pyplot(fig1)
-            plt.close(fig1)
-
-        with g2:
-            fig2, ax2 = plt.subplots(figsize=(5.5, 3.4))
-            x_idx = np.arange(1, len(diag["resid_stud"]) + 1)
-            ax2.scatter(x_idx, diag["resid_stud"], alpha=0.85, color="#2E5B4E")
-            ax2.axhline(2.0, color="#B91C1C", linestyle="--", linewidth=1)
-            ax2.axhline(-2.0, color="#B91C1C", linestyle="--", linewidth=1)
-            ax2.axhline(0.0, color="#64748B", linewidth=0.8)
-            ax2.set_title("Resíduos Studentizados (±2σ)")
-            ax2.set_xlabel("Amostra")
-            ax2.set_ylabel("Resíduo")
-            ax2.grid(alpha=0.25)
-            st.pyplot(fig2)
-            plt.close(fig2)
-
-        with st.expander("🎓 Defesa Técnica e Acadêmica (Pronta para o Laudo CAIXA)", expanded=False):
-            st.text_area("Justificativa metodológica:", value=res["defesa_texto"], height=240, key="wiz_defesa")
-
-        # Kit Visual de Replicação Rápida para SisReN / SisDEA (Auditoria CAIXA)
-        df_colar_rep, df_aud_rep = montar_auditoria_replicacao(
-            df_base_completa=st.session_state["df_pesquisa"],
-            df_trab=st.session_state["ultimo_df_trab"],
-            res=res,
-            col_y=st.session_state["ultimo_col_y"],
-        )
-        n_hab_rep = int((df_aud_rep["Status_SisReN_SisDEA"] == "HABILITADO").sum())
-        n_des_rep = int((df_aud_rep["Status_SisReN_SisDEA"] == "DESABILITADO").sum())
-
-        with st.expander(
-            f"📋 Kit de Replicação no {modo_sw} (Auditoria) — {n_hab_rep} Habilitados | {n_des_rep} Desabilitados",
-            expanded=True,
-        ):
-            st.caption(
-                f"Use este espelho (e o Excel completo abaixo) para replicar o cálculo no **{modo_sw}** em 2 minutos e gerar o arquivo oficial `.ren`/`.dea` para auditoria."
-            )
-            r_c1, r_c2, r_c3, r_c4 = st.columns(4)
-            r_c1.metric("Dados Habilitados", n_hab_rep)
-            r_c2.metric("Dados Desabilitados", n_des_rep)
-            r_c3.metric("Transf. Dependente (Y)", venc.get("transf_y", "y"))
-            r_c4.metric("Intercepto (β₀)", f"{float(venc['model'].params['const']):.6f}")
-
-            st.markdown(f"**1. Variáveis, Transformações e Valores do Avaliando para configurar no {modo_sw}:**")
-            tab_rep_vars = [
-                {
-                    "Papel": "Dependente (Y)",
-                    "Variável": st.session_state["ultimo_col_y"],
-                    "Tipo": "Quantitativa",
-                    "Transformação": venc.get("transf_y", "y"),
-                    "Valor no Avaliando": f"R$ {av_p['vu_mediana']:,.2f}/m²" if av_p else "—",
-                }
-            ]
-            for v in res["vars_ativas"]:
-                tab_rep_vars.append({
-                    "Papel": "Independente (X)",
-                    "Variável": v,
-                    "Tipo": _tipo_variavel_sisren_dea(v),
-                    "Transformação": venc["transf_x"].get(v, "x"),
-                    "Valor no Avaliando": st.session_state["av_valores_vars"].get(v, ""),
-                })
-            st.dataframe(pd.DataFrame(tab_rep_vars), use_container_width=True, hide_index=True)
-
-            st.markdown("**2. Mapa de Dados Habilitados vs. Desabilitados:**")
-            filtro_aud = st.radio(
-                "Exibir:",
-                ["Todos os dados", f"Apenas Desabilitados ({n_des_rep})", f"Apenas Habilitados ({n_hab_rep})"],
-                horizontal=True,
-                key="wiz_filtro_aud",
-            )
-            if "Desabilitados" in filtro_aud:
-                df_show_aud = df_aud_rep[df_aud_rep["Status_SisReN_SisDEA"] == "DESABILITADO"]
-            elif "Habilitados" in filtro_aud:
-                df_show_aud = df_aud_rep[df_aud_rep["Status_SisReN_SisDEA"] == "HABILITADO"]
+            if service_save is not None:
+                gravar_ultimo_calc = st.checkbox("Incluir o imóvel avaliado (unidade, vagas e condomínio) como 'Último Cálculo' na Planilha-Mãe", value=True, key="e5_chk_gravar_ultimo")
+                lbl_btn_fin = "🔄 Atualizar Versão Salva no Drive" if st.session_state.get("calculo_salvo_drive") else "✅ Finalizar Cálculo e Salvar no Google Drive"
+                if st.button(lbl_btn_fin, type="primary", use_container_width=True, key="e5_btn_finalizar_drive"):
+                    with st.spinner("Gravando planilha oficial e atualizando Planilha-Mãe colorida no Drive..."):
+                        try:
+                            _, _, calculos_id, nome_cid_drv = drive_garantir_arvore_cidade(service_save, meta.get("cidade") or "Geral", tipologia=meta.get("tipologia") or "Casa", regiao=meta.get("regiao") or "", bairro=meta.get("bairro") or "")
+                            _, ac_laudo = drive_salvar_bytes(service_save, calculos_id, nome_arq_laudo, xlsx_laudo_dedicado)
+                            msg_mae_fin = ""
+                            if gravar_ultimo_calc:
+                                df_feed = st.session_state["df_pesquisa"].copy()
+                                if st.session_state.get("base_mesclada_cidades") and "Cidade" in df_feed.columns and meta.get("cidade"):
+                                    cid_alvo_n = _norm_cidade_setor(meta.get("cidade"))
+                                    df_feed = df_feed[df_feed["Cidade"].apply(_norm_cidade_setor) == cid_alvo_n].copy()
+                                if av_p and meta.get("endereco"):
+                                    linha_av = montar_registro_avaliando_para_planilha_mae(meta, st.session_state["av_valores_vars"], vu_estimado=vu_med, col_y=st.session_state["ultimo_col_y"])
+                                    df_feed = mesclar_sem_duplicatas(df_feed, pd.DataFrame([linha_av]))
+                                nm_mae, _, tot_mae, ac_mae = drive_alimentar_planilha_mae(service_save, meta.get("cidade") or "Geral", meta["tipologia"], df_feed, origem_tag="Último Cálculo", regiao=meta.get("regiao") or "", bairro=meta.get("bairro") or "")
+                                msg_mae_fin = f"  \n• Planilha-Mãe atualizada: `{PASTA_DRIVE_PADRAO}/{nome_cid_drv}/{nm_mae}` ({ac_mae} — **{tot_mae}** amostras)"
+                            st.session_state["calculo_salvo_drive"] = True
+                            st.session_state["info_salvamento_drive"] = f"✅ **Salvo no Google Drive:**  \n• Laudo: `{PASTA_DRIVE_PADRAO}/{nome_cid_drv}/{PASTA_CALCULOS_LAUDOS}/{nome_arq_laudo}` ({ac_laudo})" + msg_mae_fin
+                            st.rerun()
+                        except Exception as exc_drv:
+                            st.error(f"Erro ao salvar no Drive: {exc_drv}")
             else:
-                df_show_aud = df_aud_rep
-            st.dataframe(df_show_aud, use_container_width=True, hide_index=True)
+                st.caption(f"☁️ Google Drive desconectado ({err_save_drv}). Você pode baixar as planilhas abaixo normalmente.")
 
-        # Geração automática da planilha exclusiva do laudo (Pacote Completo de Replicação nomeado com o endereço)
-        nome_arq_laudo = f"{_sanitizar_nome_arquivo(meta.get('endereco') or meta.get('bairro') or 'Calculo_Laudo')}.xlsx"
-        xlsx_laudo_dedicado = gerar_excel_calculo_laudo(
-            df_origem=st.session_state["ultimo_df_trab"],
-            res=res,
-            col_y=st.session_state["ultimo_col_y"],
-            meta=meta,
-            av_valores=st.session_state["av_valores_vars"],
-            eq_laudo=eq_laudo,
-            modo_sw=modo_sw,
-            df_base_completa=st.session_state["df_pesquisa"],
-        )
-
-        # ==============================================================
-        # FINALIZAÇÃO MANUAL DO CÁLCULO (SÓ GRAVA NO DRIVE QUANDO CLICAR)
-        # ==============================================================
-        st.divider()
-        st.subheader("🏁 Finalizar Cálculo e Salvar Versão Oficial no Google Drive")
-        service_save, err_save_drv = obter_servico_drive()
-
-        if st.session_state.get("calculo_salvo_drive") and st.session_state.get("info_salvamento_drive"):
-            st.success(st.session_state["info_salvamento_drive"])
-        else:
-            st.info(
-                "📝 **Modo rascunho (ainda não gravado no Drive):** você pode testar quantas combinações de variáveis e dados quiser sem gerar versões extras. "
-                "Quando este for o **cálculo final**, clique no botão abaixo para gravar o Excel do laudo na pasta e registrar o dado do último cálculo na Planilha-Mãe."
-            )
-
-        if service_save is None:
-            st.caption(f"☁️ Google Drive não conectado no momento ({err_save_drv}). Você ainda pode baixar as planilhas manualmente abaixo.")
-        else:
-            gravar_ultimo_calc = st.checkbox(
-                "Incluir também o imóvel avaliado como dado do 'Último Cálculo' na Planilha-Mãe",
-                value=True,
-                key="e5_chk_gravar_ultimo",
-            )
-            lbl_btn_fin = (
-                "🔄 Atualizar Versão Final Salva no Drive"
-                if st.session_state.get("calculo_salvo_drive")
-                else "✅ Finalizar Cálculo e Salvar no Drive (Excel na Pasta + Último Cálculo)"
-            )
-            if st.button(lbl_btn_fin, type="primary", use_container_width=True, key="e5_btn_finalizar_drive"):
-                with st.spinner("Gravando planilha oficial do laudo e atualizando a Planilha-Mãe no Google Drive..."):
-                    try:
-                        _, _, calculos_id, nome_cid_drv = drive_garantir_arvore_cidade(
-                            service_save,
-                            meta.get("cidade") or "Geral",
-                            tipologia=meta.get("tipologia") or "Casa",
-                            regiao=meta.get("regiao") or "",
-                            bairro=meta.get("bairro") or "",
-                        )
-                        _, ac_laudo = drive_salvar_bytes(service_save, calculos_id, nome_arq_laudo, xlsx_laudo_dedicado)
-
-                        msg_mae_fin = ""
-                        if gravar_ultimo_calc:
-                            df_feed = st.session_state["df_pesquisa"].copy()
-                            # Se a base ativa foi mesclada de várias cidades, filtra só a cidade do avaliando p/ não contaminar a Planilha-Mãe individual
-                            if st.session_state.get("base_mesclada_cidades") and "Cidade" in df_feed.columns and meta.get("cidade"):
-                                cid_alvo_n = _norm_cidade_setor(meta.get("cidade"))
-                                df_feed = df_feed[df_feed["Cidade"].apply(_norm_cidade_setor) == cid_alvo_n].copy()
-                            if av_p and meta.get("endereco"):
-                                linha_av = {
-                                    "Habilitado": True,
-                                    "Endereço": meta.get("endereco", ""),
-                                    "Complemento": meta.get("tipologia", ""),
-                                    "Bairro": meta.get("bairro", ""),
-                                    "Informante": "Último Cálculo AvaliaPro",
-                                    "Telefone": "",
-                                    st.session_state["ultimo_col_y"]: round(float(av_p["vu_mediana"]), 2),
-                                }
-                                for v_k, v_val in st.session_state["av_valores_vars"].items():
-                                    if v_k != "AREA_PRINCIPAL":
-                                        linha_av[v_k] = v_val
-                                df_feed = mesclar_sem_duplicatas(df_feed, pd.DataFrame([linha_av]))
-
-                            nm_mae, _, tot_mae, ac_mae = drive_alimentar_planilha_mae(
-                                service_save,
-                                meta.get("cidade") or "Geral",
-                                meta["tipologia"],
-                                df_feed,
-                                origem_tag="Último Cálculo",
-                                regiao=meta.get("regiao") or "",
-                                bairro=meta.get("bairro") or "",
-                            )
-                            msg_mae_fin = f"  \n• Planilha-Mãe alimentada com o Último Cálculo: `{PASTA_DRIVE_PADRAO}/{nome_cid_drv}/{nm_mae}` ({ac_mae} — **{tot_mae}** amostras)"
-
-                        st.session_state["calculo_salvo_drive"] = True
-                        st.session_state["info_salvamento_drive"] = (
-                            f"✅ **Cálculo finalizado e salvo no Google Drive:**  \n"
-                            f"• Planilha do laudo: `{PASTA_DRIVE_PADRAO}/{nome_cid_drv}/{PASTA_CALCULOS_LAUDOS}/{nome_arq_laudo}` ({ac_laudo})"
-                            + msg_mae_fin
-                        )
-                        st.rerun()
-                    except Exception as exc_drv:
-                        st.error(f"Não foi possível salvar no Drive: {exc_drv}")
-
-        # Downloads e Salvamento
-        st.divider()
-        st.subheader("⬇️ Exportar Planilhas")
-        c_e1, c_e2, c_e3 = st.columns(3)
-
-        c_e1.download_button(
-            f"⬇️ Kit Replicação {modo_sw} ({nome_arq_laudo})",
-            data=xlsx_laudo_dedicado,
-            file_name=nome_arq_laudo,
-            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            type="primary",
-            use_container_width=True,
-        )
-
-        xlsx_sisren = gerar_excel_padrao_sisren(
-            st.session_state["ultimo_df_trab"],
-            res["vars_ativas"],
-            st.session_state["ultimo_col_y"],
-        )
-        c_e2.download_button(
-            "⬇️ Tabela Limpa Padrão SisReN (.xlsx)",
-            data=xlsx_sisren,
-            file_name=f"Padrao_SisReN_{_sanitizar_nome_arquivo(meta.get('cidade') or 'Modelo')}.xlsx",
-            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            use_container_width=True,
-        )
-
-        buf_mae = io.BytesIO()
-        st.session_state["df_pesquisa"].to_excel(buf_mae, index=False)
-        c_e3.download_button(
-            "💾 Baixar Planilha-Mãe Atualizada (.xlsx)",
-            data=buf_mae.getvalue(),
-            file_name=f"Planilha_Mae_{_sanitizar_nome_arquivo(meta.get('cidade') or 'Base')}_{meta['tipologia']}.xlsx",
-            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            use_container_width=True,
-        )
+            st.divider()
+            st.markdown("##### ⬇️ Downloads Locais (.xlsx Estilizados)")
+            c_e1, c_e2, c_e3 = st.columns(3)
+            c_e1.download_button(f"⬇️ Kit Replicação {modo_sw} (5 Abas)", data=xlsx_laudo_dedicado, file_name=nome_arq_laudo, mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", type="primary", use_container_width=True)
+            xlsx_sisren = gerar_excel_padrao_sisren(st.session_state["ultimo_df_trab"], res["vars_ativas"], st.session_state["ultimo_col_y"])
+            c_e2.download_button("⬇️ Tabela Limpa SisReN", data=xlsx_sisren, file_name=f"Padrao_SisReN_{_sanitizar_nome_arquivo(meta.get('cidade') or 'Modelo')}.xlsx", mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", use_container_width=True)
+            xlsx_mae_styled = gerar_excel_planilha_mae_estilizado(st.session_state["df_pesquisa"], sheet_name="Planilha_Mae")
+            c_e3.download_button("💾 Planilha-Mãe Estilizada", data=xlsx_mae_styled, file_name=f"Planilha_Mae_{_sanitizar_nome_arquivo(meta.get('cidade') or 'Base')}_{meta['tipologia']}.xlsx", mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", use_container_width=True)
 
         st.divider()
         b_voltar, b_novo = st.columns(2)
@@ -8919,6 +8707,12 @@ elif st.session_state["etapa"] == 5:
 # ==============================================================================
 elif st.session_state["etapa"] == "revisao":
     st.header("⚖️ Revisão / Contestação de Valor — Auditoria Imparcial")
+    balao_guia(
+        "💡 Como usar a Auditoria Imparcial",
+        "Envie apenas o <b>Laudo Original (PDF)</b> e o <b>Valor Pleiteado</b> pelo cliente. Todos os demais anexos são opcionais — "
+        "o robô pesquisa imóveis semelhantes na internet por conta própria e emite veredito técnico imparcial (Procedente, Parcial ou Improcedente).",
+        tipo="dica",
+    )
     st.caption(
         "Análise técnica sem viés (ABNT NBR 14.653-2 + varredura independente na internet em imobiliárias, portais e referências). "
         "Apenas o **Laudo** e o **Valor Pleiteado pelo Cliente** são obrigatórios."
@@ -9178,3 +8972,353 @@ elif st.session_state["etapa"] == "revisao":
 
             st.session_state["etapa"] = 3
             st.rerun()
+
+
+
+# ==============================================================================
+# MÓDULO DEDICADO — ALIMENTAR PLANILHAS-MÃE (LAUDOS PDF) & ATUALIZAR VISUAL NO DRIVE
+# ==============================================================================
+elif st.session_state["etapa"] == "alimentar":
+    st.header("📂 Alimentar Planilhas-Mãe & Padronizar Visual")
+    balao_guia(
+        "💡 Como funciona esta tela",
+        "Suba vários <b>laudos em PDF</b> de uma vez: o robô lê <b>estritamente a descrição escrita</b> (nunca confunde pelas fotos), "
+        "extrai dados da unidade, vagas (coberta/descoberta/livre/presa) e condomínio, e distribui cada laudo na <b>Planilha-Mãe colorida</b> certa no Drive. "
+        "Na aba 2 você também atualiza o visual de todas as planilhas já criadas.",
+        tipo="dica",
+    )
+    st.caption(
+        "Suba vários **laudos prontos em PDF** de uma só vez (pode misturar cidades, bairros e tipologias) para o robô ler e "
+        "distribuir automaticamente em cada **Planilha-Mãe** no Google Drive — ou atualize o visual colorido das planilhas já criadas."
+    )
+
+    service_al, err_al_drv = obter_servico_drive()
+    if service_al is None:
+        auth_url_al = gerar_url_login_google()
+        if auth_url_al and DRIVE_LIBS_OK:
+            c_al1, c_al2 = st.columns([2.6, 1.2])
+            c_al1.warning("☁️ **Google Drive desconectado.** Conecte sua conta para distribuir direto nas pastas do Drive (ou rode offline para baixar o ZIP estilizado).")
+            c_al2.link_button("🔐 Conectar Drive (Escolher Conta)", auth_url_al, type="primary", use_container_width=True)
+        else:
+            st.info(f"☁️ **Google Drive:** {err_al_drv}")
+    else:
+        st.success(f"☁️ **Google Drive conectado:** `{st.session_state.get('drive_email', 'Conta Google')}` — destino automático em `{PASTA_DRIVE_PADRAO}/<Cidade>/<Tipologia>/`.")
+
+    tab_al_pdfs, tab_al_visual = st.tabs([
+        "📄 1. Subir Laudos PDF e Distribuir nas Planilhas-Mãe",
+        "🎨 2. Atualizar Visual das Planilhas-Mãe Já Criadas (Drive e PC)",
+    ])
+
+    # ------------------------------------------------------------------
+    # ABA 1: DISTRIBUIDOR AUTOMÁTICO DE LAUDOS PDF EM LOTE
+    # ------------------------------------------------------------------
+    with tab_al_pdfs:
+        st.markdown(
+            "Envie quantos **laudos em PDF** quiser (ex.: 10, 30 ou 50 laudos misturados de Santana do Paraíso, Coronel Fabriciano, "
+            "Ipatinga, Belo Horizonte, Casas, Aptos, Lotes). O robô extrai cada imóvel, aplica o padrão de **Setor Urbano (1–5)** e "
+            "**Estado de Conservação (1–6 CAIXA)** e distribui automaticamente na **Planilha-Mãe colorida** da cidade/tipologia certa."
+        )
+        pdfs_al = st.file_uploader(
+            "Selecione os laudos prontos em PDF (aceita vários arquivos misturados):",
+            type=["pdf"],
+            accept_multiple_files=True,
+            key="al_up_pdfs_lote",
+        )
+
+        ca1, ca2, ca3 = st.columns(3)
+        al_pad_setor = ca1.checkbox("🗺️ Padronizar Setor Urbano por Bairro", value=True, key="al_chk_setor")
+        al_pad_cons = ca2.checkbox("🔧 Garantir Conservação 1–6 CAIXA", value=True, key="al_chk_cons")
+        al_gravar_drv = ca3.checkbox(
+            "☁️ Salvar direto nas pastas do Drive",
+            value=(service_al is not None),
+            disabled=(service_al is None),
+            key="al_chk_drv",
+        )
+
+        if st.button("🚀 Ler Laudos PDF e Distribuir nas Planilhas-Mãe Agora", type="primary", use_container_width=True, key="al_btn_rodar_pdfs"):
+            if not api_key:
+                st.warning("Informe sua Chave API Gemini na barra lateral (ou conecte o Drive da empresa).")
+            elif not pdfs_al:
+                st.warning("Envie pelo menos um laudo em PDF.")
+            else:
+                grupos_destino = {}  # (cidade, regiao, bairro_cap, tipologia) -> list of dicts
+                linhas_rel = []
+                prog_al = st.progress(0.0)
+                total_pdfs = len(pdfs_al)
+
+                with st.status(f"📂 Lendo e distribuindo {total_pdfs} laudo(s) PDF...", expanded=True) as st_al:
+                    for idx_p, pdf_f in enumerate(pdfs_al):
+                        st.write(f"📄 ({idx_p + 1}/{total_pdfs}) Lendo `{pdf_f.name}`...")
+                        try:
+                            raw_b = pdf_f.read()
+                            d_ok, _ = extrair_dados_laudo_texto_primeiro(api_key=api_key, pdf_bytes=raw_b)
+                            d_ok["Informante"] = "Laudo Próprio"
+
+                            cid_p = str(d_ok.get("cidade") or d_ok.get("Cidade") or "Geral").strip()
+                            if not cid_p or cid_p.lower() in ("nan", "none"):
+                                cid_p = "Geral"
+                            reg_p = str(d_ok.get("regiao") or d_ok.get("Região") or "").strip()
+                            bai_p = str(d_ok.get("bairro") or d_ok.get("Bairro") or "").strip()
+                            tip_p = _canon_tipologia(d_ok.get("tipologia") or d_ok.get("Tipologia") or "Casa")
+
+                            # Capital agrupa também por região/bairro conforme estrutura do Drive
+                            chave_g = (
+                                cid_p,
+                                reg_p if eh_capital_brasil(cid_p) else "",
+                                bai_p if eh_capital_brasil(cid_p) else "",
+                                tip_p,
+                            )
+                            grupos_destino.setdefault(chave_g, []).append(d_ok)
+
+                            ar_exib = _parse_float_seguro(
+                                d_ok.get("area_privativa") or d_ok.get("area_total") or d_ok.get("area_construida") or d_ok.get("area")
+                            )
+                            vu_exib = _parse_float_seguro(d_ok.get("valor_unitario") or d_ok.get("Valor Unitário (R$/m²)"))
+                            vt_exib = _parse_float_seguro(d_ok.get("valor_total") or d_ok.get("Valor Total (R$)"))
+                            if (vu_exib is None or vu_exib <= 0) and vt_exib and ar_exib and ar_exib > 0:
+                                vu_exib = round(vt_exib / ar_exib, 2)
+
+                            dest_txt = (
+                                f"{cid_p}/{reg_p or 'Regiao_Geral'}/{bai_p or 'Bairro_Geral'}/{tip_p}"
+                                if eh_capital_brasil(cid_p)
+                                else f"{cid_p}/{tip_p}"
+                            )
+                            linhas_rel.append({
+                                "Arquivo PDF": pdf_f.name,
+                                "Cidade": cid_p,
+                                "Bairro": bai_p or "—",
+                                "Tipologia": tip_p,
+                                "Área (m²)": round(ar_exib, 2) if ar_exib else "—",
+                                "Valor Unit. (R$/m²)": fmt_moeda_ptbr(vu_exib) if vu_exib else "—",
+                                "Pasta Destino": dest_txt,
+                                "Status": "✅ Lido",
+                            })
+                        except Exception as exc_p:
+                            linhas_rel.append({
+                                "Arquivo PDF": pdf_f.name,
+                                "Cidade": "—",
+                                "Bairro": "—",
+                                "Tipologia": "—",
+                                "Área (m²)": "—",
+                                "Valor Unit. (R$/m²)": "—",
+                                "Pasta Destino": "—",
+                                "Status": f"⚠️ Erro: {exc_p}",
+                            })
+                        prog_al.progress((idx_p + 1) / (total_pdfs + max(1, len(grupos_destino))))
+
+                    # Carrega tabela de Setor Urbano do Drive se disponível
+                    if service_al is not None and not st.session_state.get("tabela_setor_carregada_drive"):
+                        tab_ld, _ = drive_carregar_tabela_setor(service_al)
+                        st.session_state["tabela_setor_urbano_df"] = tab_ld
+                        st.session_state["tabela_setor_carregada_drive"] = True
+
+                    resumo_planilhas = []
+                    zip_buf = io.BytesIO()
+                    with zipfile.ZipFile(zip_buf, "w", zipfile.ZIP_DEFLATED) as zf:
+                        for idx_g, ((cid_g, reg_g, bai_g, tip_g), lista_itens) in enumerate(grupos_destino.items()):
+                            df_g = padronizar_para_planilha_mae(
+                                pd.DataFrame(lista_itens),
+                                cidade_default=cid_g,
+                                tipologia_default=tip_g,
+                                origem_default="Laudo PDF (Alimentação em Lote)",
+                            )
+                            if al_pad_setor and "Bairro" in df_g.columns:
+                                df_g, tab_s_al, res_s_al = padronizar_setor_urbano_por_bairro(
+                                    df_g,
+                                    st.session_state.get("tabela_setor_urbano_df"),
+                                    cidade_padrao=cid_g,
+                                    api_key=api_key,
+                                    usar_ia_novos=bool(api_key),
+                                    sobrescrever_existentes=True,
+                                )
+                                st.session_state["tabela_setor_urbano_df"] = tab_s_al
+                                if res_s_al.get("bairros_ia", 0) > 0 and service_al is not None:
+                                    drive_salvar_tabela_setor(service_al, tab_s_al)
+
+                            if al_pad_cons and "Estado de Conservação" in df_g.columns:
+                                df_g, _ = estimar_estado_conservacao_base(
+                                    df_g,
+                                    api_key="",
+                                    cidade_padrao=cid_g,
+                                    tipologia_padrao=tip_g,
+                                    usar_ia=False,
+                                    converter_1_4_antes=True,
+                                    tratar_niveis_isolados="nenhum",
+                                )
+
+                            slug_c = _sanitizar_nome_arquivo(cid_g, "Geral")
+                            if eh_capital_brasil(cid_g) and bai_g:
+                                nome_arq_g = f"Planilha_Mae_{slug_c}_{_sanitizar_nome_arquivo(bai_g, 'Bairro')}_{tip_g}.xlsx"
+                            else:
+                                nome_arq_g = f"Planilha_Mae_{slug_c}_{tip_g}.xlsx"
+
+                            # Guarda cópia estilizada no ZIP de download
+                            zf.writestr(f"{slug_c}/{tip_g}/{nome_arq_g}", gerar_excel_planilha_mae_estilizado(df_g))
+
+                            status_drv_g = "📦 Pronta no ZIP (Drive offline)"
+                            tot_acum = len(df_g)
+                            caminho_g = f"{cid_g}/{tip_g}"
+                            if al_gravar_drv and service_al is not None:
+                                st.write(f"☁️ Alimentando Planilha-Mãe `{nome_arq_g}` ({len(df_g)} laudo(s)) no Drive...")
+                                try:
+                                    nm_m, cam_m, tot_m, ac_m = drive_alimentar_planilha_mae(
+                                        service_al,
+                                        cid_g,
+                                        tip_g,
+                                        df_g,
+                                        origem_tag="Laudo PDF",
+                                        regiao=reg_g,
+                                        bairro=bai_g,
+                                    )
+                                    caminho_g = f"{PASTA_DRIVE_PADRAO}/{cam_m}/{nm_m}"
+                                    tot_acum = tot_m
+                                    status_drv_g = f"✅ {ac_m.capitalize()} no Drive"
+                                except Exception as exc_gd:
+                                    status_drv_g = f"⚠️ Erro Drive: {exc_gd}"
+
+                            resumo_planilhas.append({
+                                "Planilha-Mãe": caminho_g,
+                                "Laudos Adicionados": len(df_g),
+                                "Total Acumulado na Planilha": tot_acum,
+                                "Status": status_drv_g,
+                            })
+                            prog_al.progress((total_pdfs + idx_g + 1) / (total_pdfs + max(1, len(grupos_destino))))
+
+                    st_al.update(
+                        label=f"✅ Concluído: {total_pdfs} laudo(s) distribuído(s) em {len(grupos_destino)} Planilha(s)-Mãe!",
+                        state="complete",
+                        expanded=False,
+                    )
+
+                st.session_state["ultimo_log_alimentar_pdfs"] = {
+                    "pdfs": linhas_rel,
+                    "planilhas": resumo_planilhas,
+                    "n_pdfs": total_pdfs,
+                    "n_grupos": len(grupos_destino),
+                }
+                st.session_state["ultimo_zip_alimentar_bytes"] = zip_buf.getvalue()
+                st.rerun()
+
+        log_al = st.session_state.get("ultimo_log_alimentar_pdfs")
+        if log_al:
+            st.success(
+                f"✅ **Alimentação concluída:** **{log_al['n_pdfs']} laudo(s) PDF** processado(s) e distribuído(s) em "
+                f"**{log_al['n_grupos']} Planilha(s)-Mãe** com visual estilizado."
+            )
+            st.markdown("**📊 Resumo por Planilha-Mãe Alimentada:**")
+            st.dataframe(pd.DataFrame(log_al["planilhas"]), use_container_width=True, hide_index=True)
+            with st.expander(f"📋 Detalhamento de todos os {log_al['n_pdfs']} PDF(s) processados", expanded=False):
+                st.dataframe(pd.DataFrame(log_al["pdfs"]), use_container_width=True, hide_index=True)
+            if st.session_state.get("ultimo_zip_alimentar_bytes"):
+                st.download_button(
+                    "⬇️ Baixar Cópia Local das Planilhas-Mãe Estilizadas (.zip)",
+                    data=st.session_state["ultimo_zip_alimentar_bytes"],
+                    file_name="Planilhas_Mae_Alimentadas_Estilizadas.zip",
+                    mime="application/zip",
+                    use_container_width=True,
+                )
+
+    # ------------------------------------------------------------------
+    # ABA 2: ATUALIZAR VISUAL DAS PLANILHAS-MÃE JÁ CRIADAS (DRIVE E PC)
+    # ------------------------------------------------------------------
+    with tab_al_visual:
+        st.markdown(
+            "Aplica o novo **visual executivo colorido** (cabeçalhos agrupados por cor, painel congelado, filtro automático, "
+            "linhas zebradas, formatação em `R$` e destaque em Valor Unitário/Habilitado) nas **Planilhas-Mãe já criadas**, "
+            "preservando 100% dos seus dados."
+        )
+
+        st.markdown("#### ☁️ 1. Planilhas-Mãe já existentes no Google Drive")
+        if service_al is None:
+            st.info("Conecte o Google Drive acima para listar e atualizar automaticamente todas as suas planilhas salvas na nuvem.")
+        else:
+            c_l1, c_l2 = st.columns([2.2, 1.2])
+            c_l1.caption(f"Varre toda a árvore `{PASTA_DRIVE_PADRAO}/...` procurando `Planilha_Mae_*.xlsx`, `Mesclada_*.xlsx` e `{ARQ_TABELA_SETOR_DRIVE}`.")
+            if c_l2.button("🔎 Listar Planilhas no Drive", use_container_width=True, key="al_btn_scan_drv"):
+                with st.spinner("Buscando todas as Planilhas-Mãe no Google Drive..."):
+                    st.session_state["drive_planilhas_mae_lista"] = drive_listar_todas_planilhas_mae_recursivo(service_al)
+                st.rerun()
+
+            lista_drv_mae = st.session_state.get("drive_planilhas_mae_lista")
+            if lista_drv_mae is not None:
+                if len(lista_drv_mae) == 0:
+                    st.warning(f"Nenhuma Planilha-Mãe encontrada dentro de `{PASTA_DRIVE_PADRAO}` no Drive.")
+                else:
+                    st.info(f"📁 Encontradas **{len(lista_drv_mae)} planilha(s)** no Google Drive.")
+                    opcoes_cam = [a["caminho"] for a in lista_drv_mae]
+                    sel_cams = st.multiselect(
+                        "Escolha quais planilhas deseja atualizar com o novo visual colorido:",
+                        options=opcoes_cam,
+                        default=opcoes_cam,
+                        key="al_sel_reestilizar",
+                    )
+                    pad_esquema_al = st.checkbox(
+                        "Garantir todas as 50 colunas canônicas da Planilha-Mãe Padrão (sem apagar dados ou colunas extras)",
+                        value=True,
+                        key="al_chk_pad_esq",
+                    )
+                    if st.button(
+                        f"🎨 Atualizar Visual de {len(sel_cams)} Planilha(s) no Google Drive Agora",
+                        type="primary",
+                        use_container_width=True,
+                        disabled=(len(sel_cams) == 0),
+                        key="al_btn_reestilizar_go",
+                    ):
+                        alvos_r = [a for a in lista_drv_mae if a["caminho"] in sel_cams]
+                        prog_r = st.progress(0.0)
+                        with st.status(f"🎨 Atualizando visual de {len(alvos_r)} planilha(s) no Drive...", expanded=True) as st_r:
+                            ok_r, rel_r = drive_reestilizar_planilhas_existentes(
+                                service_al,
+                                alvos_r,
+                                padronizar_esquema=pad_esquema_al,
+                                callback_progresso=lambda p: prog_r.progress(min(1.0, p)),
+                                callback_status=lambda m: st.write(m),
+                            )
+                            st_r.update(
+                                label=f"✅ Visual atualizado em {ok_r}/{len(alvos_r)} planilha(s) no Google Drive!",
+                                state="complete",
+                                expanded=False,
+                            )
+                        st.session_state["ultimo_log_reestilizar"] = rel_r
+                        st.rerun()
+
+            if st.session_state.get("ultimo_log_reestilizar"):
+                st.success("✅ **Relatório de atualização visual das Planilhas-Mãe no Drive:**")
+                st.dataframe(pd.DataFrame(st.session_state["ultimo_log_reestilizar"]), use_container_width=True, hide_index=True)
+
+        st.divider()
+        st.markdown("#### 💻 2. Ou subir uma Planilha-Mãe do computador só para estilizar e baixar")
+        up_pc_mae = st.file_uploader("Suba uma ou mais Planilhas-Mãe (.xlsx) do seu PC:", type=["xlsx"], accept_multiple_files=True, key="al_up_pc_mae")
+        if up_pc_mae:
+            if len(up_pc_mae) == 1:
+                arq_u = up_pc_mae[0]
+                df_pc, _, _ = ler_planilha_mae(arq_u)
+                xlsx_pc = gerar_excel_planilha_mae_estilizado(df_pc, sheet_name="Planilha_Mae")
+                nome_pc = os.path.splitext(arq_u.name)[0] + "_Estilizada.xlsx"
+                st.download_button(
+                    f"⬇️ Baixar `{nome_pc}` com Novo Visual Colorido",
+                    data=xlsx_pc,
+                    file_name=nome_pc,
+                    mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    type="primary",
+                    use_container_width=True,
+                )
+            else:
+                z_pc = io.BytesIO()
+                with zipfile.ZipFile(z_pc, "w", zipfile.ZIP_DEFLATED) as zf_pc:
+                    for arq_u in up_pc_mae:
+                        df_pc, _, _ = ler_planilha_mae(arq_u)
+                        zf_pc.writestr(arq_u.name, gerar_excel_planilha_mae_estilizado(df_pc, sheet_name="Planilha_Mae"))
+                st.download_button(
+                    f"⬇️ Baixar {len(up_pc_mae)} Planilhas-Mãe Estilizadas (.zip)",
+                    data=z_pc.getvalue(),
+                    file_name="Planilhas_Mae_Estilizadas.zip",
+                    mime="application/zip",
+                    type="primary",
+                    use_container_width=True,
+                )
+
+    st.divider()
+    if st.button("⬅️ Voltar ao Início", use_container_width=True, key="al_btn_voltar_home"):
+        st.session_state["etapa"] = 0
+        st.rerun()
