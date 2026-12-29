@@ -1,5 +1,5 @@
 """
-app.py — AvaliaPro v4.1 — PhD Active Engine • Fluxo Guiado NBR 14.653 (SisReN / SisDEA)
+app.py — AvaliaPro v4.2 — SIOPI CAIXA & Molejo Pericial • Fluxo Guiado NBR 14.653 (SisReN / SisDEA)
 Interface passo a passo intuitiva para Engenharia de Avaliações (CAIXA).
 """
 import io
@@ -46,7 +46,7 @@ except Exception:
 
 
 st.set_page_config(
-    page_title="AvaliaPro v4.1 • Engenharia de Avaliações NBR 14.653",
+    page_title="AvaliaPro v4.2 • Engenharia de Avaliações NBR 14.653",
     page_icon="🏛️",
     layout="wide",
 )
@@ -481,6 +481,95 @@ TABELA_SETOR_URBANO_SEMENTE = [
     {"Cidade": "Santana do Paraíso", "Bairro": "Expansão do Res. Bethânia", "Setor": 2, "Nivel": "Médio-Baixo", "Origem": "Tabela Oficial"},
 ]
 
+# Catálogo Oficial SIOPI / CAIXA — Separação Estrita: Unidade Privativa × Condomínio/Empreendimento × Região
+SIOPI_EQUIP_UNIDADE = [
+    ("piscina_privativa", "Piscina Privativa", "Piscina Privativa"),
+    ("churrasqueira_privativa", "Espaço c/ Churrasqueira Privativo", "Churrasqueira Privativa"),
+    ("sauna_hidro_privativa", "Sauna / Ofurô / Hidromassagem Privativa", "Sauna / Hidro Privativa"),
+    ("armarios_embutidos", "Armários Embutidos", "Armários Embutidos"),
+    ("ar_condicionado", "Ar Condicionado", "Ar Condicionado"),
+    ("aquecimento_solar", "Aquecimento Solar", "Aquecimento Solar"),
+    ("lareira", "Lareira", "Lareira"),
+]
+
+SIOPI_EQUIP_CONDOMINIO = [
+    ("piscina_condominio", "Piscina (Condomínio)", "Piscina Condomínio"),
+    ("churrasqueira_condominio", "Espaço com Churrasqueira (Condomínio)", "Churrasqueira Condomínio"),
+    ("sauna_hidro_condominio", "Sauna / Ofurô / Hidromassagem (Condomínio)", "Sauna / Hidro Condomínio"),
+    ("salao_festas", "Salão de Festas / Outros Salões de Lazer", "Salão de Festas / Lazer"),
+    ("playground", "Playground", "Playground"),
+    ("quadra_esportiva", "Quadra Esportiva / Tênis / Campo", "Quadra / Campo Esportivo"),
+    ("portaria_guarita", "Portaria e/ou Guarita", "Portaria / Guarita"),
+    ("tem_seguranca", "Equipamento de Segurança", "Equipamentos de Segurança"),
+    ("gerador", "Gerador", "Gerador"),
+    ("rede_interna_gas", "Rede Interna de Gás", "Rede Interna de Gás"),
+    ("central_aquec_agua", "Central Aquecimento de Água", "Central Aquec. Água"),
+    ("pilotis", "Pilotis", "Pilotis"),
+    ("poco_artesiano", "Poço Artesiano", "Poço Artesiano"),
+]
+
+SIOPI_USOS_PREDOMINANTES = [
+    "Residencial Unifamiliar",
+    "Residencial Multifamiliar",
+    "Comercial",
+    "Industrial",
+    "Institucional",
+    "Outros, Vide Inform. Compl.",
+]
+
+SIOPI_INFRA_URBANA_ITENS = [
+    "Água Potável",
+    "Esgoto Sanitário",
+    "Energia Elétrica",
+    "Telefone",
+    "Pavimentação",
+    "Esgoto Pluvial",
+    "Gás Canalizado",
+    "Iluminação Pública",
+]
+
+SIOPI_SERVICOS_PUBLICOS_ITENS = [
+    "Coleta de Lixo",
+    "Transporte Coletivo",
+    "Comércio",
+    "Rede Bancária",
+    "Educação",
+    "Saúde",
+    "Segurança",
+]
+
+ESCALA_PADRAO_REGIAO_SIOPI = {
+    7: "Alto (superior, luxo)",
+    6: "Alto (por predominância)",
+    5: "Normal (c/ aspectos de alto)",
+    4: "Normal (forte predominância)",
+    3: "Normal (c/ aspectos de baixo)",
+    2: "Baixo",
+    1: "Mínimo",
+}
+
+PERFIS_MOLEJO_PERICIAL = {
+    "⚖️ Equilibrado / Perito Sênior (Molejo Humano + NBR)": {
+        "cod": "equilibrado",
+        "peso_phd": 0.55,
+        "usar_arbitrio_no_alvo": True,
+        "desc": "Mantém 100% da ABNT NBR 14.653-2, pondera critérios PhD com bom senso de campo e reconhece o Campo de Arbítrio legal (±15%) antes de recusar um modelo aderente.",
+    },
+    "🎓 Rigor Acadêmico Máximo (Banca PhD / Grau III)": {
+        "cod": "academico",
+        "peso_phd": 1.00,
+        "usar_arbitrio_no_alvo": False,
+        "desc": "Peso máximo em IAAO, HC3, Box-Cox, κ, Moran e LOO-CV; exige convergência direta no valor central sem depender de arbítrio.",
+    },
+    "🤝 Flexível / Mercado Difícil (Amostra Escassa)": {
+        "cod": "flexivel",
+        "peso_phd": 0.25,
+        "usar_arbitrio_no_alvo": True,
+        "desc": "Foca no núcleo obrigatório da ABNT NBR 14.653-2 (n, Sig ≤ 29,9%, FIV < 10, Micronumerosidade A.2.1), suavizando penalidades secundárias p/ destravar bairros escassos.",
+    },
+}
+
+
 ESCALAS_CAIXA_DESC = {
     "PADRAO": {
         1: "Mínimo", 2: "Baixo", 3: "Normal/Baixo", 4: "Normal",
@@ -506,6 +595,7 @@ IGNORA_COLUNAS_VAR = (
     "UF", "CEP", "TIPOLOGIA", "LATITUDE", "LONGITUDE", "VALOR TOTAL", "VALOR UNIT",
     "DATA", "CD_SETOR", "RASTREIO", "EMPREENDIMENTO", "TIPO EMPREEND", "ITENS DE LAZER", "PORTARIA",
     "POSIÇÃO FÍSICA", "POSICAO FISICA", "EQUIPAMENTOS DA UNIDADE",
+    "USO PREDOMINANTE", "INFLUÊNCIAS", "INFLUENCIAS", "VIA DE ACESSO", "CONTEXTO URBANO",
 )
 
 # Planilha-Mãe Padrão Universal (SisReN + SisDEA Web + Variáveis Fixas e Coringas CAIXA/NBR)
@@ -533,6 +623,13 @@ COLUNAS_PLANILHA_MAE_PADRAO = [
     "Distância ao Polo (m)",
     "Localização / Vocação",
     "Infraestrutura Urbana",
+    "Serviços Públicos Região",
+    "Padrão Edificações Região",
+    "Uso Predominante Região",
+    "Influências Valorizantes",
+    "Influências Desvalorizantes",
+    "Via de Acesso",
+    "Região no Contexto Urbano",
     # Dimensões e Terreno
     "Área Privativa (m²)",
     "Área Comum (m²)",
@@ -573,8 +670,29 @@ COLUNAS_PLANILHA_MAE_PADRAO = [
     "Total de Unidades",
     "Fração Ideal",
     "Posição Física",
-    "Portaria / Segurança",
+    # Equipamentos PRIVATIVOS da Unidade (SIOPI / CAIXA)
+    "Piscina Privativa",
+    "Churrasqueira Privativa",
+    "Sauna / Hidro Privativa",
+    "Armários Embutidos",
+    "Ar Condicionado",
+    "Aquecimento Solar",
+    "Lareira",
+    # Equipamentos COMUNS do Empreendimento / Condomínio (SIOPI / CAIXA)
+    "Piscina Condomínio",
+    "Churrasqueira Condomínio",
+    "Sauna / Hidro Condomínio",
+    "Salão de Festas / Lazer",
+    "Playground",
+    "Quadra / Campo Esportivo",
+    "Portaria / Guarita",
     "Equipamentos de Segurança",
+    "Gerador",
+    "Rede Interna de Gás",
+    "Central Aquec. Água",
+    "Pilotis",
+    "Poço Artesiano",
+    "Portaria / Segurança",
     "Infra Lazer",
     "Piscina / Área Gourmet",
     "Churrasqueira / Espaço Gourmet",
@@ -597,6 +715,8 @@ COLUNAS_TEXTO_MAE = {
     "Empreendimento / Condomínio", "Tipo Empreendimento", "Posição Física",
     "Portaria / Segurança", "Equipamentos da Unidade",
     "Itens de Lazer / Condomínio", "Origem_Dado", "Rastreio_Detetive",
+    "Uso Predominante Região", "Influências Valorizantes", "Influências Desvalorizantes",
+    "Via de Acesso", "Região no Contexto Urbano",
 }
 
 # Mapeamento inteligente de sinônimos (Excel antigo, SisReN, SisDEA Web, Gemini IA) -> Coluna Canônica
@@ -661,9 +781,35 @@ SINONIMOS_PLANILHA_MAE = {
     "Equipamentos de Segurança": ["equipamentos de segurança", "equipamentos de seguranca", "tem_seguranca", "seguranca_01"],
     "Equipamentos da Unidade": ["equipamentos da unidade", "equipamentos_unidade", "equipamentos_unidade_texto"],
     "Itens de Lazer / Condomínio": ["itens de lazer / condominio", "itens_lazer", "descricao lazer", "equipamentos condominio"],
+    "Serviços Públicos Região": ["serviços públicos região", "servicos publicos regiao", "servicos_publicos_regiao", "servicos publicos"],
+    "Padrão Edificações Região": ["padrão edificações região", "padrao edificacoes regiao", "padrao_edificacoes_regiao", "padrao da regiao"],
+    "Uso Predominante Região": ["uso predominante região", "uso_predominante_regiao", "usos predominantes"],
+    "Influências Valorizantes": ["influências valorizantes", "influencias_valorizantes"],
+    "Influências Desvalorizantes": ["influências desvalorizantes", "influencias_desvalorizantes"],
+    "Via de Acesso": ["via de acesso", "via_acesso"],
+    "Região no Contexto Urbano": ["região no contexto urbano", "regiao_contexto_urbano", "contexto urbano"],
+    "Piscina Privativa": ["piscina privativa", "piscina_privativa", "piscina unidade"],
+    "Churrasqueira Privativa": ["churrasqueira privativa", "churrasqueira_privativa", "espaco c/ churrasqueira privativo", "espaco com churrasqueira privativo"],
+    "Sauna / Hidro Privativa": ["sauna / hidro privativa", "sauna_hidro_privativa", "sauna privativa", "hidromassagem privativa", "ofuro privativo"],
+    "Armários Embutidos": ["armários embutidos", "armarios embutidos", "armarios_embutidos", "armarios planejados"],
+    "Ar Condicionado": ["ar condicionado", "ar_condicionado", "climatizacao"],
+    "Aquecimento Solar": ["aquecimento solar", "aquecimento_solar", "energia solar", "boiler solar"],
+    "Lareira": ["lareira"],
+    "Piscina Condomínio": ["piscina condomínio", "piscina condominio", "piscina_condominio", "piscina empreendimento", "piscina coletiva"],
+    "Churrasqueira Condomínio": ["churrasqueira condomínio", "churrasqueira condominio", "churrasqueira_condominio", "espaco com churrasqueira condominio"],
+    "Sauna / Hidro Condomínio": ["sauna / hidro condomínio", "sauna_hidro_condominio", "sauna condominio", "sauna / ofuro / hidromassagem"],
+    "Salão de Festas / Lazer": ["salão de festas / lazer", "salao de festas", "salao_festas", "outros saloes de lazer"],
+    "Playground": ["playground", "parquinho"],
+    "Quadra / Campo Esportivo": ["quadra / campo esportivo", "quadra_esportiva", "quadra poliesportiva", "mini-quadra", "quadra de tenis", "campo de futebol"],
+    "Portaria / Guarita": ["portaria / guarita", "portaria_guarita", "portaria e/ou guarita"],
+    "Gerador": ["gerador"],
+    "Rede Interna de Gás": ["rede interna de gás", "rede interna de gas", "rede_interna_gas", "gas encanado"],
+    "Central Aquec. Água": ["central aquec. água", "central aquecimento de agua", "central_aquec_agua"],
+    "Pilotis": ["pilotis"],
+    "Poço Artesiano": ["poço artesiano", "poco artesiano", "poco_artesiano"],
     "Infra Lazer": ["infra lazer", "infra_lazer", "lazer", "area de lazer", "área de lazer"],
-    "Piscina / Área Gourmet": ["piscina / área gourmet", "piscina", "area gourmet", "área gourmet"],
-    "Churrasqueira / Espaço Gourmet": ["churrasqueira / espaço gourmet", "churrasqueira_privativa", "churrasqueira privativa", "espaco c/ churrasqueira", "churrasqueira"],
+    "Piscina / Área Gourmet": ["piscina / área gourmet", "area gourmet", "área gourmet"],
+    "Churrasqueira / Espaço Gourmet": ["churrasqueira / espaço gourmet", "churrasqueira"],
     "Posição Solar / Vista": ["posição solar / vista", "posicao_solar", "posicao solar", "insolacao", "insolação", "vista", "orientacao solar"],
     "Condomínio (R$/mês)": ["condomínio (r$/mês)", "condominio", "condomínio", "valor condominio"],
     "IPTU Anual (R$)": ["iptu anual (r$)", "iptu", "valor iptu"],
@@ -3053,9 +3199,9 @@ def _mapear_padrao_texto_caixa(texto):
     t = re.sub(r"\s+", " ", t)
     if not t:
         return None
-    if re.search(r"\b(?:normal\s*[/\-a]\s*alto|medio\s*[/\-a]\s*alto|normal\s+alto|medio\s+alto|alto\s*[/\-]\s*normal)\b", t):
+    if re.search(r"\b(?:normal\s*\(?\s*(?:c/|com)?\s*aspectos?\s+de\s+alto|normal\s*[/\-a]\s*alto|medio\s*[/\-a]\s*alto|normal\s+alto|medio\s+alto|alto\s*[/\-]\s*normal)\b", t):
         return 5
-    if re.search(r"\b(?:normal\s*[/\-a]\s*baixo|medio\s*[/\-a]\s*baixo|normal\s+baixo|baixo\s*[/\-]\s*normal)\b", t):
+    if re.search(r"\b(?:normal\s*\(?\s*(?:c/|com)?\s*aspectos?\s+de\s+baixo|normal\s*[/\-a]\s*baixo|medio\s*[/\-a]\s*baixo|normal\s+baixo|baixo\s*[/\-]\s*normal)\b", t):
         return 3
     if re.search(r"\b(?:luxo|altissimo|especial)\b", t):
         return 7
@@ -3987,18 +4133,69 @@ def _extrair_campos_deterministico_laudo(txt_pdf, pares_caixa=None):
         out["portaria_seguranca"] = m_port.group(1).strip()
         out["tem_seguranca"] = 1
 
-    if re.search(r"churrasqueira|espaco\s+(?:c/|com)?\s*churrasqueira|area\s+gourmet|espaco\s+gourmet", eq_norm + " " + txt_ascii):
-        if not re.search(r"\b(?:sem|nao\s+possui)\s+(?:churrasqueira|area\s+gourmet|espaco\s+gourmet)\b", txt_ascii):
-            out["churrasqueira_privativa"] = 1
-            out["piscina_gourmet"] = 1
+    # Separação RIGOROSA SIOPI/CAIXA: Equipamentos PRIVATIVOS da Unidade × COMUNS do Empreendimento/Condomínio!
+    alvo_eq = eq_norm + " " + txt_ascii
+    # A) PRIVATIVOS DA UNIDADE
+    if re.search(r"piscina\s+privativ[ao]|piscina\s+na\s+unidade|piscina\s+exclusiv[ao]", alvo_eq):
+        out["piscina_privativa"] = 1
+        out["piscina_gourmet"] = 1
+    if re.search(r"(?:espaco\s+(?:c/|com)\s*)?churrasqueira\s+privativ[ao]|churrasqueira\s+na\s+(?:unidade|varanda|sacada)", alvo_eq):
+        out["churrasqueira_privativa"] = 1
+        out["piscina_gourmet"] = 1
     elif re.search(r"\b(?:sem\s+churrasqueira|nao\s+possui\s+churrasqueira)\b", txt_ascii):
         out["churrasqueira_privativa"] = 0
+    if re.search(r"(?:sauna|ofuro|hidromassagem)[^\n,;.]{0,25}privativ[ao]", alvo_eq):
+        out["sauna_hidro_privativa"] = 1
+    if re.search(r"armarios?\s+(?:embutidos?|planejados?)", alvo_eq):
+        out["armarios_embutidos"] = 1
+    if re.search(r"\bar\s*[-]?\s*condicionado\b", alvo_eq):
+        out["ar_condicionado"] = 1
+    if re.search(r"aquecimento\s+solar|energia\s+solar", alvo_eq):
+        out["aquecimento_solar"] = 1
+    if re.search(r"\blareira\b", alvo_eq):
+        out["lareira"] = 1
 
-    if re.search(r"\bpiscina\b", eq_norm + " " + txt_ascii) and not re.search(r"\b(?:sem|nao\s+possui)\s+piscina\b", txt_ascii):
+    # B) COMUNS DO EMPREENDIMENTO / CONDOMÍNIO (remove trechos 'privativ*' antes de checar piscina/churrasqueira/sauna coletiva!)
+    alvo_eq_sem_priv = re.sub(r"(?:piscina|churrasqueira|sauna|ofuro|hidromassagem)[^\n,;.]*?privativ[ao]s?", " ", alvo_eq)
+    if re.search(r"\bpiscina\b", alvo_eq_sem_priv) and not re.search(r"\b(?:sem|nao\s+possui)\s+piscina\b", txt_ascii):
+        out["piscina_condominio"] = 1
         out["piscina_gourmet"] = 1
+    if re.search(r"espaco\s+(?:c/|com)\s*churrasqueira|\bchurrasqueira\b", alvo_eq_sem_priv) and not re.search(r"\b(?:sem|nao\s+possui)\s+churrasqueira\b", txt_ascii):
+        out["churrasqueira_condominio"] = 1
+    if re.search(r"\bsauna\b|\bofuro\b|\bhidromassagem\b", alvo_eq_sem_priv):
+        out["sauna_hidro_condominio"] = 1
+    if re.search(r"salao\s+de\s+festas|outros\s+saloes\s+de\s+lazer|salao\s+de\s+jogos", alvo_eq):
+        out["salao_festas"] = 1
+    if re.search(r"\bplayground\b", alvo_eq):
+        out["playground"] = 1
+    if re.search(r"quadra\s+(?:poliesportiva|esportiva|de\s+tenis)|mini[\s\-]*quadra|campo\s+de\s+futebol", alvo_eq):
+        out["quadra_esportiva"] = 1
+    if re.search(r"portaria\s+e/ou\s+guarita|\bportaria\b|\bguarita\b", alvo_eq) and not re.search(r"\bsem\s+portaria\b", txt_ascii):
+        out["portaria_guarita"] = 1
+        out["tem_seguranca"] = 1
+    if re.search(r"\bgerador\b", alvo_eq):
+        out["gerador"] = 1
+    if re.search(r"rede\s+interna\s+de\s+gas|gas\s+canalizado|gas\s+encanado", alvo_eq):
+        out["rede_interna_gas"] = 1
+    if re.search(r"central\s+(?:de\s+)?aquecimento\s+de\s+agua", alvo_eq):
+        out["central_aquec_agua"] = 1
+    if re.search(r"\bpilotis\b", alvo_eq):
+        out["pilotis"] = 1
+    if re.search(r"poco\s+artesiano", alvo_eq):
+        out["poco_artesiano"] = 1
+
+    # Infra Lazer agregada (escala 1–3 do EMPREENDIMENTO, sem confundir com piscina privativa!)
+    if out.get("piscina_condominio") == 1:
         out["infra_lazer"] = 3
-    elif out.get("churrasqueira_privativa") == 1 or re.search(r"salao\s+de\s+festas|playground|quadra|academia|brinquedoteca", eq_norm + " " + txt_ascii):
+    elif any(out.get(k_lc) == 1 for k_lc in ("churrasqueira_condominio", "salao_festas", "playground", "quadra_esportiva", "sauna_hidro_condominio")):
         out["infra_lazer"] = 2
+
+    # C) CARACTERÍSTICAS DA REGIÃO (SIOPI / CAIXA)
+    m_pad_reg = re.search(r"padr[ãa]o\s+das\s+edifica[çc][õo]es\s+na\s+regi[ãa]o\s*[:\-]?\s*([^\n;|]{3,55})", txt, flags=re.IGNORECASE)
+    if m_pad_reg:
+        pr_cod = _mapear_padrao_texto_caixa(m_pad_reg.group(1))
+        if pr_cod is not None:
+            out["padrao_edificacoes_regiao"] = pr_cod
 
     # 13) PRÉDIO, UNIDADE & EMPREENDIMENTO
     if pares.get("pavimentos"):
@@ -4360,7 +4557,7 @@ Retorne SOMENTE um bloco JSON válido delimitado por ```json e ```:
         "elevador", "qtd_blocos", "total_unidades", "fracao_ideal", "posicao_fisica",
         "tipo_empreendimento", "testada_frente", "condominio", "iptu",
         "portaria_seguranca", "tem_seguranca", "infra_lazer", "piscina_gourmet",
-        "churrasqueira_privativa", "equipamentos_unidade_texto", "itens_lazer",
+        "piscina_privativa", "churrasqueira_privativa", "sauna_hidro_privativa", "armarios_embutidos", "ar_condicionado", "aquecimento_solar", "lareira", "piscina_condominio", "churrasqueira_condominio", "sauna_hidro_condominio", "salao_festas", "playground", "quadra_esportiva", "portaria_guarita", "gerador", "rede_interna_gas", "central_aquec_agua", "pilotis", "poco_artesiano", "padrao_edificacoes_regiao", "equipamentos_unidade_texto", "itens_lazer",
         "posicao_solar", "cep", "empreendimento", "valor_total", "valor_unitario",
     ):
         if k_det in det and det[k_det] is not None:
@@ -4503,7 +4700,27 @@ def aplicar_dados_extraidos_em_meta(dados_ia, meta):
         ("tem_seguranca", "tem_seguranca", 0, 1),
         ("infra_lazer", "infra_lazer", 1, 3),
         ("piscina_gourmet", "piscina_gourmet", 0, 1),
+        ("piscina_privativa", "piscina_privativa", 0, 1),
         ("churrasqueira_privativa", "churrasqueira_privativa", 0, 1),
+        ("sauna_hidro_privativa", "sauna_hidro_privativa", 0, 1),
+        ("armarios_embutidos", "armarios_embutidos", 0, 1),
+        ("ar_condicionado", "ar_condicionado", 0, 1),
+        ("aquecimento_solar", "aquecimento_solar", 0, 1),
+        ("lareira", "lareira", 0, 1),
+        ("piscina_condominio", "piscina_condominio", 0, 1),
+        ("churrasqueira_condominio", "churrasqueira_condominio", 0, 1),
+        ("sauna_hidro_condominio", "sauna_hidro_condominio", 0, 1),
+        ("salao_festas", "salao_festas", 0, 1),
+        ("playground", "playground", 0, 1),
+        ("quadra_esportiva", "quadra_esportiva", 0, 1),
+        ("portaria_guarita", "portaria_guarita", 0, 1),
+        ("gerador", "gerador", 0, 1),
+        ("rede_interna_gas", "rede_interna_gas", 0, 1),
+        ("central_aquec_agua", "central_aquec_agua", 0, 1),
+        ("pilotis", "pilotis", 0, 1),
+        ("poco_artesiano", "poco_artesiano", 0, 1),
+        ("padrao_edificacoes_regiao", "padrao_edificacoes_regiao", 1, 7),
+        ("servicos_publicos_regiao", "servicos_publicos_regiao", 1, 5),
     ]:
         v_i = _parse_float_seguro(dados_ia.get(k_src))
         if v_i is not None:
@@ -4599,6 +4816,32 @@ def montar_registro_avaliando_para_planilha_mae(meta, av_valores, vu_estimado=No
         "Equipamentos de Segurança": meta.get("tem_seguranca") if meta.get("tem_seguranca") is not None else np.nan,
         "Infra Lazer": meta.get("infra_lazer") if meta.get("infra_lazer") is not None else np.nan,
         "Piscina / Área Gourmet": meta.get("piscina_gourmet") if meta.get("piscina_gourmet") is not None else np.nan,
+        "Piscina Privativa": meta.get("piscina_privativa") if meta.get("piscina_privativa") is not None else np.nan,
+        "Churrasqueira Privativa": meta.get("churrasqueira_privativa") if meta.get("churrasqueira_privativa") is not None else np.nan,
+        "Sauna / Hidro Privativa": meta.get("sauna_hidro_privativa") if meta.get("sauna_hidro_privativa") is not None else np.nan,
+        "Armários Embutidos": meta.get("armarios_embutidos") if meta.get("armarios_embutidos") is not None else np.nan,
+        "Ar Condicionado": meta.get("ar_condicionado") if meta.get("ar_condicionado") is not None else np.nan,
+        "Aquecimento Solar": meta.get("aquecimento_solar") if meta.get("aquecimento_solar") is not None else np.nan,
+        "Lareira": meta.get("lareira") if meta.get("lareira") is not None else np.nan,
+        "Piscina Condomínio": meta.get("piscina_condominio") if meta.get("piscina_condominio") is not None else np.nan,
+        "Churrasqueira Condomínio": meta.get("churrasqueira_condominio") if meta.get("churrasqueira_condominio") is not None else np.nan,
+        "Sauna / Hidro Condomínio": meta.get("sauna_hidro_condominio") if meta.get("sauna_hidro_condominio") is not None else np.nan,
+        "Salão de Festas / Lazer": meta.get("salao_festas") if meta.get("salao_festas") is not None else np.nan,
+        "Playground": meta.get("playground") if meta.get("playground") is not None else np.nan,
+        "Quadra / Campo Esportivo": meta.get("quadra_esportiva") if meta.get("quadra_esportiva") is not None else np.nan,
+        "Portaria / Guarita": meta.get("portaria_guarita") if meta.get("portaria_guarita") is not None else np.nan,
+        "Gerador": meta.get("gerador") if meta.get("gerador") is not None else np.nan,
+        "Rede Interna de Gás": meta.get("rede_interna_gas") if meta.get("rede_interna_gas") is not None else np.nan,
+        "Central Aquec. Água": meta.get("central_aquec_agua") if meta.get("central_aquec_agua") is not None else np.nan,
+        "Pilotis": meta.get("pilotis") if meta.get("pilotis") is not None else np.nan,
+        "Poço Artesiano": meta.get("poco_artesiano") if meta.get("poco_artesiano") is not None else np.nan,
+        "Serviços Públicos Região": meta.get("servicos_publicos_regiao") if meta.get("servicos_publicos_regiao") is not None else np.nan,
+        "Padrão Edificações Região": meta.get("padrao_edificacoes_regiao") if meta.get("padrao_edificacoes_regiao") is not None else np.nan,
+        "Uso Predominante Região": ", ".join(meta.get("usos_predominantes_regiao") or []),
+        "Influências Valorizantes": meta.get("influencias_valorizantes", ""),
+        "Influências Desvalorizantes": meta.get("influencias_desvalorizantes", ""),
+        "Via de Acesso": meta.get("via_acesso", ""),
+        "Região no Contexto Urbano": meta.get("regiao_contexto_urbano", ""),
         "Churrasqueira / Espaço Gourmet": meta.get("churrasqueira_privativa") if meta.get("churrasqueira_privativa") is not None else np.nan,
         "Equipamentos da Unidade": meta.get("equipamentos_unidade_texto", ""),
         "Itens de Lazer / Condomínio": meta.get("itens_lazer", ""),
@@ -4684,6 +4927,27 @@ def sugerir_valor_avaliando_por_coluna(col_name, df_trab, dados_ia, meta=None):
         (("TOTAL DE UNID",), "total_unidades", False),
         (("ÁREA COMUM", "AREA COMUM"), "area_comum", True),
         (("SEGURAN",), "tem_seguranca", True),
+        (("PISCINA PRIV",), "piscina_privativa", True),
+        (("CHURRASQUEIRA PRIV",), "churrasqueira_privativa", True),
+        (("SAUNA / HIDRO PRIV", "HIDRO PRIV"), "sauna_hidro_privativa", True),
+        (("ARMÁRIOS", "ARMARIOS"), "armarios_embutidos", True),
+        (("AR CONDICIONADO",), "ar_condicionado", True),
+        (("AQUECIMENTO SOLAR",), "aquecimento_solar", True),
+        (("LAREIRA",), "lareira", True),
+        (("PISCINA COND",), "piscina_condominio", True),
+        (("CHURRASQUEIRA COND",), "churrasqueira_condominio", True),
+        (("SAUNA / HIDRO COND",), "sauna_hidro_condominio", True),
+        (("SALÃO DE FESTAS", "SALAO DE FESTAS"), "salao_festas", True),
+        (("PLAYGROUND",), "playground", True),
+        (("QUADRA", "CAMPO ESPORT"), "quadra_esportiva", True),
+        (("PORTARIA / GUARITA",), "portaria_guarita", True),
+        (("GERADOR",), "gerador", True),
+        (("REDE INTERNA DE GÁS", "REDE INTERNA DE GAS"), "rede_interna_gas", True),
+        (("CENTRAL AQUEC",), "central_aquec_agua", True),
+        (("PILOTIS",), "pilotis", True),
+        (("POÇO ARTESIANO", "POCO ARTESIANO"), "poco_artesiano", True),
+        (("SERVIÇOS PÚBLICOS", "SERVICOS PUBLICOS"), "servicos_publicos_regiao", False),
+        (("PADRÃO EDIFICAÇÕES REGIÃO", "PADRAO EDIFICACOES REGIAO"), "padrao_edificacoes_regiao", False),
         (("CHURRASQ",), "churrasqueira_privativa", True),
         (("LAZER",), "infra_lazer", False),
         (("PISCINA", "GOURMET"), "piscina_gourmet", True),
@@ -5003,8 +5267,19 @@ def _montar_ficha_tecnica_farol(meta, setor_tabela_df=None):
         f"- Segurança / Portaria: {'SIM' if int(meta.get('tem_seguranca') or 0) == 1 else 'Não informado'} "
         + (f"({meta.get('portaria_seguranca')})" if meta.get("portaria_seguranca") else "")
     )
-    if int(meta.get("churrasqueira_privativa") or 0) == 1:
-        linhas.append("- Churrasqueira / Espaço Gourmet Privativo: SIM")
+    priv_ativos = [lbl for k_u, lbl, _ in SIOPI_EQUIP_UNIDADE if int(meta.get(k_u) or 0) == 1]
+    cond_ativos = [lbl for k_c, lbl, _ in SIOPI_EQUIP_CONDOMINIO if int(meta.get(k_c) or 0) == 1]
+    linhas.append("- EQUIPAMENTOS PRIVATIVOS DA UNIDADE (uso exclusivo!): " + (", ".join(priv_ativos) if priv_ativos else "Nenhum informado"))
+    linhas.append("- EQUIPAMENTOS COMUNS DO EMPREENDIMENTO / CONDOMÍNIO (uso coletivo): " + (", ".join(cond_ativos) if cond_ativos else "Nenhum informado"))
+    if meta.get("padrao_edificacoes_regiao"):
+        pr_v = int(meta["padrao_edificacoes_regiao"])
+        linhas.append(f"- Padrão das Edificações na Região (SIOPI 1–7): {pr_v} — {ESCALA_PADRAO_REGIAO_SIOPI.get(pr_v, '')}")
+    if meta.get("usos_predominantes_regiao"):
+        linhas.append("- Usos Predominantes na Região (SIOPI): " + ", ".join(meta["usos_predominantes_regiao"]))
+    if meta.get("influencias_valorizantes"):
+        linhas.append(f"- Influências Valorizantes: {meta['influencias_valorizantes']}")
+    if meta.get("influencias_desvalorizantes"):
+        linhas.append(f"- Influências Desvalorizantes: {meta['influencias_desvalorizantes']}")
     if meta.get("equipamentos_unidade_texto"):
         linhas.append(f"- Equipamentos da Unidade (texto do laudo): {meta.get('equipamentos_unidade_texto')}")
     elif meta.get("itens_lazer"):
@@ -5337,23 +5612,61 @@ def _homogeneizar_comparaveis_farol(
         elif id_c is not None and idade_av > 0 and 0 <= id_c <= 80:
             f_cons = float(np.clip(1.004 ** (id_c - idade_av), 0.90, 1.10))
 
-        # 7. Infraestrutura de Lazer / Equipamentos
+        # 7. Equipamentos SEPARADOS: Privativos da Unidade × Comuns do Empreendimento/Condomínio (SIOPI/CAIXA)!
         f_eq_raw = 1.00
+        # 7A. Privativos da Unidade (peso maior — benefício exclusivo!)
+        pisc_priv_av = int(meta.get("piscina_privativa") or 0)
+        pisc_priv_c = _parse_bool_opcional(it.get("piscina_privativa"))
+        if pisc_priv_c is not None:
+            if pisc_priv_av == 1 and pisc_priv_c is False:
+                f_eq_raw *= 1.065
+            elif pisc_priv_av == 0 and pisc_priv_c is True:
+                f_eq_raw *= 0.935
+
+        ch_priv_c = _parse_bool_opcional(it.get("churrasqueira_privativa") if it.get("churrasqueira_privativa") is not None else it.get("churrasqueira"))
+        if ch_priv_c is not None:
+            if churr_av == 1 and ch_priv_c is False:
+                f_eq_raw *= 1.03
+            elif churr_av == 0 and ch_priv_c is True:
+                f_eq_raw *= 0.97
+
+        sauna_p_av = int(meta.get("sauna_hidro_privativa") or 0)
+        sauna_p_c = _parse_bool_opcional(it.get("sauna_hidro_privativa"))
+        if sauna_p_c is not None:
+            if sauna_p_av == 1 and sauna_p_c is False:
+                f_eq_raw *= 1.025
+            elif sauna_p_av == 0 and sauna_p_c is True:
+                f_eq_raw *= 0.975
+
+        for k_u_b, peso_u_b in (("armarios_embutidos", 0.015), ("ar_condicionado", 0.015), ("aquecimento_solar", 0.015)):
+            u_av_b = int(meta.get(k_u_b) or 0)
+            u_c_b = _parse_bool_opcional(it.get(k_u_b))
+            if u_c_b is not None:
+                if u_av_b == 1 and u_c_b is False:
+                    f_eq_raw *= (1.0 + peso_u_b)
+                elif u_av_b == 0 and u_c_b is True:
+                    f_eq_raw *= (1.0 - peso_u_b)
+
+        # 7B. Comuns do Empreendimento / Condomínio (lazer coletivo — NÃO confunde com piscina privativa!)
+        pisc_cond_av = int(meta.get("piscina_condominio") or (1 if laz_av == 3 else 0))
+        pisc_cond_c = _parse_bool_opcional(it.get("piscina_condominio"))
         laz_c = _parse_float_seguro(it.get("lazer_1_3"))
-        if laz_c is not None and 1 <= laz_c <= 3:
+        if pisc_cond_c is not None:
+            if pisc_cond_av == 1 and pisc_cond_c is False:
+                f_eq_raw *= 1.03
+            elif pisc_cond_av == 0 and pisc_cond_c is True:
+                f_eq_raw *= 0.97
+        elif laz_c is not None and 1 <= laz_c <= 3:
             f_eq_raw *= 1.035 ** (laz_av - float(laz_c))
-        seg_c = _parse_bool_opcional(it.get("tem_seguranca"))
+
+        seg_c = _parse_bool_opcional(it.get("tem_seguranca") if it.get("tem_seguranca") is not None else it.get("portaria_guarita"))
+        seg_av_eff = 1 if (seg_av == 1 or int(meta.get("portaria_guarita") or 0) == 1) else 0
         if seg_c is not None:
-            if seg_av == 1 and seg_c is False:
-                f_eq_raw *= 1.02
-            elif seg_av == 0 and seg_c is True:
-                f_eq_raw *= 0.98
-        ch_c = _parse_bool_opcional(it.get("churrasqueira"))
-        if ch_c is not None:
-            if churr_av == 1 and ch_c is False:
-                f_eq_raw *= 1.02
-            elif churr_av == 0 and ch_c is True:
-                f_eq_raw *= 0.98
+            if seg_av_eff == 1 and seg_c is False:
+                f_eq_raw *= 1.025
+            elif seg_av_eff == 0 and seg_c is True:
+                f_eq_raw *= 0.975
+
         vr_c = _parse_float_seguro(it.get("varanda_0_2"))
         if vr_c is not None and 0 <= vr_c <= 2:
             if var_av > vr_c:
@@ -5364,7 +5677,7 @@ def _homogeneizar_comparaveis_farol(
             at_c = _parse_float_seguro(it.get("area_terreno_m2"))
             if at_c and at_c > 20:
                 f_eq_raw *= float(np.clip((area_terr_av / at_c) ** 0.15, 0.90, 1.10))
-        f_equip = float(np.clip(f_eq_raw, 0.90, 1.10))
+        f_equip = float(np.clip(f_eq_raw, 0.85, 1.18))
 
         # Fator combinado de atributos (antes da liquidez global)
         f_adj = f_loc * f_area * f_elv * f_vag * f_pad * f_cons * f_equip
@@ -5861,8 +6174,14 @@ Retorne SOMENTE um bloco JSON válido delimitado por ```json e ```:
       "idade_anos": 8,
       "lazer_1_3": 2,
       "varanda_0_2": 1,
+      "piscina_privativa": false,
+      "churrasqueira_privativa": false,
+      "sauna_hidro_privativa": false,
+      "armarios_embutidos": null,
+      "ar_condicionado": null,
+      "piscina_condominio": false,
+      "portaria_guarita": null,
       "tem_seguranca": true,
-      "churrasqueira": false,
       "condominio": null,
       "fonte_imobiliaria": "Nome do portal ou imobiliária",
       "url": "https://...",
@@ -8261,6 +8580,83 @@ def gerar_justificativa_desvio_15_pct(v_mkt, vu_mkt, v_calc, vu_calc, v_cv, vu_c
     }
 
 
+def gerar_justificativa_arbitrio_pericial(pct_arbitrio, v_calc, vu_calc, meta, res, mkt_web=None):
+    """
+    Gera justificativa técnica formal (ABNT NBR 14.653-2, item 8.2.1.4.2 — Campo de Arbítrio ±15%)
+    explicando objetivamente quais diferenciais da UNIDADE (privativos), do CONDOMÍNIO ou da REGIÃO (SIOPI)
+    não capturados diretamente na equação justificam o ajuste pericial adotado ("molejo humano fundamentado").
+    """
+    pct = max(-15.0, min(15.0, float(pct_arbitrio or 0.0)))
+    fator = 1.0 + pct / 100.0
+    v_arb = round(float(v_calc) * fator, 2)
+    vu_arb = round(float(vu_calc) * fator, 2)
+    vars_up = " | ".join(str(v).upper() for v in ((res or {}).get("vars_ativas") or []))
+
+    if abs(pct) < 0.05:
+        return {
+            "pct": 0.0,
+            "v_arb": round(float(v_calc), 2),
+            "vu_arb": round(float(vu_calc), 2),
+            "texto": (
+                f"Adotou-se integralmente a estimativa pontual de tendência central do modelo inferencial "
+                f"({fmt_moeda_ptbr(v_calc)} — {fmt_moeda_ptbr(vu_calc)}/m²), sem necessidade de deslocamento no Campo de Arbítrio."
+            ),
+        }
+
+    # Identifica automaticamente argumentos técnicos reais do imóvel fora da equação!
+    motivos_pos = []
+    motivos_neg = []
+    liq = _avaliar_fatores_liquidez_imovel(meta)
+
+    for k_u, lbl_u, _ in SIOPI_EQUIP_UNIDADE:
+        if int(meta.get(k_u) or 0) == 1 and k_u.replace("_", " ").upper()[:8] not in vars_up:
+            motivos_pos.append(f"presença de **{lbl_u}** (equipamento privativo exclusivo da unidade)")
+    for k_c, lbl_c, _ in SIOPI_EQUIP_CONDOMINIO:
+        if int(meta.get(k_c) or 0) == 1 and k_c.replace("_", " ").upper()[:8] not in vars_up and len(motivos_pos) < 5:
+            motivos_pos.append(f"**{lbl_c}** no empreendimento/condomínio")
+    if meta.get("influencias_valorizantes"):
+        motivos_pos.append(f"influência valorizante local ({meta['influencias_valorizantes']})")
+    if int(meta.get("padrao_edificacoes_regiao") or 0) >= 5 and "REGI" not in vars_up:
+        pr_v = int(meta["padrao_edificacoes_regiao"])
+        motivos_pos.append(f"padrão superior das edificações no entorno ({ESCALA_PADRAO_REGIAO_SIOPI.get(pr_v, '')})")
+
+    for neg_l in (liq.get("negativos") or [])[:4]:
+        motivos_neg.append(neg_l.rstrip("."))
+    if meta.get("influencias_desvalorizantes"):
+        motivos_neg.append(f"influência desvalorizante local ({meta['influencias_desvalorizantes']})")
+    if int(meta.get("padrao_edificacoes_regiao") or 4) <= 2:
+        pr_v = int(meta["padrao_edificacoes_regiao"])
+        motivos_neg.append(f"predominância de padrão construtivo {ESCALA_PADRAO_REGIAO_SIOPI.get(pr_v, 'baixo')} na região")
+
+    sentido = "positivo" if pct > 0 else "negativo"
+    lista_m = motivos_pos if pct > 0 else motivos_neg
+    mots_str = (
+        "; ".join(lista_m).replace("**", "")
+        if lista_m
+        else (
+            "condições específicas de atratividade, padrão de acabamento interno e posicionamento mercadológico apurados em vistoria"
+            if pct > 0
+            else "restrições específicas de liquidez, perfil de demanda local e convergência às referências de mercado apuradas em campo"
+        )
+    )
+
+    mkt_obs = ""
+    if isinstance(mkt_web, dict) and mkt_web.get("usou_web") and float(mkt_web.get("valor_total_medio") or 0) > 0:
+        mkt_obs = (
+            f" O valor arbitrado converge de forma coerente à pesquisa complementar de mercado "
+            f"(Farol Web = {fmt_moeda_ptbr(mkt_web['valor_total_medio'])})."
+        )
+
+    texto = (
+        f"Em consonância com a ABNT NBR 14.653-2 (item 8.2.1.4.2 — Campo de Arbítrio de ±15% em torno da estimativa de tendência central), "
+        f"adotou-se ajuste pericial {sentido} de {pct:+.1f}% sobre o valor central do modelo ({fmt_moeda_ptbr(v_calc)} → {fmt_moeda_ptbr(v_arb)}, "
+        f"equivalente a {fmt_moeda_ptbr(vu_arb)}/m²). O arbítrio fundamenta-se em características verificadas em vistoria não integralmente "
+        f"capturadas pelas variáveis da equação: {mots_str}.{mkt_obs}"
+    ).replace(".,", ".")
+
+    return {"pct": round(pct, 1), "v_arb": v_arb, "vu_arb": vu_arb, "texto": texto}
+
+
 def _gerar_justificativa_academica_offline(
     res,
     meta,
@@ -9415,7 +9811,7 @@ def _construir_resultado_sisren(
     }
 
 
-def _pontuar_modelo_nbr(res, n_dados_desab=0, sig_limite=9.9, vu_ref_mercado=None, modo_busca_valor=False):
+def _pontuar_modelo_nbr(res, n_dados_desab=0, sig_limite=9.9, vu_ref_mercado=None, modo_busca_valor=False, perfil_molejo=None):
     """
     Calcula pontuação técnica aderente à ABNT NBR 14.653-2 + SisReN + Busca de Valor:
       - Prioridade absoluta para conformidade NBR (TODAS as variáveis <= 9,9% Grau III, FIV < 5, IC 80% <= 30%);
@@ -9512,57 +9908,55 @@ def _pontuar_modelo_nbr(res, n_dados_desab=0, sig_limite=9.9, vu_ref_mercado=Non
     elif dw_v < 1.2 or dw_v > 2.8:
         score -= 4.0
 
+    # Molejo Humano Pericial: ajusta o peso dos critérios PhD secundários conforme o perfil escolhido
+    _pm_nome = perfil_molejo or st.session_state.get("perfil_molejo_pericial", "⚖️ Equilibrado / Perito Sênior (Molejo Humano + NBR)")
+    _peso_phd = float((PERFIS_MOLEJO_PERICIAL.get(_pm_nome) or {}).get("peso_phd", 0.55))
+
     # 6b. Inferência Robusta HC3 (White 1980): premia significância estável sob heterocedasticidade
+    phd_adj = 0.0
     sig_hc3 = float(diag.get("max_sig_hc3_pct", sig_max))
     if sig_hc3 <= 9.9:
-        score += 6.0
+        phd_adj += 6.0
     elif sig_hc3 <= 20.0:
-        score += 2.0
+        phd_adj += 2.0
     elif sig_hc3 > 30.0:
-        score -= 6.0
+        phd_adj -= 6.0
 
     # 6c. Alinhamento com Box-Cox (1964) MLE
     if diag.get("boxcox_rec") and venc.get("transf_y") == diag.get("boxcox_rec"):
-        score += 3.5
+        phd_adj += 3.5
 
     # 6d. Uniformidade e Equidade Vertical IAAO (COD / PRD / PRB)
     iaao_sc = diag.get("iaao") or {}
     if iaao_sc.get("cod") is not None:
         cod_v = float(iaao_sc["cod"])
         if cod_v <= 10.0:
-            score += 6.0
+            phd_adj += 6.0
         elif cod_v <= 15.0:
-            score += 3.0
+            phd_adj += 3.0
         elif cod_v > 20.0:
-            score -= 8.0
-        if iaao_sc.get("ok_prd", True):
-            score += 3.0
-        else:
-            score -= 4.0
-        if iaao_sc.get("ok_prb", True):
-            score += 3.0
-        else:
-            score -= 4.0
+            phd_adj -= 8.0
+        phd_adj += 3.0 if iaao_sc.get("ok_prd", True) else -4.0
+        phd_adj += 3.0 if iaao_sc.get("ok_prb", True) else -4.0
 
     # 6e. Colinearidade & Pontos Influentes (Belsley-Kuh-Welsch 1980; Cook 1977)
     cond_k = float(diag.get("cond_num", 1.0))
     if cond_k > 30.0:
-        score -= 10.0
+        phd_adj -= 10.0
     elif cond_k > 20.0:
-        score -= 4.0
+        phd_adj -= 4.0
     max_ck = float(diag.get("max_cook", 0.0))
     if max_ck >= 1.0:
-        score -= 10.0
+        phd_adj -= 10.0
     elif max_ck >= 0.5:
-        score -= 4.0
+        phd_adj -= 4.0
 
     # 6f. Independência Espacial — I de Moran (Moran 1950; Anselin 1988; NBR Anexo B)
     mor_sc = diag.get("moran")
     if isinstance(mor_sc, dict) and mor_sc.get("p_value") is not None:
-        if mor_sc.get("ok", True):
-            score += 4.5
-        else:
-            score -= 8.0
+        phd_adj += 4.5 if mor_sc.get("ok", True) else -8.0
+
+    score += phd_adj * _peso_phd
 
     # 7. Micronumerosidade por característica/nível (NBR 14.653-2, Anexo A, item A.2.1)
     mn_info = (res.get("micro") or {}).get("niveis") or {}
@@ -12335,6 +12729,33 @@ def _meta_avaliando_padrao():
         "situacao_quadra": None,
         "posicao_solar": "",
         "oferta_transacao": None,
+        "piscina_privativa": 0,
+        "sauna_hidro_privativa": 0,
+        "armarios_embutidos": 0,
+        "ar_condicionado": 0,
+        "aquecimento_solar": 0,
+        "lareira": 0,
+        "piscina_condominio": 0,
+        "churrasqueira_condominio": 0,
+        "sauna_hidro_condominio": 0,
+        "salao_festas": 0,
+        "playground": 0,
+        "quadra_esportiva": 0,
+        "portaria_guarita": 0,
+        "gerador": 0,
+        "rede_interna_gas": 0,
+        "central_aquec_agua": 0,
+        "pilotis": 0,
+        "poco_artesiano": 0,
+        "usos_predominantes_regiao": ["Residencial Unifamiliar"],
+        "infra_urbana_itens": ["Água Potável", "Esgoto Sanitário", "Energia Elétrica", "Pavimentação", "Iluminação Pública"],
+        "servicos_publicos_itens": ["Coleta de Lixo", "Transporte Coletivo", "Comércio", "Educação", "Saúde"],
+        "servicos_publicos_regiao": 4,
+        "padrao_edificacoes_regiao": 4,
+        "influencias_valorizantes": "",
+        "influencias_desvalorizantes": "",
+        "via_acesso": "",
+        "regiao_contexto_urbano": "",
         "obs_equacao": "",
     }
 
@@ -12386,6 +12807,8 @@ def inicializar_estado():
         "cobranca_busca_web_prompt": "",
         "aux_avaliador_pos": 0,
         "justificativa_academica_res": None,
+        "perfil_molejo_pericial": "⚖️ Equilibrado / Perito Sênior (Molejo Humano + NBR)",
+        "arbitrio_pericial_pct": 0.0,
         "outliers_desabilitados_map": {},
         "vars_desabilitadas_asterisco": [],
         "tabela_setor_urbano_df": obter_tabela_setor_padrao_df(),
@@ -12458,6 +12881,7 @@ def resetar_novo_calculo():
     st.session_state["cobranca_busca_web_prompt"] = ""
     st.session_state["aux_avaliador_pos"] = 0
     st.session_state["justificativa_academica_res"] = None
+    st.session_state["arbitrio_pericial_pct"] = 0.0
     st.session_state["outliers_desabilitados_map"] = {}
     st.session_state["vars_desabilitadas_asterisco"] = []
     st.session_state["modo_setor_urbano"] = "Por Bairro"
@@ -12821,10 +13245,11 @@ elif st.session_state["etapa"] == 2:
 
     # Aviso visual claro + 3 Abas estilizadas como botões/cards clicáveis
     st.markdown("##### 👆 Clique nos botões abaixo para preencher ou revisar cada seção:")
-    tab_u1, tab_u2, tab_u3 = st.tabs([
+    tab_u1, tab_u2, tab_u3, tab_u4 = st.tabs([
         "🏠 1. Identificação & Valores",
-        "📐 2. Dados da Unidade & Vagas",
+        "📐 2. Unidade, Vagas & Equip. Privativos",
         "🏢 3. Empreendimento & Condomínio",
+        "🌆 4. Região (SIOPI / CAIXA)",
     ])
 
     with tab_u1:
@@ -13025,6 +13450,12 @@ elif st.session_state["etapa"] == 2:
         sug_vtot = max(int(meta.get("vagas_total") or 0), int(meta["vagas_cobertas"]) + int(meta["vagas_descobertas"]), int(meta["vagas_livres"]) + int(meta["vagas_presas"]))
         meta["vagas_total"] = v5.number_input("Total Geral de Vagas", min_value=0, max_value=20, value=sug_vtot, step=1, help="Número total de vagas da unidade (usado como variável no modelo e salvo na Planilha-Mãe).")
 
+        st.markdown("**🏡 Equipamentos PRIVATIVOS da Unidade (SIOPI / CAIXA — exclusivos desta unidade, NÃO do condomínio):**")
+        cols_pu = st.columns(4)
+        for i_pu, (k_pu, lbl_pu, _) in enumerate(SIOPI_EQUIP_UNIDADE):
+            chk_pu = cols_pu[i_pu % 4].checkbox(lbl_pu, value=bool(int(meta.get(k_pu) or 0) == 1), key=f"e2_priv_{k_pu}")
+            meta[k_pu] = 1 if chk_pu else 0
+
     with tab_u3:
         balao_guia(
             "🏢 Dados do Empreendimento e Condomínio",
@@ -13056,14 +13487,20 @@ elif st.session_state["etapa"] == 2:
         lz_cur = int(meta.get("infra_lazer") or 1)
         meta["infra_lazer"] = e8.selectbox("Infra Lazer", op_lz, index=op_lz.index(lz_cur) if lz_cur in op_lz else 0, format_func=lambda x: f"{x} — {ESCALAS_CAIXA_DESC['LAZER'][x]}", help="1 = Sem lazer | 2 = Básica (churrasqueira/salão) | 3 = Básica + Piscina.")
 
-        es1, es2, es3, es4 = st.columns([1.1, 1.3, 1.0, 1.1])
-        op_bin = [0, 1]
-        seg_cur = int(meta.get("tem_seguranca") or 0)
-        meta["tem_seguranca"] = es1.selectbox("Segurança / Portaria?", op_bin, index=op_bin.index(seg_cur) if seg_cur in op_bin else 0, format_func=lambda x: "1 — Sim" if x == 1 else "0 — Não", help="Variável 0/1: Equipamentos de Segurança, Portaria, CFTV, Cerca elétrica ou Interfone.")
-        chur_cur = int(meta.get("churrasqueira_privativa") or 0)
-        meta["churrasqueira_privativa"] = es2.selectbox("Churrasqueira / Gourmet Priv.?", op_bin, index=op_bin.index(chur_cur) if chur_cur in op_bin else 0, format_func=lambda x: "1 — Sim" if x == 1 else "0 — Não", help="Variável 0/1: Espaço com churrasqueira privativo ou área gourmet.")
-        meta["fracao_ideal"] = es3.number_input("Fração Ideal", min_value=0.0, max_value=1.0, value=float(meta.get("fracao_ideal") or 0.0), step=0.001, format="%.5f", help="Fração ideal da unidade no terreno (ex.: 0,08583).") or None
-        meta["posicao_fisica"] = es4.text_input("Posição Física", value=meta.get("posicao_fisica", ""), placeholder="Ex.: Frente/Canto", help="Posição física descrita no laudo (Frente/Canto, Fundos, Lateral).")
+        st.markdown("**🏊 Equipamentos COMUNS do Empreendimento / Condomínio (SIOPI / CAIXA — uso coletivo, separados da unidade):**")
+        cols_ec = st.columns(4)
+        for i_ec, (k_ec, lbl_ec, _) in enumerate(SIOPI_EQUIP_CONDOMINIO):
+            chk_ec = cols_ec[i_ec % 4].checkbox(lbl_ec, value=bool(int(meta.get(k_ec) or 0) == 1), key=f"e2_cond_{k_ec}")
+            meta[k_ec] = 1 if chk_ec else 0
+        # Sincroniza Infra Lazer (1–3) automaticamente com os equipamentos do condomínio (nunca com piscina privativa!)
+        if int(meta.get("piscina_condominio") or 0) == 1:
+            meta["infra_lazer"] = 3
+        elif any(int(meta.get(k_l) or 0) == 1 for k_l in ("churrasqueira_condominio", "salao_festas", "playground", "quadra_esportiva", "sauna_hidro_condominio")):
+            meta["infra_lazer"] = max(2, int(meta.get("infra_lazer") or 1))
+
+        es1, es2 = st.columns([1.0, 1.4])
+        meta["fracao_ideal"] = es1.number_input("Fração Ideal", min_value=0.0, max_value=1.0, value=float(meta.get("fracao_ideal") or 0.0), step=0.001, format="%.5f", help="Fração ideal da unidade no terreno (ex.: 0,08583).") or None
+        meta["posicao_fisica"] = es2.text_input("Posição Física", value=meta.get("posicao_fisica", ""), placeholder="Ex.: Frente/Canto", help="Posição física descrita no laudo (Frente/Canto, Fundos, Lateral).")
 
         meta["equipamentos_unidade_texto"] = st.text_input(
             "Equipamentos da Unidade / Empreendimento (lido do laudo)",
@@ -13084,6 +13521,69 @@ elif st.session_state["etapa"] == 2:
             placeholder="Ex.: Vaga apresentada em outro edifício não constante na matrícula, não sendo computada no cálculo.",
             help="Texto extra que será acrescentado ao final da equação pronta para colar no laudo.",
         )
+
+    with tab_u4:
+        balao_guia(
+            "🌆 Características da Região — Espelho Oficial SIOPI / CAIXA (Reg./C. Customizáveis)",
+            "Preencha exatamente como no sistema CAIXA: <b>Usos Predominantes</b>, <b>Infra-Estrutura Urbana</b>, <b>Serviços Públicos</b>, "
+            "<b>Padrão das Edificações na Região (1–7)</b> e <b>Influências</b>. Esses dados calibram o Farol de Mercado, a Planilha-Mãe e a Justificativa de Arbítrio.",
+        )
+        rg1, rg2, rg3 = st.columns([1.2, 1.3, 1.3])
+        with rg1:
+            st.markdown("**🏘️ Usos Predominantes**")
+            usos_cur = list(meta.get("usos_predominantes_regiao") or [])
+            usos_novos = []
+            for u_it in SIOPI_USOS_PREDOMINANTES:
+                if st.checkbox(u_it, value=(u_it in usos_cur), key=f"e2_reg_uso_{_norm_colname(u_it)}"):
+                    usos_novos.append(u_it)
+            meta["usos_predominantes_regiao"] = usos_novos
+
+        with rg2:
+            st.markdown("**⚡ Infra-Estrutura Urbana (8 itens SIOPI)**")
+            inf_cur = list(meta.get("infra_urbana_itens") or [])
+            inf_all = st.checkbox("Marcar Todos (Infra)", value=(len(inf_cur) >= len(SIOPI_INFRA_URBANA_ITENS)), key="e2_reg_inf_all")
+            inf_novos = []
+            for i_it in SIOPI_INFRA_URBANA_ITENS:
+                if st.checkbox(i_it, value=(True if inf_all else (i_it in inf_cur)), key=f"e2_reg_inf_{_norm_colname(i_it)}"):
+                    inf_novos.append(i_it)
+            meta["infra_urbana_itens"] = inf_novos
+            n_inf = len(inf_novos)
+            meta["infraestrutura_urbana"] = 5 if n_inf >= 7 else (4 if n_inf >= 5 else (3 if n_inf >= 3 else (2 if n_inf >= 1 else 1)))
+
+        with rg3:
+            st.markdown("**🚌 Serviços Públicos e Comunit. (7 itens SIOPI)**")
+            srv_cur = list(meta.get("servicos_publicos_itens") or [])
+            srv_all = st.checkbox("Marcar Todos (Serviços)", value=(len(srv_cur) >= len(SIOPI_SERVICOS_PUBLICOS_ITENS)), key="e2_reg_srv_all")
+            srv_novos = []
+            for s_it in SIOPI_SERVICOS_PUBLICOS_ITENS:
+                if st.checkbox(s_it, value=(True if srv_all else (s_it in srv_cur)), key=f"e2_reg_srv_{_norm_colname(s_it)}"):
+                    srv_novos.append(s_it)
+            meta["servicos_publicos_itens"] = srv_novos
+            n_srv = len(srv_novos)
+            meta["servicos_publicos_regiao"] = 5 if n_srv >= 6 else (4 if n_srv >= 4 else (3 if n_srv >= 2 else (2 if n_srv >= 1 else 1)))
+
+        st.divider()
+        rp1, rp2, rp3 = st.columns([1.4, 1.0, 1.0])
+        op_pr = [7, 6, 5, 4, 3, 2, 1]
+        pr_cur = int(meta.get("padrao_edificacoes_regiao") or 4)
+        if pr_cur not in op_pr:
+            pr_cur = 4
+        meta["padrao_edificacoes_regiao"] = rp1.selectbox(
+            "🏛️ Padrão das Edificações na Região (SIOPI 1–7)",
+            options=op_pr,
+            index=op_pr.index(pr_cur),
+            format_func=lambda x: f"{x} — {ESCALA_PADRAO_REGIAO_SIOPI[x]}",
+            key="e2_reg_padrao_edif",
+        )
+        rp2.metric("Índice Infra-Estrutura", f"{meta['infraestrutura_urbana']} / 5", f"{len(meta['infra_urbana_itens'])}/8 itens SIOPI")
+        rp3.metric("Índice Serviços Públicos", f"{meta['servicos_publicos_regiao']} / 5", f"{len(meta['servicos_publicos_itens'])}/7 itens SIOPI")
+
+        ri1, ri2 = st.columns(2)
+        meta["influencias_valorizantes"] = ri1.text_input("📈 Influências Valorizantes", value=meta.get("influencias_valorizantes", ""), placeholder="Ex.: Proximidade a parque, centro comercial, polo universitário", key="e2_reg_inf_val")
+        meta["influencias_desvalorizantes"] = ri2.text_input("📉 Influências Desvalorizantes", value=meta.get("influencias_desvalorizantes", ""), placeholder="Ex.: Área de ruído, aclive acentuado, proximidade a córrego", key="e2_reg_inf_des")
+        ro1, ro2 = st.columns(2)
+        meta["via_acesso"] = ro1.text_input("🛣️ Via de Acesso", value=meta.get("via_acesso", ""), placeholder="Ex.: Via secundária pavimentada / Avenida principal", key="e2_reg_via")
+        meta["regiao_contexto_urbano"] = ro2.text_input("🗺️ Região no Contexto Urbano", value=meta.get("regiao_contexto_urbano", ""), placeholder="Ex.: Área urbana consolidada / Periferia / Expansão urbana", key="e2_reg_ctx")
 
     st.divider()
     nav1, nav2 = st.columns([1, 1])
@@ -14213,6 +14713,21 @@ elif st.session_state["etapa"] == 4:
             "📊 Apenas Melhor Ajuste Estatístico (R² / Grau III)",
         ]
         idx_bv_def = 0 if st.session_state.get("modo_busca_valor") == "mercado" else (1 if st.session_state.get("modo_busca_valor") == "estipulado" else 2)
+        # Perfil de Molejo Pericial (Equilíbrio entre Rigor Científico PhD e Experiência Humana de Campo)
+        op_mol = list(PERFIS_MOLEJO_PERICIAL.keys())
+        cur_mol = st.session_state.get("perfil_molejo_pericial", op_mol[0])
+        idx_mol = op_mol.index(cur_mol) if cur_mol in op_mol else 0
+        mol_sel = st.selectbox(
+            "🧠 Perfil de Rigor & Molejo Pericial do Robô:",
+            options=op_mol,
+            index=idx_mol,
+            key="e4_sel_molejo_pericial",
+            help="Ajusta o equilíbrio entre rigor econométrico estrito (banca PhD) e molejo pericial humano dentro dos limites legais da ABNT NBR 14.653-2 (incl. Campo de Arbítrio ±15%).",
+        )
+        st.session_state["perfil_molejo_pericial"] = mol_sel
+        cfg_molejo_e4 = PERFIS_MOLEJO_PERICIAL[mol_sel]
+        st.caption(f"ℹ️ {cfg_molejo_e4['desc']}")
+
         esc_busca = st.radio(
             "🎯 Objetivo da Busca de Valor (sempre respeitando a ABNT NBR 14.653-2):",
             options=opcoes_busca,
@@ -14677,11 +15192,16 @@ elif st.session_state["etapa"] == 4:
                         if modo_busca_ativo and vu_alvo_efetivo and vu_alvo_efetivo > 0 and res.get("avaliando_pred"):
                             vu_obt_m = float(res["avaliando_pred"].get("vu_mediana") or 0.0)
                             desv_m_pct = ((vu_obt_m - float(vu_alvo_efetivo)) / float(vu_alvo_efetivo)) * 100.0 if vu_obt_m > 0 else 999.0
-                            if abs(desv_m_pct) > float(tol_alvo_pct):
+                            tol_eff_m = max(float(tol_alvo_pct), 15.0) if cfg_molejo_e4.get("usar_arbitrio_no_alvo") else float(tol_alvo_pct)
+                            if abs(desv_m_pct) > tol_eff_m:
                                 motivos_rec_m.append(
                                     f"Com as variáveis selecionadas ({', '.join(vars_sel)}), o melhor modelo estatístico atingiu "
-                                    f"**{fmt_moeda_ptbr(vu_obt_m * area_av_e4)}** ({desv_m_pct:+.1f}% vs. valor estipulado de **{fmt_moeda_ptbr(vu_alvo_efetivo * area_av_e4)}** — fora da tolerância de ±{float(tol_alvo_pct):.0f}%)."
+                                    f"**{fmt_moeda_ptbr(vu_obt_m * area_av_e4)}** ({desv_m_pct:+.1f}% vs. valor estipulado de **{fmt_moeda_ptbr(vu_alvo_efetivo * area_av_e4)}** — fora da tolerância/arbítrio de ±{tol_eff_m:.0f}%)."
                                 )
+                            elif abs(desv_m_pct) > float(tol_alvo_pct) and cfg_molejo_e4.get("usar_arbitrio_no_alvo") and vu_obt_m > 0:
+                                # Molejo humano legal (NBR 14.653-2, item 8.2.1.4.2): sugere o % exato no Campo de Arbítrio!
+                                pct_sug_a = round(((float(vu_alvo_efetivo) - vu_obt_m) / vu_obt_m) * 100.0, 1)
+                                st.session_state["arbitrio_pericial_pct"] = max(-15.0, min(15.0, pct_sug_a))
 
                     if motivos_rec_m:
                         plano_m = _gerar_plano_cobranca_dados(
@@ -15108,6 +15628,43 @@ elif st.session_state["etapa"] == 5:
                 modo_busca_usado=st.session_state.get("modo_busca_valor", "mercado"),
             )
             _renderizar_auditoria_risco_valor(aud_risco_e5)
+
+            # SIMULADOR DE MOLEJO HUMANO PERICIAL — CAMPO DE ARBÍTRIO LEGAL (±15%, NBR 14.653-2, item 8.2.1.4.2)
+            with st.expander("🎚️ Ajuste Pericial no Campo de Arbítrio (±15% — Molejo Humano Fundamentado pela NBR 14.653-2)", expanded=(abs(float(st.session_state.get("arbitrio_pericial_pct") or 0.0)) > 0.05)):
+                balao_guia(
+                    "⚖️ Molejo Humano dentro da Lei (ABNT NBR 14.653-2, item 8.2.1.4.2)",
+                    "A norma autoriza o engenheiro a arbitrar o valor final em até <b>±15% em torno da estimativa central</b> quando atributos reais "
+                    "(ex.: piscina privativa, churrasqueira privativa, ausência de elevador, 1 vaga, padrão da região SIOPI) não foram totalmente capturados pela equação.",
+                    tipo="dica",
+                )
+                ab1, ab2, ab3, ab4 = st.columns([1.8, 1.0, 1.0, 0.9])
+                cur_arb_p = max(-15.0, min(15.0, float(st.session_state.get("arbitrio_pericial_pct") or 0.0)))
+                novo_arb_p = ab1.slider(
+                    "Ajuste no Campo de Arbítrio (%):",
+                    min_value=-15.0, max_value=15.0, value=cur_arb_p, step=0.5,
+                    key="e5_slider_arbitrio_pct",
+                )
+                if ab2.button("🧭 Convergir ao Mercado", use_container_width=True, disabled=(v_mkt_top <= 0 or v_tot_med <= 0), key="e5_btn_arb_mkt"):
+                    p_m = round(((v_mkt_top - v_tot_med) / v_tot_med) * 100.0, 1)
+                    st.session_state["arbitrio_pericial_pct"] = max(-15.0, min(15.0, p_m))
+                    st.rerun()
+                if ab3.button("🧾 Convergir ao C&V", use_container_width=True, disabled=(v_cv_top <= 0 or v_tot_med <= 0), key="e5_btn_arb_cv"):
+                    p_c = round(((v_cv_top - v_tot_med) / v_tot_med) * 100.0, 1)
+                    st.session_state["arbitrio_pericial_pct"] = max(-15.0, min(15.0, p_c))
+                    st.rerun()
+                if ab4.button("↺ Zerar (0%)", use_container_width=True, key="e5_btn_arb_zero"):
+                    st.session_state["arbitrio_pericial_pct"] = 0.0
+                    st.rerun()
+
+                st.session_state["arbitrio_pericial_pct"] = float(novo_arb_p)
+                arb_info_e5 = gerar_justificativa_arbitrio_pericial(
+                    pct_arbitrio=novo_arb_p, v_calc=v_tot_med, vu_calc=vu_med, meta=meta, res=res, mkt_web=mkt_web_top
+                )
+                am1, am2, am3 = st.columns(3)
+                am1.metric("💰 Valor Final Arbitrado", fmt_moeda_ptbr(arb_info_e5["v_arb"]), f"{arb_info_e5['pct']:+.1f}% (limite ±15%)".replace(".", ","))
+                am2.metric("📐 R$/m² Arbitrado", fmt_moeda_ptbr(arb_info_e5["vu_arb"]), f"Central: {fmt_moeda_ptbr(vu_med)}/m²")
+                am3.metric("⚖️ Arbítrio vs. Mercado", f"{((arb_info_e5['v_arb'] - v_mkt_top)/v_mkt_top*100):+.1f}%".replace(".", ",") if v_mkt_top > 0 else "—", "Dentro da norma NBR" if abs(arb_info_e5["pct"]) <= 15.0 else "Fora")
+                st.text_area("📝 Justificativa Pronta do Campo de Arbítrio (para colar no laudo):", value=arb_info_e5["texto"], height=120, key="e5_txt_just_arbitrio")
 
             info_escalas_e5 = detectar_indices_excluidos_escala(
                 st.session_state["ultimo_df_trab"], res["vars_ativas"], df_base_total=st.session_state["df_pesquisa"]
