@@ -1,5 +1,5 @@
 """
-app.py — AvaliaPro v2.2 • Fluxo Guiado NBR 14.653 (SisReN / SisDEA)
+app.py — AvaliaPro v2.3 • Fluxo Guiado NBR 14.653 (SisReN / SisDEA)
 Interface passo a passo intuitiva para Engenharia de Avaliações (CAIXA).
 """
 import io
@@ -113,11 +113,62 @@ st.markdown(
         background-color: rgba(34, 197, 94, 0.16);
         border-color: rgba(34, 197, 94, 0.55);
     }
-    .stTabs [data-baseweb="tab-list"] { gap: 6px; }
-    .stTabs [data-baseweb="tab"] {
-        border-radius: 10px 10px 0 0;
-        padding: 8px 15px;
-        font-weight: 600;
+    /* Abas clicáveis estilizadas como botões/cards claros (funciona em tema escuro e claro) */
+    .stTabs [data-baseweb="tab-list"] {
+        gap: 8px;
+        flex-wrap: wrap;
+        border-bottom: 2px solid rgba(148, 163, 184, 0.30);
+        padding-bottom: 8px;
+        margin-bottom: 12px;
+    }
+    .stTabs [data-baseweb="tab-highlight"],
+    .stTabs [data-baseweb="tab-border"] {
+        display: none !important;
+    }
+    .stTabs [data-baseweb="tab"],
+    .stTabs button[role="tab"] {
+        border-radius: 10px !important;
+        padding: 10px 18px !important;
+        font-weight: 600 !important;
+        font-size: 0.94rem !important;
+        cursor: pointer !important;
+        background-color: rgba(148, 163, 184, 0.16) !important;
+        border: 1.5px solid rgba(148, 163, 184, 0.52) !important;
+        box-shadow: 0 1px 4px rgba(0, 0, 0, 0.18) !important;
+        transition: all 0.16s ease-in-out !important;
+    }
+    .stTabs [data-baseweb="tab"]:hover,
+    .stTabs button[role="tab"]:hover {
+        background-color: rgba(31, 78, 120, 0.34) !important;
+        border-color: #38BDF8 !important;
+        transform: translateY(-1px);
+    }
+    .stTabs [data-baseweb="tab"][aria-selected="true"],
+    .stTabs button[role="tab"][aria-selected="true"] {
+        background: linear-gradient(135deg, #1F4E78, #0F6B7A) !important;
+        color: #FFFFFF !important;
+        border: 1.5px solid #38BDF8 !important;
+        box-shadow: 0 3px 10px rgba(31, 78, 120, 0.42) !important;
+    }
+    .stTabs [data-baseweb="tab"] p,
+    .stTabs button[role="tab"] p,
+    .stTabs [data-baseweb="tab"] div,
+    .stTabs button[role="tab"] div {
+        color: inherit !important;
+        font-weight: inherit !important;
+    }
+    [data-testid="stExpander"] summary,
+    .streamlit-expanderHeader {
+        border-radius: 10px !important;
+        background-color: rgba(148, 163, 184, 0.12) !important;
+        border: 1px solid rgba(148, 163, 184, 0.35) !important;
+        padding: 10px 14px !important;
+        font-weight: 600 !important;
+    }
+    [data-testid="stExpander"] summary:hover,
+    .streamlit-expanderHeader:hover {
+        background-color: rgba(31, 78, 120, 0.22) !important;
+        border-color: #38BDF8 !important;
     }
     </style>
     """,
@@ -224,6 +275,7 @@ IGNORA_COLUNAS_VAR = (
     "FONE", "CONTATO", "LINK", "ORIGEM", "FONTE", "OBSERVA", "ARQUIVO", "CIDADE",
     "UF", "CEP", "TIPOLOGIA", "LATITUDE", "LONGITUDE", "VALOR TOTAL", "VALOR UNIT",
     "DATA", "CD_SETOR", "RASTREIO", "EMPREENDIMENTO", "TIPO EMPREEND", "ITENS DE LAZER", "PORTARIA",
+    "POSIÇÃO FÍSICA", "POSICAO FISICA", "EQUIPAMENTOS DA UNIDADE",
 )
 
 # Planilha-Mãe Padrão Universal (SisReN + SisDEA Web + Variáveis Fixas e Coringas CAIXA/NBR)
@@ -253,6 +305,8 @@ COLUNAS_PLANILHA_MAE_PADRAO = [
     "Infraestrutura Urbana",
     # Dimensões e Terreno
     "Área Privativa (m²)",
+    "Área Comum (m²)",
+    "Área Total c/ Comuns (m²)",
     "Área Total (m²)",
     "Área Terreno (m²)",
     "Testada / Frente (m)",
@@ -264,7 +318,10 @@ COLUNAS_PLANILHA_MAE_PADRAO = [
     "Estado de Conservação",
     "Idade Aparente",
     "Nº de Pavimentos",
+    "Nº de Subsolos",
     "Andar",
+    "Qtd. Unidades no Andar",
+    "Unidade Cobertura",
     "Elevador",
     "Andar_Sem_Elevador",
     "Andar_Com_Elevador",
@@ -278,14 +335,20 @@ COLUNAS_PLANILHA_MAE_PADRAO = [
     "Vagas Livres",
     "Vagas Presas",
     "Varanda",
+    "Qtd. Varandas / Sacadas",
     # Dados do Empreendimento e Condomínio
     "Empreendimento / Condomínio",
     "Tipo Empreendimento",
     "Qtd. Blocos / Torres",
     "Total de Unidades",
+    "Fração Ideal",
+    "Posição Física",
     "Portaria / Segurança",
+    "Equipamentos de Segurança",
     "Infra Lazer",
     "Piscina / Área Gourmet",
+    "Churrasqueira / Espaço Gourmet",
+    "Equipamentos da Unidade",
     "Itens de Lazer / Condomínio",
     "Posição Solar / Vista",
     "Condomínio (R$/mês)",
@@ -301,7 +364,8 @@ COLUNAS_PLANILHA_MAE_PADRAO = [
 COLUNAS_TEXTO_MAE = {
     "Endereço", "Complemento", "Bairro", "Cidade", "UF", "CEP",
     "Informante", "Telefone", "Link_Anuncio", "Tipologia", "Data_Coleta",
-    "Empreendimento / Condomínio", "Tipo Empreendimento", "Portaria / Segurança",
+    "Empreendimento / Condomínio", "Tipo Empreendimento", "Posição Física",
+    "Portaria / Segurança", "Equipamentos da Unidade",
     "Itens de Lazer / Condomínio", "Origem_Dado", "Rastreio_Detetive",
 }
 
@@ -327,7 +391,9 @@ SINONIMOS_PLANILHA_MAE = {
     "Distância ao Polo (m)": ["distância ao polo (m)", "distancia ao polo", "dist_polo", "distancia polo"],
     "Localização / Vocação": ["localização / vocação", "localizacao_vocacao", "localizacao", "localização", "vocacao", "vocação"],
     "Infraestrutura Urbana": ["infraestrutura urbana", "infraestrutura_urbana", "infraestrutura", "infra urbana"],
-    "Área Privativa (m²)": ["área privativa (m²)", "area privativa", "área privativa", "area priv", "area_privativa", "area util", "área útil"],
+    "Área Privativa (m²)": ["área privativa (m²)", "area privativa", "área privativa", "area priv", "area_privativa", "area util", "área útil", "privativa"],
+    "Área Comum (m²)": ["área comum (m²)", "area comum", "áreas comuns", "areas comuns", "area_comum", "comuns"],
+    "Área Total c/ Comuns (m²)": ["área total c/ comuns (m²)", "area_total_comuns", "area total com comuns", "area total real"],
     "Área Total (m²)": ["área total (m²)", "area total", "área total", "area_total", "area construida", "área construída", "area_construida", "area"],
     "Área Terreno (m²)": ["área terreno (m²)", "area terreno", "área terreno", "area de te", "area de terreno", "area_terreno", "area lote", "área do terreno", "terreno"],
     "Testada / Frente (m)": ["testada / frente (m)", "testada_frente", "testada", "frente", "frente (m)"],
@@ -349,16 +415,25 @@ SINONIMOS_PLANILHA_MAE = {
     "Vagas Cobertas": ["vagas cobertas", "vagas_cobertas", "vaga coberta"],
     "Vagas Descobertas": ["vagas descobertas", "vagas_descobertas", "vaga descoberta"],
     "Vagas Livres": ["vagas livres", "vagas_livres", "vaga livre"],
-    "Vagas Presas": ["vagas presas", "vagas_presas", "vaga presa", "vagas em linha"],
-    "Varanda": ["varanda", "sacada", "varanda gourmet"],
+    "Vagas Presas": ["vagas presas", "vagas_presas", "vaga presa", "vagas em linha", "bloqueadas", "bloqueantes", "bloqueadas/bloqueantes"],
+    "Varanda": ["varanda", "sacada", "varanda gourmet", "sacada/varanda"],
+    "Qtd. Varandas / Sacadas": ["qtd. varandas / sacadas", "qtd_varandas", "qtd varandas", "numero de varandas", "qtd sacadas"],
+    "Nº de Subsolos": ["nº de subsolos", "numero de subsolos", "subsolos", "subsolo"],
+    "Qtd. Unidades no Andar": ["qtd. unidades no andar", "unid_por_andar", "unidades no andar", "aptos por andar", "unidades por andar"],
+    "Unidade Cobertura": ["unidade cobertura", "cobertura", "unidade cobertura?"],
+    "Fração Ideal": ["fração ideal", "fracao ideal", "fracao_ideal"],
+    "Posição Física": ["posição física", "posicao fisica", "posicao_fisica"],
     "Empreendimento / Condomínio": ["empreendimento / condominio", "empreendimento", "nome condominio", "nome_condominio", "nome_empreendimento", "edificio", "residencial"],
-    "Tipo Empreendimento": ["tipo empreendimento", "tipo_empreendimento", "regime condominio", "enquadramento"],
-    "Qtd. Blocos / Torres": ["qtd. blocos / torres", "qtd_blocos", "blocos", "torres", "numero de blocos", "numero de torres"],
-    "Total de Unidades": ["total de unidades", "total_unidades", "qtd unidades", "unidades condominio", "numero de unidades"],
-    "Portaria / Segurança": ["portaria / seguranca", "portaria", "seguranca", "portaria_seguranca"],
+    "Tipo Empreendimento": ["tipo empreendimento", "tipo_empreendimento", "regime condominio", "enquadramento", "implantacao/insercao"],
+    "Qtd. Blocos / Torres": ["qtd. blocos / torres", "qtd_blocos", "blocos", "torres", "numero de blocos", "numero de torres", "n de predios", "numero de predios"],
+    "Total de Unidades": ["total de unidades", "total_unidades", "qtd unidades", "unidades condominio", "numero de unidades", "n de unid"],
+    "Portaria / Segurança": ["portaria / seguranca", "portaria", "portaria_seguranca"],
+    "Equipamentos de Segurança": ["equipamentos de segurança", "equipamentos de seguranca", "tem_seguranca", "seguranca_01"],
+    "Equipamentos da Unidade": ["equipamentos da unidade", "equipamentos_unidade", "equipamentos_unidade_texto"],
     "Itens de Lazer / Condomínio": ["itens de lazer / condominio", "itens_lazer", "descricao lazer", "equipamentos condominio"],
     "Infra Lazer": ["infra lazer", "infra_lazer", "lazer", "area de lazer", "área de lazer"],
     "Piscina / Área Gourmet": ["piscina / área gourmet", "piscina", "area gourmet", "área gourmet"],
+    "Churrasqueira / Espaço Gourmet": ["churrasqueira / espaço gourmet", "churrasqueira_privativa", "churrasqueira privativa", "espaco c/ churrasqueira", "churrasqueira"],
     "Posição Solar / Vista": ["posição solar / vista", "posicao_solar", "posicao solar", "insolacao", "insolação", "vista", "orientacao solar"],
     "Condomínio (R$/mês)": ["condomínio (r$/mês)", "condominio", "condomínio", "valor condominio"],
     "IPTU Anual (R$)": ["iptu anual (r$)", "iptu", "valor iptu"],
@@ -940,6 +1015,9 @@ def padronizar_para_planilha_mae(df_in, cidade_default="", tipologia_default="",
         "regiao", "padrao_texto_laudo", "conservacao_texto_laudo",
         "valor_compra_venda", "valor_financiado", "ano_construcao",
         "relacao_terreno_construcao_aux", "renda_ibge_kml",
+        "area_descontada", "banheiros_sociais", "lavabos", "infraestrutura_texto",
+        "ocupacao_unidade", "uso_unidade", "acabamentos_texto", "fachada",
+        "esquadrias", "idade_faixa_texto",
     }
     for col_orig in df.columns:
         cn = _norm_colname(col_orig)
@@ -2790,48 +2868,308 @@ def aplicar_regras_zero_ausencia(dados_dict, txt_pdf=""):
     return d
 
 
-def _extrair_campos_deterministico_laudo(txt_pdf):
+def _limpar_quebra_palavra_caixa(texto):
+    """Corrige quebras de palavra de células estreitas em PDFs da CAIXA (ex.: 'Frente/Cant\\no' -> 'Frente/Canto')."""
+    s = str(texto or "").strip()
+    if not s:
+        return ""
+    s = re.sub(r"-\s*\n\s*", "", s)
+    s = re.sub(r"([A-Za-zÀ-ÿ]/[A-Za-zÀ-ÿ]{2,})\s*\n\s*([a-zà-ÿ]{1,4})\b", r"\1\2", s)
+    s = re.sub(r"\s*\n\s*", " ", s)
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def _parse_idade_estimada_texto(raw_val):
     """
-    Parser determinístico de campos explicitamente descritos no texto do laudo CAIXA / SIOPI / ABNT.
-    Nunca analisa fotos: lê exatamente o que está escrito na descrição textual do documento.
+    Interpreta idade exata ('12 anos', '0') OU faixas padrão CAIXA:
+      '> 5 <= 10' -> 8 (ponto médio 7,5 arredondado)
+      '> 10 <= 15' -> 13 | '> 15 <= 20' -> 18 | '> 20 <= 30' -> 25
+      '<= 5' -> 3 | '> 30' -> 35 | '5 a 10 anos' -> 8
+    Retorna (idade_int_ou_None, faixa_texto_ou_vazio)
+    """
+    s = str(raw_val or "").strip()
+    if not s:
+        return None, ""
+    s_norm = re.sub(r"\s+", " ", s.replace("≤", "<=").replace("≥", ">="))
+    m_fx1 = re.search(r">\s*(\d{1,3})\s*(?:<=?|<|e|a|at[ée])\s*(\d{1,3})", s_norm, flags=re.IGNORECASE)
+    if m_fx1:
+        a, b = int(m_fx1.group(1)), int(m_fx1.group(2))
+        if 0 <= a < b <= 150:
+            return int(round((a + b) / 2.0 + 1e-6)), f"> {a} <= {b}"
+    m_fx2 = re.search(r"\b(\d{1,3})\s*(?:a|at[ée]|-)\s*(\d{1,3})\s*(?:anos?)?\b", s_norm, flags=re.IGNORECASE)
+    if m_fx2:
+        a, b = int(m_fx2.group(1)), int(m_fx2.group(2))
+        if 0 <= a < b <= 150:
+            return int(round((a + b) / 2.0 + 1e-6)), f"{a} a {b} anos"
+    m_le = re.search(r"<=?\s*(\d{1,3})\b", s_norm)
+    if m_le:
+        n = int(m_le.group(1))
+        if n == 0:
+            return 0, "<= 0"
+        if n <= 120:
+            return max(1, int(round(n / 2.0 + 1e-6))), f"<= {n}"
+    m_gt = re.search(r">\s*(\d{1,3})\b", s_norm)
+    if m_gt:
+        n = int(m_gt.group(1))
+        if n <= 120:
+            return min(120, n + 5), f"> {n}"
+    m_int = re.search(r"\b(\d{1,3})\b", s_norm)
+    if m_int:
+        n = int(m_int.group(1))
+        if 0 <= n <= 120:
+            return n, ""
+    return None, ""
+
+
+_LABELS_CAIXA_TABELA = [
+    ("data da vistoria", "data_vistoria"),
+    ("uso da unidade", "uso_unidade"),
+    ("ocupacao", "ocupacao_unidade"),
+    ("posicao fisica", "posicao_fisica"),
+    ("qtd. unidades no andar", "unid_por_andar"),
+    ("qtd unidades no andar", "unid_por_andar"),
+    ("unidades no andar", "unid_por_andar"),
+    ("orientacao solar", "orientacao_solar"),
+    ("unidade cobertura?", "cobertura"),
+    ("unidade cobertura", "cobertura"),
+    ("taxa de condominio", "condominio"),
+    ("fracao ideal", "fracao_ideal"),
+    ("padrao de acabamento", "padrao_acabamento"),
+    ("estado de conservacao", "estado_conservacao"),
+    ("padrao do empreendimento", "padrao_empreendimento"),
+    ("areas de construcao averbadas", "areas_averbadas"),
+    ("areas de construcao nao averbadas", "areas_nao_averbadas"),
+    ("areas de construcao totais", "areas_totais"),
+    ("nº de vagas cobertas", "vagas_cobertas_blk"),
+    ("n° de vagas cobertas", "vagas_cobertas_blk"),
+    ("no de vagas cobertas", "vagas_cobertas_blk"),
+    ("nº de vagas descobertas", "vagas_descobertas_blk"),
+    ("n° de vagas descobertas", "vagas_descobertas_blk"),
+    ("no de vagas descobertas", "vagas_descobertas_blk"),
+    ("total geral", "vagas_total_blk"),
+    ("divisao interna", "divisao_interna"),
+    ("equipamentos da unidade", "equipamentos_unidade"),
+    ("implantacao/insercao", "implantacao"),
+    ("destinacao", "destinacao"),
+    ("nº de pavimentos", "pavimentos"),
+    ("n° de pavimentos", "pavimentos"),
+    ("no de pavimentos", "pavimentos"),
+    ("nº pav. da unidade", "pav_unidade"),
+    ("n° pav. da unidade", "pav_unidade"),
+    ("nº de subsolos", "subsolos"),
+    ("n° de subsolos", "subsolos"),
+    ("nº de elevadores", "elevadores"),
+    ("n° de elevadores", "elevadores"),
+    ("nº de unid.", "unid_predio"),
+    ("n° de unid.", "unid_predio"),
+    ("nº de unid", "unid_predio"),
+    ("idade estimada", "idade_estimada"),
+    ("idade aparente", "idade_aparente"),
+    ("nº de predios", "qtd_blocos"),
+    ("n° de predios", "qtd_blocos"),
+    ("total de unidades", "total_unidades"),
+    ("infraestrutura", "infraestrutura_texto"),
+    ("testada principal", "testada_frente"),
+    ("testada", "testada_frente"),
+    ("grupo", "grupo"),
+    ("andar", "andar"),
+    ("vista", "vista"),
+]
+
+
+def _extrair_pares_caixa_pdf(pdf_bytes=None, txt_layout=""):
+    """
+    Extrai pares {chave_canonica: valor_texto} das tabelas em grade dos laudos PDF da CAIXA
+    (Contingencial, Simplificado e Completo):
+      1) Tenta `pdfplumber` célula-a-célula (máxima fidelidade em formulários com bordas);
+      2) Complementa com alinhamento de colunas por posição no texto `pypdf` (layout mode),
+         que funciona mesmo em ambientes sem pdfplumber.
+    """
+    pares = {}
+
+    if pdf_bytes:
+        try:
+            import pdfplumber
+            with pdfplumber.open(io.BytesIO(pdf_bytes)) as pdf:
+                for page in pdf.pages:
+                    for table in (page.extract_tables() or []):
+                        for row in table:
+                            for cell in (row or []):
+                                if not cell:
+                                    continue
+                                raw_c = str(cell).strip()
+                                if "\n" not in raw_c:
+                                    continue
+                                lns = [l.strip() for l in raw_c.splitlines() if l.strip()]
+                                if len(lns) < 2:
+                                    continue
+                                cand_hdrs = [(_norm_colname(lns[0]), 1)]
+                                if len(lns) >= 3:
+                                    cand_hdrs.insert(0, (_norm_colname(lns[0] + " " + lns[1]), 2))
+                                for h_norm, n_hdr in cand_hdrs:
+                                    matched = False
+                                    for pat_lbl, key_lbl in _LABELS_CAIXA_TABELA:
+                                        pn = _norm_colname(pat_lbl)
+                                        if h_norm == pn or h_norm.startswith(pn):
+                                            val_txt = _limpar_quebra_palavra_caixa("\n".join(lns[n_hdr:]))
+                                            if val_txt and (key_lbl not in pares or (pares[key_lbl] in ("", "0", "0,00") and val_txt not in ("", "0", "0,00"))):
+                                                pares[key_lbl] = val_txt
+                                            matched = True
+                                            break
+                                    if matched:
+                                        break
+        except Exception:
+            pass
+
+    if txt_layout:
+        lines = txt_layout.splitlines()
+        for i, ln in enumerate(lines):
+            ln_n = _norm_colname(ln)
+            if not ln_n:
+                continue
+            hits = []
+            ln_ascii = unicodedata.normalize("NFKD", ln).encode("ascii", "ignore").decode("ascii").lower()
+            usados_spans = []
+            for pat_lbl, key_lbl in sorted(_LABELS_CAIXA_TABELA, key=lambda kv: len(kv[0]), reverse=True):
+                pat_a = unicodedata.normalize("NFKD", pat_lbl).encode("ascii", "ignore").decode("ascii").lower()
+                pat_rx = re.escape(pat_a).replace("no\\ ", r"n[o°º\.]*\s+")
+                pat_rx = pat_rx.replace("nº\\ ", r"n[o°º\.]*\s+").replace("n°\\ ", r"n[o°º\.]*\s+")
+                for m in re.finditer(r"(?<![a-z0-9])" + pat_rx + r"(?![a-z0-9])", ln_ascii):
+                    sp = (m.start(), m.end())
+                    if any(not (sp[1] <= us[0] or sp[0] >= us[1]) for us in usados_spans):
+                        continue
+                    usados_spans.append(sp)
+                    hits.append((sp[0], sp[1], key_lbl))
+            if not hits:
+                continue
+            hits.sort(key=lambda x: x[0])
+
+            if len(hits) == 1 and hits[0][2] in (
+                "divisao_interna", "equipamentos_unidade", "areas_averbadas",
+                "areas_nao_averbadas", "areas_totais", "infraestrutura_texto",
+            ):
+                blk_k = hits[0][2]
+                rest_ln = ln[hits[0][1]:].strip(" :-\t")
+                buf_lns = [rest_ln] if rest_ln and not rest_ln.startswith("(m") else []
+                for j in range(i + 1, min(i + 5, len(lines))):
+                    nxt = lines[j].strip()
+                    if not nxt:
+                        if buf_lns:
+                            break
+                        continue
+                    nxt_a = unicodedata.normalize("NFKD", nxt).encode("ascii", "ignore").decode("ascii").lower()
+                    if any(nxt_a.startswith(x) for x in (
+                        "predio", "empreendimento", "terreno", "unidade avalianda", "areas de construcao",
+                        "nº de vagas", "no de vagas", "divisao interna", "folha ", "modelo ", "--- pagina",
+                        "ocupacao terreo", "acabamento fachada", "piso areas", "estado de conservacao",
+                    )):
+                        break
+                    buf_lns.append(nxt)
+                val_blk = _limpar_quebra_palavra_caixa("\n".join(buf_lns))
+                if val_blk and (blk_k not in pares or not pares[blk_k]):
+                    pares[blk_k] = val_blk
+                continue
+
+            if i + 1 < len(lines):
+                val_ln = lines[i + 1]
+                if not val_ln.strip() and i + 2 < len(lines):
+                    val_ln = lines[i + 2]
+                    val_idx_use = i + 2
+                else:
+                    val_idx_use = i + 1
+                if val_ln.strip():
+                    for hi, (hs, he, hk) in enumerate(hits):
+                        if hk in pares and pares[hk]:
+                            continue
+                        col_ini = 0 if hi == 0 else max(0, hs - 2)
+                        col_fim = len(val_ln) if hi == len(hits) - 1 else max(col_ini + 4, hits[hi + 1][0] - 1)
+                        right_same = ln[he:].strip()
+                        if len(hits) == 1 and re.match(r"^[:\-]\s*\S+", right_same):
+                            cand_v = right_same.lstrip(":- ").strip()
+                        else:
+                            seg = val_ln[col_ini:col_fim].strip()
+                            if val_idx_use + 1 < len(lines):
+                                ln2 = lines[val_idx_use + 1]
+                                if ln2.strip() and len(ln2[col_ini:col_fim].strip()) <= 18:
+                                    seg2 = ln2[col_ini:col_fim].strip()
+                                    if seg and seg2 and not any(
+                                        _norm_colname(seg2).startswith(_norm_colname(p))
+                                        for p, _ in _LABELS_CAIXA_TABELA
+                                    ):
+                                        if not re.search(r"^(?:predio|empreendimento|terreno|divisao|folha|modelo|---)", _norm_colname(seg2)):
+                                            if len(seg2) <= 3 and seg.endswith(tuple("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ")):
+                                                seg = seg + seg2
+                                            elif not re.search(r"^\d+$", seg):
+                                                seg = f"{seg} {seg2}"
+                            cand_v = _limpar_quebra_palavra_caixa(seg)
+                        if cand_v and _norm_colname(cand_v) not in {_norm_colname(p) for p, _ in _LABELS_CAIXA_TABELA}:
+                            pares[hk] = cand_v
+
+    return pares
+
+
+def _extrair_campos_deterministico_laudo(txt_pdf, pares_caixa=None):
+    """
+    Parser determinístico completo para laudos CAIXA / SIOPI / Contingencial / Simplificado / ABNT.
+    Lê ESTRITAMENTE a descrição textual e tabelas do documento (NUNCA analisa fotos).
     """
     out = {}
-    if not txt_pdf or len(txt_pdf.strip()) < 20:
+    pares = dict(pares_caixa or {})
+    if (not txt_pdf or len(txt_pdf.strip()) < 20) and not pares:
         return out
 
-    linhas_limpas = [re.sub(r"[ \t]+", " ", ln).strip() for ln in txt_pdf.splitlines()]
+    linhas_limpas = [re.sub(r"[ \t]+", " ", ln).strip() for ln in (txt_pdf or "").splitlines()]
     txt = "\n".join(linhas_limpas)
+    txt_ascii = unicodedata.normalize("NFKD", txt).encode("ascii", "ignore").decode("ascii").lower()
 
-    # 1) TIPOLOGIA
-    padroes_tip = [
-        r"(?:tipologia|tipo\s+do\s+im[oó]vel|tipo\s+de\s+im[oó]vel|esp[eé]cie\s+do\s+im[oó]vel|natureza\s+do\s+im[oó]vel|subtipo)\s*[:\-]?\s*([^\n;|]{2,55})",
-        r"(?:unidade\s+avalianda|im[oó]vel\s+avaliando)\s*[:\-]?\s*([^\n;|]{2,60})",
-    ]
-    for pat in padroes_tip:
-        m = re.search(pat, txt, flags=re.IGNORECASE)
-        if m:
-            trecho_t = unicodedata.normalize("NFKD", m.group(1)).encode("ascii", "ignore").decode("ascii").lower()
-            if re.search(r"\b(?:casa|sobrado|residencia\s+unifamiliar|geminada|casa\s+terrea)\b", trecho_t):
-                out["tipologia"] = "Casa"
-                break
-            if re.search(r"\b(?:apartamento|apto|cobertura|flat|kitnet|studio)\b", trecho_t):
-                out["tipologia"] = "Apto"
-                break
-            if re.search(r"\b(?:lote|terreno|gleba)\b", trecho_t):
-                out["tipologia"] = "Lote"
-                break
-            if re.search(r"\b(?:comercial|sala|loja|galpao|ponto\s+comercial|predio\s+comercial)\b", trecho_t):
-                out["tipologia"] = "Comercial"
-                break
+    # 1) TIPOLOGIA (inclui 'Grupo: Unidade em Prédio' dos formulários CAIXA!)
+    grp_val = pares.get("grupo", "")
+    if grp_val:
+        ga = unicodedata.normalize("NFKD", grp_val).encode("ascii", "ignore").decode("ascii").lower()
+        if any(k in ga for k in ("unidade em predio", "apartamento", "apto", "cobertura", "condominio vertical")):
+            out["tipologia"] = "Apto"
+        elif any(k in ga for k in ("casa", "unidade isolada", "residencia")):
+            out["tipologia"] = "Casa"
+        elif any(k in ga for k in ("terreno", "lote", "gleba")):
+            out["tipologia"] = "Lote"
+        elif any(k in ga for k in ("comercial", "loja", "sala", "galpao")):
+            out["tipologia"] = "Comercial"
+
+    if not out.get("tipologia"):
+        padroes_tip = [
+            r"(?:grupo|tipologia|tipo\s+do\s+im[oó]vel|tipo\s+de\s+im[oó]vel|esp[eé]cie\s+do\s+im[oó]vel|natureza\s+do\s+im[oó]vel|subtipo)\s*[:\-]?\s*([^\n;|]{2,55})",
+            r"(?:unidade\s+avalianda|im[oó]vel\s+avaliando)\s*[:\-]?\s*([^\n;|]{2,60})",
+        ]
+        for pat in padroes_tip:
+            m = re.search(pat, txt, flags=re.IGNORECASE)
+            if m:
+                trecho_t = unicodedata.normalize("NFKD", m.group(1)).encode("ascii", "ignore").decode("ascii").lower()
+                if re.search(r"\b(?:unidade\s+em\s+predio|apartamento|apto|cobertura|flat|kitnet|studio)\b", trecho_t):
+                    out["tipologia"] = "Apto"
+                    break
+                if re.search(r"\b(?:casa|sobrado|residencia\s+unifamiliar|geminada|casa\s+terrea)\b", trecho_t):
+                    out["tipologia"] = "Casa"
+                    break
+                if re.search(r"\b(?:lote|terreno|gleba)\b", trecho_t):
+                    out["tipologia"] = "Lote"
+                    break
+                if re.search(r"\b(?:comercial|sala|loja|galpao|ponto\s+comercial|predio\s+comercial)\b", trecho_t):
+                    out["tipologia"] = "Comercial"
+                    break
 
     # 2) DATA DO LAUDO / VISTORIA / COLETA
-    m_dt = re.search(
-        r"(?:data\s+(?:da\s+|do\s+)?(?:vistoria|laudo|emiss[ãa]o|refer[êe]ncia|avalia[çc][ãa]o|base)|vistoria\s+realizada\s+em|emitido\s+em)\s*[:\-]?\s*(\d{2}[/\.\-]\d{2}[/\.\-]\d{4}|\d{2}/\d{4})",
-        txt,
-        flags=re.IGNORECASE,
-    )
-    if m_dt:
-        out["data_coleta"] = m_dt.group(1).replace(".", "/").replace("-", "/")
+    if pares.get("data_vistoria"):
+        m_dv = re.search(r"(\d{2}[/\.\-]\d{2}[/\.\-]\d{4}|\d{2}/\d{4})", pares["data_vistoria"])
+        if m_dv:
+            out["data_coleta"] = m_dv.group(1).replace(".", "/").replace("-", "/")
+    if not out.get("data_coleta"):
+        m_dt = re.search(
+            r"(?:data\s+(?:da\s+|do\s+)?(?:vistoria|laudo|emiss[ãa]o|refer[êe]ncia|avalia[çc][ãa]o|base)|vistoria\s+realizada\s+em|emitido\s+em)\s*[:\-]?\s*(\d{2}[/\.\-]\d{2}[/\.\-]\d{4}|\d{2}/\d{4})",
+            txt,
+            flags=re.IGNORECASE,
+        )
+        if m_dt:
+            out["data_coleta"] = m_dt.group(1).replace(".", "/").replace("-", "/")
 
     # 3) GEOLOCALIZAÇÃO (LATITUDE / LONGITUDE — Decimal ou DMS)
     la_ext, lo_ext = _extrair_lat_lon_texto(txt)
@@ -2864,22 +3202,65 @@ def _extrair_campos_deterministico_laudo(txt_pdf):
     if m_set:
         out["setor_urbano"] = int(m_set.group(1))
 
-    # 5) ÁREA PRIVATIVA / CONSTRUÍDA / PRINCIPAL (captura decimais exatos como 113,31)
-    padroes_area_priv = [
-        r"(?:[áa]rea\s+privativa(?:\s+principal|\s+real|\s+coberta|\s+total)?)\s*(?:\(m[²2]\))?\s*[:\-]?\s*(\d{1,4}(?:\.\d{3})?[.,]\d{1,2}|\d{2,4})\s*(?:m[²2])?",
-        r"(?:[áa]rea\s+(?:constru[ií]da|edificada|principal|averbada|util|[úu]til)(?:\s+total)?)\s*(?:\(m[²2]\))?\s*[:\-]?\s*(\d{1,4}(?:\.\d{3})?[.,]\d{1,2}|\d{2,4})\s*(?:m[²2])?",
-        r"(?:[áa]rea\s+total\s+(?:constru[ií]da|edificada|privativa))\s*(?:\(m[²2]\))?\s*[:\-]?\s*(\d{1,4}(?:\.\d{3})?[.,]\d{1,2}|\d{2,4})\s*(?:m[²2])?",
-    ]
-    for pat in padroes_area_priv:
-        m = re.search(pat, txt, flags=re.IGNORECASE)
-        if m:
-            v_a = _parse_float_seguro(m.group(1))
-            if v_a is not None and 15.0 <= v_a <= 5000.0:
-                out["area_privativa"] = round(v_a, 2)
-                out["area_total"] = round(v_a, 2)
+    # 5) ÁREAS (Prioridade 1: grade CAIXA 'Privativa 135,59 | Descont. 0,00 | Comuns 16,51 | Total 152,10')
+    def _parse_bloco_area_caixa(txt_blk):
+        if not txt_blk:
+            return None, None, None
+        mp = re.search(r"privativa\s*[:\-]?\s*(\d{1,4}(?:\.\d{3})?[.,]\d{1,2}|\d{2,4})", txt_blk, flags=re.IGNORECASE)
+        mc = re.search(r"comuns?\s*[:\-]?\s*(\d{1,4}(?:\.\d{3})?[.,]\d{1,2}|\d{2,4})", txt_blk, flags=re.IGNORECASE)
+        mt = re.search(r"total\s*[:\-]?\s*(\d{1,4}(?:\.\d{3})?[.,]\d{1,2}|\d{2,4})", txt_blk, flags=re.IGNORECASE)
+        vp = _parse_float_seguro(mp.group(1)) if mp else None
+        vc = _parse_float_seguro(mc.group(1)) if mc else None
+        vt = _parse_float_seguro(mt.group(1)) if mt else None
+        return vp, vc, vt
+
+    for k_blk in ("areas_totais", "areas_averbadas"):
+        vp, vc, vt = _parse_bloco_area_caixa(pares.get(k_blk, ""))
+        if vp is not None and vp >= 15.0:
+            out["area_privativa"] = round(vp, 2)
+            out["area_total"] = round(vp, 2)
+            if vc is not None and vc >= 0:
+                out["area_comum"] = round(vc, 2)
+            if vt is not None and vt >= vp:
+                out["area_total_comuns"] = round(vt, 2)
+            break
+
+    if not out.get("area_privativa"):
+        for m_bx in re.finditer(
+            r"privativa\s*[:\-]?\s*(\d{1,4}(?:\.\d{3})?[.,]\d{1,2})\s*\|[^|\n]{0,30}\|\s*comuns?\s*[:\-]?\s*(\d{1,4}(?:\.\d{3})?[.,]\d{1,2})\s*\|\s*total\s*[:\-]?\s*(\d{1,4}(?:\.\d{3})?[.,]\d{1,2})",
+            txt,
+            flags=re.IGNORECASE,
+        ):
+            vp = _parse_float_seguro(m_bx.group(1))
+            vc = _parse_float_seguro(m_bx.group(2))
+            vt = _parse_float_seguro(m_bx.group(3))
+            if vp is not None and 15.0 <= vp <= 5000.0:
+                out["area_privativa"] = round(vp, 2)
+                out["area_total"] = round(vp, 2)
+                if vc is not None and vc >= 0:
+                    out["area_comum"] = round(vc, 2)
+                if vt is not None and vt >= vp:
+                    out["area_total_comuns"] = round(vt, 2)
                 break
 
-    # 6) ÁREA DO TERRENO
+    if not out.get("area_privativa"):
+        padroes_area_priv = [
+            r"(?:[áa]rea\s+privativa(?:\s+principal|\s+real|\s+coberta|\s+total)?)\s*(?:\(m[²2]\))?\s*[:\-]?\s*(\d{1,4}(?:\.\d{3})?[.,]\d{1,2}|\d{2,4})\s*(?:m[²2])?",
+            r"\bprivativa\s*[:\-]?\s*(\d{1,4}(?:\.\d{3})?[.,]\d{2})\b",
+            r"(?:[áa]rea\s+(?:constru[ií]da|edificada|principal|averbada|util|[úu]til)(?:\s+total)?)\s*(?:\(m[²2]\))?\s*[:\-]?\s*(\d{1,4}(?:\.\d{3})?[.,]\d{1,2}|\d{2,4})\s*(?:m[²2])?",
+            r"(?:[áa]rea\s+total\s+(?:constru[ií]da|edificada|privativa))\s*(?:\(m[²2]\))?\s*[:\-]?\s*(\d{1,4}(?:\.\d{3})?[.,]\d{1,2}|\d{2,4})\s*(?:m[²2])?",
+        ]
+        for pat in padroes_area_priv:
+            for m in re.finditer(pat, txt, flags=re.IGNORECASE):
+                v_a = _parse_float_seguro(m.group(1))
+                if v_a is not None and 15.0 <= v_a <= 5000.0:
+                    out["area_privativa"] = round(v_a, 2)
+                    out["area_total"] = round(v_a, 2)
+                    break
+            if out.get("area_privativa"):
+                break
+
+    # 6) ÁREA DO TERRENO & TESTADA / FRENTE
     padroes_terr = [
         r"(?:[áa]rea\s+(?:do\s+)?(?:terreno|lote)(?:\s+total)?)\s*(?:\(m[²2]\))?\s*[:\-]?\s*(\d{1,5}(?:\.\d{3})?[.,]\d{1,2}|\d{2,5})\s*(?:m[²2])?",
     ]
@@ -2891,47 +3272,90 @@ def _extrair_campos_deterministico_laudo(txt_pdf):
                 out["area_terreno"] = round(v_t, 2)
                 break
 
+    if pares.get("testada_frente"):
+        vtst = _parse_float_seguro(pares["testada_frente"])
+        if vtst is not None and 1.0 <= vtst <= 500.0:
+            out["testada_frente"] = round(vtst, 2)
+    if not out.get("testada_frente"):
+        for pat_t in [
+            r"(?:testada(?:\s+principal|\s+total|\s+do\s+terreno|\s+do\s+lote)?)\s*(?:\(m\))?\s*[:\-]?\s*(\d{1,3}(?:[.,]\d{1,2})?)\s*m?\b",
+            r"(?:frente\s+(?:do\s+)?(?:terreno|lote))\s*(?:\(m\))?\s*[:\-]?\s*(\d{1,3}(?:[.,]\d{1,2})?)\s*m?\b",
+            r"(?:dimens[õo]es\s+(?:do\s+)?(?:terreno|lote))\s*[:\-]?\s*(\d{1,3}(?:[.,]\d{1,2})?)\s*[xX×]\s*\d",
+        ]:
+            m_tst = re.search(pat_t, txt, flags=re.IGNORECASE)
+            if m_tst:
+                vtst = _parse_float_seguro(m_tst.group(1))
+                if vtst is not None and 1.0 <= vtst <= 500.0:
+                    out["testada_frente"] = round(vtst, 2)
+                    break
+
     # 7) PADRÃO DE ACABAMENTO literal
-    padroes_pad = [
-        r"(?:padr[ãa]o\s+(?:de\s+)?(?:acabamento|construtivo|da\s+constru[çc][ãa]o|da\s+edifica[çc][ãa]o))\s*[:\-]?\s*([^\n;|]{2,35})",
-        r"(?:acabamento\s+padr[ãa]o)\s*[:\-]?\s*([^\n;|]{2,35})",
-    ]
-    for pat in padroes_pad:
-        m = re.search(pat, txt, flags=re.IGNORECASE)
-        if m:
-            p_cod = _mapear_padrao_texto_caixa(m.group(1))
-            if p_cod is not None:
-                out["padrao_acabamento"] = p_cod
-                out["padrao_texto_laudo"] = m.group(1).strip()
-                break
+    if pares.get("padrao_acabamento"):
+        p_cod = _mapear_padrao_texto_caixa(pares["padrao_acabamento"])
+        if p_cod is not None:
+            out["padrao_acabamento"] = p_cod
+            out["padrao_texto_laudo"] = pares["padrao_acabamento"]
+    if out.get("padrao_acabamento") is None:
+        padroes_pad = [
+            r"(?:padr[ãa]o\s+(?:de\s+)?(?:acabamento|construtivo|da\s+constru[çc][ãa]o|da\s+edifica[çc][ãa]o))\s*[:\-]?\s*([^\n;|]{2,45})",
+            r"(?:acabamento\s+padr[ãa]o)\s*[:\-]?\s*([^\n;|]{2,45})",
+        ]
+        for pat in padroes_pad:
+            m = re.search(pat, txt, flags=re.IGNORECASE)
+            if m:
+                p_cod = _mapear_padrao_texto_caixa(m.group(1))
+                if p_cod is not None:
+                    out["padrao_acabamento"] = p_cod
+                    out["padrao_texto_laudo"] = m.group(1).strip()
+                    break
 
     # 8) ESTADO DE CONSERVAÇÃO literal
-    padroes_cons = [
-        r"(?:estado\s+(?:de\s+)?conserva[çc][ãa]o(?:\s+da\s+unidade|\s+geral)?)\s*[:\-]?\s*([^\n;|]{2,40})",
-        r"(?:conserva[çc][ãa]o)\s*[:\-]\s*([^\n;|]{2,35})",
-    ]
-    for pat in padroes_cons:
-        m = re.search(pat, txt, flags=re.IGNORECASE)
-        if m:
-            c_cod = _mapear_conservacao_texto_caixa(m.group(1))
-            if c_cod is not None:
-                out["estado_conservacao"] = c_cod
-                out["conservacao_texto_laudo"] = m.group(1).strip()
+    if pares.get("estado_conservacao"):
+        c_cod = _mapear_conservacao_texto_caixa(pares["estado_conservacao"])
+        if c_cod is not None:
+            out["estado_conservacao"] = c_cod
+            out["conservacao_texto_laudo"] = pares["estado_conservacao"]
+    if out.get("estado_conservacao") is None:
+        padroes_cons = [
+            r"(?:estado\s+(?:de\s+)?conserva[çc][ãa]o(?:\s+da\s+unidade|\s+geral)?)\s*[:\-]?\s*([^\n;|]{2,45})",
+            r"(?:conserva[çc][ãa]o)\s*[:\-]\s*([^\n;|]{2,45})",
+        ]
+        for pat in padroes_cons:
+            m = re.search(pat, txt, flags=re.IGNORECASE)
+            if m:
+                c_cod = _mapear_conservacao_texto_caixa(m.group(1))
+                if c_cod is not None:
+                    out["estado_conservacao"] = c_cod
+                    out["conservacao_texto_laudo"] = m.group(1).strip()
+                    break
+
+    # 9) IDADE APARENTE / IDADE ESTIMADA (inclui faixas '> 5 <= 10' e Ano de Construção!)
+    for k_id_p in ("idade_estimada", "idade_aparente"):
+        if pares.get(k_id_p):
+            id_v, id_fx = _parse_idade_estimada_texto(pares[k_id_p])
+            if id_v is not None:
+                out["idade_aparente"] = id_v
+                if id_fx:
+                    out["idade_faixa_texto"] = id_fx
                 break
 
-    # 9) IDADE APARENTE (suporta 'Idade Aparente (anos): 12', 'Ano de Construção: 2016', etc.)
-    m_id = re.search(
-        r"(?:idade\s+(?:aparente|real|estimada)(?:\s*/\s*(?:aparente|real))?)\s*(?:\(\s*anos?\s*\))?\s*[:\-]?\s*(\d{1,3})\s*(?:anos?)?",
-        txt,
-        flags=re.IGNORECASE,
-    )
-    if not m_id:
-        m_id = re.search(r"\bidade\s*[:\-]\s*(\d{1,3})\s*(?:anos?)?\b", txt, flags=re.IGNORECASE)
-    if m_id:
-        v_id = _parse_float_seguro(m_id.group(1))
-        if v_id is not None and 0 <= v_id <= 120:
-            out["idade_aparente"] = int(round(v_id))
-    else:
+    if out.get("idade_aparente") is None:
+        m_id_fx = re.search(
+            r"(?:idade\s+(?:estimada|aparente|real)(?:\s*/\s*(?:aparente|real))?)\s*(?:\(\s*anos?\s*\))?\s*[:\-]?\s*([><=≤≥\d\s]{2,20}(?:anos?)?)",
+            txt,
+            flags=re.IGNORECASE,
+        )
+        if m_id_fx:
+            id_v, id_fx = _parse_idade_estimada_texto(m_id_fx.group(1))
+            if id_v is not None:
+                out["idade_aparente"] = id_v
+                if id_fx:
+                    out["idade_faixa_texto"] = id_fx
+    if out.get("idade_aparente") is None:
+        m_id_s = re.search(r"\bidade\s*[:\-]\s*(\d{1,3})\s*(?:anos?)?\b", txt, flags=re.IGNORECASE)
+        if m_id_s:
+            out["idade_aparente"] = int(m_id_s.group(1))
+    if out.get("idade_aparente") is None:
         m_ano = re.search(r"ano\s+(?:de\s+)?constru[çc][ãa]o\s*[:\-]?\s*((?:19|20)\d{2})\b", txt, flags=re.IGNORECASE)
         if m_ano:
             ano_c = int(m_ano.group(1))
@@ -2943,85 +3367,323 @@ def _extrair_campos_deterministico_laudo(txt_pdf):
             if 1900 <= ano_c <= ano_ref:
                 out["idade_aparente"] = max(0, ano_ref - ano_c)
 
-    # 10) QUARTOS, SUÍTES (inclui 0 / sem suíte!), BANHEIROS
-    m_q = re.search(r"(?:dormit[óo]rios?|quartos?)\s*(?:\([^)]{0,15}\))?\s*[:\-]?\s*(\d{1,2})\b", txt, flags=re.IGNORECASE)
-    if not m_q:
-        m_q = re.search(r"\b(\d{1,2})\s*(?:dormit[óo]rios?|quartos?)\b", txt, flags=re.IGNORECASE)
-    if m_q:
-        out["dormitorios"] = int(m_q.group(1))
+    # 10) DIVISÃO INTERNA (suporta '3 Quarto(s)', '1 Banheiro(s) Privativo(s)', '1 Banheiro(s) Social(ais)', '2 Sacada(s)/Varanda(s)')
+    div_txt = pares.get("divisao_interna", "")
+    if not div_txt:
+        m_div = re.search(r"divis[ãa]o\s+interna\s*[:\-]?\s*([^\n]{5,240}(?:\n[^\n]{5,180})?)", txt, flags=re.IGNORECASE)
+        if m_div:
+            div_txt = m_div.group(1)
+    alvo_div = div_txt if div_txt else txt
 
-    m_su = re.search(r"(?:su[ií]tes?)\s*(?:\([^)]{0,15}\))?\s*[:\-]?\s*(\d{1,2})\b", txt, flags=re.IGNORECASE)
-    if not m_su:
-        m_su = re.search(r"\b(\d{1,2})\s*su[ií]tes?\b", txt, flags=re.IGNORECASE)
-    if m_su:
-        out["suites"] = int(m_su.group(1))
-    elif re.search(r"\b(?:sem\s+su[ií]tes?|n[ãa]o\s+possui\s+su[ií]tes?|su[ií]tes?\s*[:\-]\s*(?:n[ãa]o|nenhuma|-))\b", txt, flags=re.IGNORECASE):
-        out["suites"] = 0
+    m_q_div = re.search(r"\b(\d{1,2})\s*(?:quarto(?:\(s\)|s)?|dormit[óo]rio(?:\(s\)|s)?)\b", alvo_div, flags=re.IGNORECASE)
+    if not m_q_div:
+        m_q_div = re.search(r"(?:dormit[óo]rios?|quartos?)\s*(?:\([^)]{0,15}\))?\s*[:\-]?\s*(\d{1,2})\b", txt, flags=re.IGNORECASE)
+    if m_q_div:
+        out["dormitorios"] = int(m_q_div.group(1))
 
-    m_bh = re.search(r"(?:banheiros?(?:\s+sociais?)?|bwc|wc)\s*(?:\([^)]{0,15}\))?\s*[:\-]?\s*(\d{1,2})\b", txt, flags=re.IGNORECASE)
-    if not m_bh:
-        m_bh = re.search(r"\b(\d{1,2})\s*(?:banheiros?|bwc)\b", txt, flags=re.IGNORECASE)
-    if m_bh:
-        out["banheiros"] = int(m_bh.group(1))
+    m_bp = re.search(r"\b(\d{1,2})\s*banheiro(?:\(s\)|s)?\s*privativo(?:\(s\)|s)?\b", alvo_div, flags=re.IGNORECASE)
+    m_bs = re.search(r"\b(\d{1,2})\s*banheiro(?:\(s\)|s)?\s*social(?:\(ais\)|ais)?\b", alvo_div, flags=re.IGNORECASE)
+    m_lv = re.search(r"\b(\d{1,2})\s*lavabo(?:\(s\)|s)?\b", alvo_div, flags=re.IGNORECASE)
+    m_su_d = re.search(r"\b(\d{1,2})\s*su[ií]te(?:\(s\)|s)?\b", alvo_div, flags=re.IGNORECASE)
 
-    # 11) VAGAS
-    m_vc = re.search(r"(?:vagas?\s+cobertas?)\s*[:\-]?\s*(\d{1,2})\b|\b(\d{1,2})\s*vagas?\s+cobertas?\b", txt, flags=re.IGNORECASE)
-    if m_vc:
-        out["vagas_cobertas"] = int(m_vc.group(1) or m_vc.group(2))
-    m_vd = re.search(r"(?:vagas?\s+descobertas?)\s*[:\-]?\s*(\d{1,2})\b|\b(\d{1,2})\s*vagas?\s+descobertas?\b", txt, flags=re.IGNORECASE)
-    if m_vd:
-        out["vagas_descobertas"] = int(m_vd.group(1) or m_vd.group(2))
-    m_vl = re.search(r"(?:vagas?\s+livres?)\s*[:\-]?\s*(\d{1,2})\b|\b(\d{1,2})\s*(?:vagas?\s+)?(?:cobertas?\s+|descobertas?\s+)?livres?\b", txt, flags=re.IGNORECASE)
-    if m_vl:
-        out["vagas_livres"] = int(m_vl.group(1) or m_vl.group(2))
-    m_vp = re.search(r"(?:vagas?\s+presas?)\s*[:\-]?\s*(\d{1,2})\b|\b(\d{1,2})\s*(?:vagas?\s+)?(?:cobertas?\s+|descobertas?\s+)?presas?\b", txt, flags=re.IGNORECASE)
-    if m_vp:
-        out["vagas_presas"] = int(m_vp.group(1) or m_vp.group(2))
-    m_vt = re.search(r"(?:total\s+(?:geral\s+)?de\s+vagas|vagas\s+de\s+garagem|n[º°o]?\s*(?:de\s+)?vagas)\s*[:\-]?\s*(\d{1,2})\b|\b(\d{1,2})\s*vagas?\s*(?:de\s+garagem)?\b", txt, flags=re.IGNORECASE)
-    if m_vt:
-        out["vagas"] = int(m_vt.group(1) or m_vt.group(2))
+    if m_bp:
+        out["suites"] = int(m_bp.group(1))
+    elif m_su_d:
+        out["suites"] = int(m_su_d.group(1))
+    else:
+        m_su_l = re.search(r"(?:su[ií]tes?)\s*(?:\([^)]{0,15}\))?\s*[:\-]?\s*(\d{1,2})\b", txt, flags=re.IGNORECASE)
+        if m_su_l:
+            out["suites"] = int(m_su_l.group(1))
+        elif re.search(r"\b(?:sem\s+su[ií]tes?|n[ãa]o\s+possui\s+su[ií]tes?|su[ií]tes?\s*[:\-]\s*(?:n[ãa]o|nenhuma|-))\b", txt, flags=re.IGNORECASE):
+            out["suites"] = 0
 
-    # 12) PAVIMENTOS, ANDAR, BLOCOS, UNIDADES, CONDOMÍNIO, IPTU, PORTARIA, POSIÇÃO SOLAR, LOCALIZAÇÃO, INFRA
-    m_pav = re.search(r"(?:n[º°o]?\s*(?:de\s+)?pavimentos?|quantidade\s+de\s+pavimentos?)\s*[:\-]?\s*(\d{1,3})\b", txt, flags=re.IGNORECASE)
-    if m_pav:
-        out["pavimentos"] = int(m_pav.group(1))
-    m_and = re.search(r"(?:andar(?:\s+da\s+unidade)?|pavimento\s+da\s+unidade)\s*[:\-]?\s*(\d{1,2})\b", txt, flags=re.IGNORECASE)
-    if m_and:
-        out["andar"] = int(m_and.group(1))
-    m_bl = re.search(r"(?:qtd\.?|n[º°o]?|quantidade)?\s*(?:de\s+)?(?:blocos|torres)\s*[:\-]?\s*(\d{1,3})\b", txt, flags=re.IGNORECASE)
-    if m_bl:
-        out["qtd_blocos"] = int(m_bl.group(1))
-    m_tu = re.search(r"(?:total\s+de\s+unidades|n[º°o]?\s*(?:de\s+)?unidades(?:\s+do\s+empreendimento|\s+habitacionais)?)\s*[:\-]?\s*(\d{1,4})\b", txt, flags=re.IGNORECASE)
-    if m_tu:
-        out["total_unidades"] = int(m_tu.group(1))
-    m_cond = re.search(r"(?:valor\s+(?:do\s+)?)?(?:taxa\s+de\s+)?condom[ií]nio\s*(?:\([^)]{0,20}\))?\s*[:\-]?\s*(?:R\$\s*)?(\d{1,3}(?:\.\d{3})*[.,]\d{2})", txt, flags=re.IGNORECASE)
-    if m_cond:
-        vc_f = _parse_float_seguro(m_cond.group(1))
-        if vc_f is not None and 0 < vc_f <= 25000:
-            out["condominio"] = round(vc_f, 2)
+    if m_bp or m_bs:
+        tot_bh = (int(m_bp.group(1)) if m_bp else 0) + (int(m_bs.group(1)) if m_bs else 0) + (int(m_lv.group(1)) if m_lv else 0)
+        if tot_bh > 0:
+            out["banheiros"] = tot_bh
+    if out.get("banheiros") is None:
+        m_bh = re.search(r"(?:banheiros?(?:\s+sociais?)?|bwc|wc)\s*(?:\([^)]{0,15}\))?\s*[:\-]?\s*(\d{1,2})\b", txt, flags=re.IGNORECASE)
+        if not m_bh:
+            m_bh = re.search(r"\b(\d{1,2})\s*(?:banheiros?(?:\(s\))?|bwc)\b", txt, flags=re.IGNORECASE)
+        if m_bh:
+            out["banheiros"] = int(m_bh.group(1))
+
+    m_var_div = re.search(
+        r"\b(\d{1,2})\s*(?:sacada(?:\(s\)|s)?\s*[/e]\s*varanda(?:\(s\)|s)?|varanda(?:\(s\)|s)?\s*[/e]\s*sacada(?:\(s\)|s)?|varanda(?:\(s\)|s)?|sacada(?:\(s\)|s)?)\b",
+        alvo_div,
+        flags=re.IGNORECASE,
+    )
+    if m_var_div:
+        qv = int(m_var_div.group(1))
+        out["qtd_varandas"] = qv
+        if qv == 0:
+            out["varanda"] = 0
+        elif re.search(r"(?:varanda|sacada)(?:\(s\)|s)?\s+gourmet", txt_ascii):
+            out["varanda"] = 2
+        else:
+            out["varanda"] = 1
+    elif re.search(r"(?:varanda|sacada)(?:\(s\)|s)?\s+gourmet", txt_ascii):
+        out["varanda"] = 2
+        out["qtd_varandas"] = 1
+    elif re.search(r"\b(?:sem\s+varanda|sem\s+sacada|nao\s+possui\s+varanda)\b", txt_ascii):
+        out["varanda"] = 0
+        out["qtd_varandas"] = 0
+    elif re.search(r"\b(?:com\s+varanda|possui\s+varanda|com\s+sacada|possui\s+sacada)\b", txt_ascii):
+        out["varanda"] = 1
+        out["qtd_varandas"] = 1
+
+    # 11) VAGAS (Prioridade 1: grade CAIXA 'Livres 1 | Bloqueadas/Bloqueantes 0 | Total 1')
+    v_grupos = re.findall(
+        r"livres?\s*[:\-]?\s*(\d{1,2})\s*\|\s*bloquead[oa]s?(?:/bloqueantes?)?\s*[:\-]?\s*(\d{1,2})\s*\|\s*total\s*[:\-]?\s*(\d{1,2})",
+        txt,
+        flags=re.IGNORECASE,
+    )
+    if len(v_grupos) >= 1:
+        lc, bc, tc = [int(x) for x in v_grupos[0]]
+        out["vagas_cobertas"] = tc
+        if len(v_grupos) >= 2:
+            ld, bd, td = [int(x) for x in v_grupos[1]]
+            out["vagas_descobertas"] = td
+            out["vagas_livres"] = lc + ld
+            out["vagas_presas"] = bc + bd
+            out["vagas"] = tc + td
+        else:
+            out["vagas_livres"] = lc
+            out["vagas_presas"] = bc
+            out["vagas"] = tc
+    else:
+        if pares.get("vagas_cobertas_blk"):
+            m1 = re.search(r"livres?\s*(\d+).*?bloquead\w*(?:/bloqueantes?)?\s*(\d+).*?total\s*(\d+)", pares["vagas_cobertas_blk"], flags=re.IGNORECASE)
+            if m1:
+                lc, bc, tc = int(m1.group(1)), int(m1.group(2)), int(m1.group(3))
+                out["vagas_cobertas"] = tc
+                out["vagas_livres"] = lc
+                out["vagas_presas"] = bc
+        if pares.get("vagas_descobertas_blk"):
+            m2 = re.search(r"livres?\s*(\d+).*?bloquead\w*(?:/bloqueantes?)?\s*(\d+).*?total\s*(\d+)", pares["vagas_descobertas_blk"], flags=re.IGNORECASE)
+            if m2:
+                ld, bd, td = int(m2.group(1)), int(m2.group(2)), int(m2.group(3))
+                out["vagas_descobertas"] = td
+                out["vagas_livres"] = out.get("vagas_livres", 0) + ld
+                out["vagas_presas"] = out.get("vagas_presas", 0) + bd
+        if pares.get("vagas_total_blk"):
+            mt_v = re.search(r"\b(\d{1,2})\b", pares["vagas_total_blk"])
+            if mt_v:
+                out["vagas"] = int(mt_v.group(1))
+        if out.get("vagas") is None and (out.get("vagas_cobertas") is not None or out.get("vagas_descobertas") is not None):
+            out["vagas"] = int(out.get("vagas_cobertas", 0)) + int(out.get("vagas_descobertas", 0))
+
+    if out.get("vagas_cobertas") is None:
+        m_vc = re.search(r"(?:vagas?\s+cobertas?)\s*[:\-]?\s*(\d{1,2})\b|\b(\d{1,2})\s*vagas?\s+cobertas?\b", txt, flags=re.IGNORECASE)
+        if m_vc:
+            out["vagas_cobertas"] = int(m_vc.group(1) or m_vc.group(2))
+    if out.get("vagas_descobertas") is None:
+        m_vd = re.search(r"(?:vagas?\s+descobertas?)\s*[:\-]?\s*(\d{1,2})\b|\b(\d{1,2})\s*vagas?\s+descobertas?\b", txt, flags=re.IGNORECASE)
+        if m_vd:
+            out["vagas_descobertas"] = int(m_vd.group(1) or m_vd.group(2))
+    if out.get("vagas_livres") is None:
+        m_vl = re.search(r"(?:vagas?\s+livres?)\s*[:\-]?\s*(\d{1,2})\b|\b(\d{1,2})\s*(?:vagas?\s+)?(?:cobertas?\s+|descobertas?\s+)?livres?\b", txt, flags=re.IGNORECASE)
+        if m_vl:
+            out["vagas_livres"] = int(m_vl.group(1) or m_vl.group(2))
+    if out.get("vagas_presas") is None:
+        m_vp = re.search(r"(?:vagas?\s+presas?|bloqueadas?/bloqueantes?)\s*[:\-]?\s*(\d{1,2})\b|\b(\d{1,2})\s*(?:vagas?\s+)?(?:cobertas?\s+|descobertas?\s+)?presas?\b", txt, flags=re.IGNORECASE)
+        if m_vp:
+            out["vagas_presas"] = int(m_vp.group(1) or m_vp.group(2))
+    if out.get("vagas") is None:
+        m_vt = re.search(r"(?:total\s+(?:geral\s+)?de\s+vagas|vagas\s+de\s+garagem|n[º°o]?\s*(?:de\s+)?vagas)\s*[:\-]?\s*(\d{1,2})\b|\b(\d{1,2})\s*vagas?\s*(?:de\s+garagem)?\b", txt, flags=re.IGNORECASE)
+        if m_vt:
+            out["vagas"] = int(m_vt.group(1) or m_vt.group(2))
+
+    # 12) EQUIPAMENTOS DA UNIDADE (Segurança/Portaria, Churrasqueira Privativa, Lazer!)
+    equip_txt = pares.get("equipamentos_unidade", "")
+    if not equip_txt:
+        m_eq = re.search(
+            r"equipamentos\s+da\s+unidade[^\n]{0,80}\n\s*([^\n]{3,220})",
+            txt,
+            flags=re.IGNORECASE,
+        )
+        if m_eq:
+            equip_txt = _limpar_quebra_palavra_caixa(m_eq.group(1))
+    if equip_txt:
+        out["equipamentos_unidade_texto"] = equip_txt
+        out["itens_lazer"] = equip_txt
+
+    eq_norm = unicodedata.normalize("NFKD", f"{equip_txt} {pares.get('portaria_seguranca', '')}").encode("ascii", "ignore").decode("ascii").lower()
+    achados_seg = []
+    for rx_s, lbl_s in [
+        (r"equipamentos?\s+de\s+seguranca", "Equipamentos de Segurança"),
+        (r"portaria\s*24\s*h", "Portaria 24h"),
+        (r"portaria\s+virtual|portaria\s+remota", "Portaria Virtual"),
+        (r"\bportaria\b", "Portaria"),
+        (r"cerca\s+eletrica", "Cerca Elétrica"),
+        (r"\bcftv\b|cameras?\s+de\s+seguranca", "CFTV/Câmeras"),
+        (r"\binterfone\b", "Interfone"),
+        (r"\balarme\b", "Alarme"),
+        (r"controle\s+de\s+acesso|guarita", "Controle de Acesso"),
+    ]:
+        if re.search(rx_s, eq_norm) or (re.search(rx_s, txt_ascii) and not re.search(r"(?:sem|nao\s+possui)\s+" + rx_s, txt_ascii)):
+            if lbl_s not in achados_seg:
+                achados_seg.append(lbl_s)
+    if achados_seg:
+        out["tem_seguranca"] = 1
+        out["portaria_seguranca"] = ", ".join(achados_seg[:3])
+    elif re.search(r"\b(?:sem\s+portaria|sem\s+seguranca|nao\s+possui\s+(?:portaria|seguranca))\b", txt_ascii):
+        out["tem_seguranca"] = 0
+
+    m_port = re.search(r"(?:portaria|seguran[çc]a(?:\s+do\s+condom[ií]nio)?)\s*[:\-]\s*([^\n;|]{3,45})", txt, flags=re.IGNORECASE)
+    if m_port and not out.get("portaria_seguranca"):
+        out["portaria_seguranca"] = m_port.group(1).strip()
+        out["tem_seguranca"] = 1
+
+    if re.search(r"churrasqueira|espaco\s+(?:c/|com)?\s*churrasqueira|area\s+gourmet|espaco\s+gourmet", eq_norm + " " + txt_ascii):
+        if not re.search(r"\b(?:sem|nao\s+possui)\s+(?:churrasqueira|area\s+gourmet|espaco\s+gourmet)\b", txt_ascii):
+            out["churrasqueira_privativa"] = 1
+            out["piscina_gourmet"] = 1
+    elif re.search(r"\b(?:sem\s+churrasqueira|nao\s+possui\s+churrasqueira)\b", txt_ascii):
+        out["churrasqueira_privativa"] = 0
+
+    if re.search(r"\bpiscina\b", eq_norm + " " + txt_ascii) and not re.search(r"\b(?:sem|nao\s+possui)\s+piscina\b", txt_ascii):
+        out["piscina_gourmet"] = 1
+        out["infra_lazer"] = 3
+    elif out.get("churrasqueira_privativa") == 1 or re.search(r"salao\s+de\s+festas|playground|quadra|academia|brinquedoteca", eq_norm + " " + txt_ascii):
+        out["infra_lazer"] = 2
+
+    # 13) PRÉDIO, UNIDADE & EMPREENDIMENTO
+    if pares.get("pavimentos"):
+        m_pv_p = re.search(r"\b(\d{1,3})\b", pares["pavimentos"])
+        if m_pv_p:
+            out["pavimentos"] = int(m_pv_p.group(1))
+    if out.get("pavimentos") is None:
+        m_pav = re.search(r"(?:n[º°o]?\s*(?:de\s+)?pavimentos?|quantidade\s+de\s+pavimentos?)\s*[:\-]?\s*(\d{1,3})\b", txt, flags=re.IGNORECASE)
+        if m_pav:
+            out["pavimentos"] = int(m_pav.group(1))
+
+    if pares.get("subsolos"):
+        m_ss = re.search(r"\b(\d{1,2})\b", pares["subsolos"])
+        if m_ss:
+            out["subsolos"] = int(m_ss.group(1))
+
+    if pares.get("elevadores"):
+        m_el_p = re.search(r"\b(\d{1,2})\b", pares["elevadores"])
+        if m_el_p:
+            out["elevador"] = 1 if int(m_el_p.group(1)) > 0 else 0
+    if out.get("elevador") is None:
+        m_el_t = re.search(r"n[º°o]?\s*(?:de\s+)?elevadores?\s*[:\-]?\s*(\d{1,2})\b", txt, flags=re.IGNORECASE)
+        if m_el_t:
+            out["elevador"] = 1 if int(m_el_t.group(1)) > 0 else 0
+
+    if pares.get("andar"):
+        m_an_p = re.search(r"\b(\d{1,2})\b", pares["andar"])
+        if m_an_p:
+            out["andar"] = int(m_an_p.group(1))
+    if out.get("andar") is None:
+        m_and = re.search(r"(?:andar(?:\s+da\s+unidade)?|pavimento\s+da\s+unidade)\s*[:\-]?\s*(\d{1,2})\b", txt, flags=re.IGNORECASE)
+        if m_and:
+            out["andar"] = int(m_and.group(1))
+
+    if pares.get("unid_por_andar"):
+        m_ua = re.search(r"\b(\d{1,3})\b", pares["unid_por_andar"])
+        if m_ua:
+            out["unid_por_andar"] = int(m_ua.group(1))
+
+    if pares.get("cobertura"):
+        cb_a = unicodedata.normalize("NFKD", pares["cobertura"]).encode("ascii", "ignore").decode("ascii").lower().strip()
+        if cb_a.startswith("s") or cb_a == "1":
+            out["cobertura"] = 1
+        elif cb_a.startswith("n") or cb_a == "0":
+            out["cobertura"] = 0
+
+    if pares.get("posicao_fisica"):
+        pf = _limpar_quebra_palavra_caixa(pares["posicao_fisica"])
+        if pf and len(pf) <= 40:
+            out["posicao_fisica"] = pf
+
+    if pares.get("fracao_ideal"):
+        fi = _parse_float_seguro(pares["fracao_ideal"])
+        if fi is not None and 0 < fi <= 1.0:
+            out["fracao_ideal"] = round(fi, 6)
+    if out.get("fracao_ideal") is None:
+        m_fi = re.search(r"fra[çc][ãa]o\s+ideal\s*[:\-]?\s*(\d+[.,]\d+)", txt, flags=re.IGNORECASE)
+        if m_fi:
+            fi = _parse_float_seguro(m_fi.group(1))
+            if fi is not None and 0 < fi <= 1.0:
+                out["fracao_ideal"] = round(fi, 6)
+
+    if pares.get("qtd_blocos"):
+        m_bl_p = re.search(r"\b(\d{1,3})\b", pares["qtd_blocos"])
+        if m_bl_p:
+            out["qtd_blocos"] = int(m_bl_p.group(1))
+    if out.get("qtd_blocos") is None:
+        m_bl = re.search(r"(?:qtd\.?|n[º°o]?|quantidade)?\s*(?:de\s+)?(?:pr[ée]dios|blocos|torres)\s*[:\-]?\s*(\d{1,3})\b", txt, flags=re.IGNORECASE)
+        if m_bl:
+            out["qtd_blocos"] = int(m_bl.group(1))
+
+    for k_tu in ("total_unidades", "unid_predio"):
+        if pares.get(k_tu):
+            m_tu_p = re.search(r"\b(\d{1,4})\b", pares[k_tu])
+            if m_tu_p and int(m_tu_p.group(1)) >= 1:
+                out["total_unidades"] = int(m_tu_p.group(1))
+                break
+    if out.get("total_unidades") is None:
+        m_tu = re.search(r"(?:total\s+de\s+unidades|n[º°o]?\s*(?:de\s+)?unid(?:ades|\.)?(?:\s+do\s+empreendimento|\s+habitacionais)?)\s*[:\-]?\s*(\d{1,4})\b", txt, flags=re.IGNORECASE)
+        if m_tu:
+            out["total_unidades"] = int(m_tu.group(1))
+
+    if pares.get("implantacao"):
+        imp_a = unicodedata.normalize("NFKD", pares["implantacao"]).encode("ascii", "ignore").decode("ascii").lower()
+        if "condom" in imp_a:
+            out["tipo_empreendimento"] = "Condomínio" if out.get("tipologia") == "Apto" else "Condomínio de Casas"
+        elif "isolad" in imp_a:
+            out["tipo_empreendimento"] = "Isolado"
+
+    if pares.get("condominio"):
+        vc_p = _parse_float_seguro(pares["condominio"])
+        if vc_p is not None and 0 < vc_p <= 25000:
+            out["condominio"] = round(vc_p, 2)
+    if out.get("condominio") is None:
+        m_cond = re.search(r"(?:valor\s+(?:do\s+)?)?(?:taxa\s+de\s+)?condom[ií]nio\s*(?:\([^)]{0,20}\))?\s*[:\-]?\s*(?:R\$\s*)?(\d{1,3}(?:\.\d{3})*[.,]\d{2})", txt, flags=re.IGNORECASE)
+        if m_cond:
+            vc_f = _parse_float_seguro(m_cond.group(1))
+            if vc_f is not None and 0 < vc_f <= 25000:
+                out["condominio"] = round(vc_f, 2)
+
     m_iptu = re.search(r"(?:valor\s+(?:do\s+)?)?iptu(?:\s+anual)?\s*(?:\([^)]{0,20}\))?\s*[:\-]?\s*(?:R\$\s*)?(\d{1,3}(?:\.\d{3})*[.,]\d{2})", txt, flags=re.IGNORECASE)
     if m_iptu:
         vi_f = _parse_float_seguro(m_iptu.group(1))
         if vi_f is not None and vi_f > 0:
             out["iptu"] = round(vi_f, 2)
-    m_port = re.search(r"(?:portaria|seguran[çc]a(?:\s+do\s+condom[ií]nio)?)\s*[:\-]\s*([^\n;|]{3,45})", txt, flags=re.IGNORECASE)
-    if m_port:
-        out["portaria_seguranca"] = m_port.group(1).strip()
-    m_ps = re.search(r"(?:posi[çc][ãa]o\s+solar|orienta[çc][ãa]o\s+solar|insola[çc][ãa]o|face)\s*[:\-]\s*([^\n;|]{3,35})", txt, flags=re.IGNORECASE)
-    if m_ps:
-        out["posicao_solar"] = m_ps.group(1).strip()
+
+    if pares.get("orientacao_solar"):
+        out["posicao_solar"] = pares["orientacao_solar"]
+    else:
+        m_ps = re.search(r"(?:posi[çc][ãa]o\s+solar|orienta[çc][ãa]o\s+solar|insola[çc][ãa]o|face)\s*[:\-]\s*([^\n;|]{3,35})", txt, flags=re.IGNORECASE)
+        if m_ps:
+            out["posicao_solar"] = m_ps.group(1).strip()
+
+    if pares.get("infraestrutura_texto"):
+        inf_items = [x.strip() for x in re.split(r"[,;]+", pares["infraestrutura_texto"]) if x.strip()]
+        if len(inf_items) >= 6:
+            out["infraestrutura_urbana"] = 5
+        elif len(inf_items) >= 4:
+            out["infraestrutura_urbana"] = 4
+        elif len(inf_items) >= 2:
+            out["infraestrutura_urbana"] = 3
+        elif len(inf_items) == 1:
+            out["infraestrutura_urbana"] = 2
+    if out.get("infraestrutura_urbana") is None:
+        m_inf = re.search(r"(?:infraestrutura(?:\s+urbana)?)\s*[:\-]\s*([^\n;|]{3,35})", txt, flags=re.IGNORECASE)
+        if m_inf:
+            if_v = _mapear_qualidade_1_5(m_inf.group(1))
+            if if_v is not None:
+                out["infraestrutura_urbana"] = if_v
+
     m_loc = re.search(r"(?:localiza[çc][ãa]o(?:\s*/\s*voca[çc][ãa]o)?)\s*[:\-]\s*([^\n;|]{3,35})", txt, flags=re.IGNORECASE)
     if m_loc:
         lc_v = _mapear_qualidade_1_5(m_loc.group(1))
         if lc_v is not None:
             out["localizacao_vocacao"] = lc_v
-    m_inf = re.search(r"(?:infraestrutura(?:\s+urbana)?)\s*[:\-]\s*([^\n;|]{3,35})", txt, flags=re.IGNORECASE)
-    if m_inf:
-        if_v = _mapear_qualidade_1_5(m_inf.group(1))
-        if if_v is not None:
-            out["infraestrutura_urbana"] = if_v
 
-    # 13) CEP & Empreendimento & Valores
+    # 14) CEP & Empreendimento & Valores
     m_cep = re.search(r"\b(\d{5}\-\d{3})\b", txt)
     if m_cep:
         out["cep"] = m_cep.group(1)
@@ -3051,7 +3713,6 @@ def _extrair_campos_deterministico_laudo(txt_pdf):
         if v_u_ok and 100 <= v_u_ok <= 100000:
             out["valor_unitario"] = round(v_u_ok, 2)
 
-    # 14) Relação Terreno/Construção
     if out.get("area_terreno") and out.get("area_privativa") and out["area_privativa"] > 0:
         out["relacao_terreno_construcao"] = round(out["area_terreno"] / out["area_privativa"], 4)
 
@@ -3070,7 +3731,8 @@ def extrair_dados_laudo_texto_primeiro(api_key, pdf_bytes):
     from google.genai import types
 
     txt_pdf = _extrair_texto_pdf_completo(pdf_bytes, max_chars=35000)
-    det = _extrair_campos_deterministico_laudo(txt_pdf)
+    pares_cx = _extrair_pares_caixa_pdf(pdf_bytes=pdf_bytes, txt_layout=txt_pdf)
+    det = _extrair_campos_deterministico_laudo(txt_pdf, pares_caixa=pares_cx)
     avisos = []
     dados_ia = {}
 
@@ -3091,6 +3753,13 @@ REGRAS CRÍTICAS (OBRIGATÓRIAS):
 10. **REGRA DO NUMERAL `0`:** quando o texto confirmar que o imóvel **NÃO possui** um item (ex.: `"sem suíte"` -> `suites: 0`, `"2 quartos, 1 banheiro, sala"` sem suíte -> `suites: 0`, `"sem varanda"` -> `varanda: 0`, `"sem elevador"` -> `elevador: 0`, `"sem piscina"` -> `piscina_gourmet: 0`, `"imóvel novo"` -> `idade_aparente: 0`, `"sem vaga"` -> `vagas: 0`), retorne o numeral `0`.
 11. **REGRA DO `null`:** para dados realmente **não informados / ausentes** (ex.: taxa de `condominio` em apartamento não informada, `iptu` não citado, `renda_ibge` não citada, `latitude` não citada), retorne `null` (NUNCA retorne `0` para taxas desconhecidas!).
 12. `oferta_transacao`: `0`=Oferta | `1`=Transação/Laudo concluído (ou `null` se não souber).
+13. **ATENÇÃO AOS FORMULÁRIOS CAIXA:**
+    - `Áreas de Construção Totais`: extraia `Privativa` em `area_privativa` (NÃO confunda com `Total` que soma áreas comuns!), `Comuns` em `area_comum` e `Total` em `area_total_comuns`.
+    - `Divisão Interna`: `Quarto(s)`→`dormitorios`, `Banheiro(s) Privativo(s)`→`suites`, soma de `Privativo + Social`→`banheiros`, `Sacada(s)/Varanda(s)`→`qtd_varandas` e `varanda` (`1`=comum, `2`=gourmet).
+    - `Vagas`: `Livres X | Bloqueadas/Bloqueantes Y | Total Z` → `vagas_livres`, `vagas_presas` (bloqueadas), `vagas_cobertas` / `vagas_descobertas` e `vagas` (Total Geral).
+    - `Equipamentos da Unidade`: capture `Equipamentos de Segurança`/`Portaria` em `portaria_seguranca` + `tem_seguranca=1`; `Churrasqueira Privativa` em `churrasqueira_privativa=1`, `piscina_gourmet=1` e `infra_lazer=2`.
+    - `Prédio`: `Nº de Pavimentos` do prédio em `pavimentos` (NÃO confunda com `Nº Pav. da Unidade`!), `Nº de Subsolos` em `subsolos`, `Nº de Elevadores` (`0`→`elevador=0`).
+    - `Idade Estimada (Anos)` em faixa (ex.: `> 5 <= 10`): calcule o ponto médio (`8`).
 
 Retorne SOMENTE um bloco JSON válido delimitado por ```json e ```:
 ```json
@@ -3112,6 +3781,8 @@ Retorne SOMENTE um bloco JSON válido delimitado por ```json e ```:
   "infraestrutura_urbana": null,
   "tipologia": "Casa | Apto | Lote | Comercial",
   "area_privativa": null,
+  "area_comum": null,
+  "area_total_comuns": null,
   "area_total": null,
   "area_terreno": null,
   "testada_frente": null,
@@ -3129,16 +3800,25 @@ Retorne SOMENTE um bloco JSON válido delimitado por ```json e ```:
   "vagas_livres": null,
   "vagas_presas": null,
   "varanda": null,
+  "qtd_varandas": null,
   "empreendimento": "",
   "tipo_empreendimento": "",
   "qtd_blocos": null,
   "total_unidades": null,
+  "fracao_ideal": null,
+  "posicao_fisica": "",
   "pavimentos": null,
+  "subsolos": null,
   "andar": null,
+  "unid_por_andar": null,
+  "cobertura": null,
   "elevador": null,
   "portaria_seguranca": "",
+  "tem_seguranca": null,
   "infra_lazer": null,
   "piscina_gourmet": null,
+  "churrasqueira_privativa": null,
+  "equipamentos_unidade_texto": "",
   "itens_lazer": "",
   "posicao_solar": "",
   "condominio": null,
@@ -3185,12 +3865,15 @@ Retorne SOMENTE um bloco JSON válido delimitado por ```json e ```:
 
     ar_ia = _parse_float_seguro(d.get("area_privativa") or d.get("area_total"))
     if det.get("area_privativa"):
-        if ar_ia is None or abs(ar_ia - det["area_privativa"]) > 0.25:
-            if ar_ia is not None:
-                avisos.append(f"Metragem ajustada pela descrição literal do laudo: **{det['area_privativa']:.2f} m²**.")
+        if ar_ia is None or ar_ia <= 5 or abs(ar_ia - det["area_privativa"]) > 0.20:
+            if ar_ia is not None and ar_ia > 5:
+                avisos.append(f"Área privativa corrigida pela tabela literal do laudo: **{det['area_privativa']:.2f} m²** (antes: {ar_ia:.2f} m²).")
             d["area_privativa"] = det["area_privativa"]
-            if d.get("area_total") is None or abs(float(_parse_float_seguro(d.get("area_total")) or 0) - 100.0) < 1e-6:
-                d["area_total"] = det["area_privativa"]
+        d["area_total"] = det["area_privativa"]
+    if det.get("area_comum") is not None:
+        d["area_comum"] = det["area_comum"]
+    if det.get("area_total_comuns") is not None:
+        d["area_total_comuns"] = det["area_total_comuns"]
 
     if det.get("area_terreno") and _parse_float_seguro(d.get("area_terreno")) is None:
         d["area_terreno"] = det["area_terreno"]
@@ -3208,19 +3891,41 @@ Retorne SOMENTE um bloco JSON válido delimitado por ```json e ```:
     if det.get("estado_conservacao") is not None:
         d["estado_conservacao"] = det["estado_conservacao"]
 
+    chaves_prioridade_det = {
+        "varanda", "qtd_varandas", "vagas", "vagas_cobertas", "vagas_descobertas",
+        "vagas_livres", "vagas_presas", "pavimentos", "subsolos", "elevador",
+        "total_unidades", "qtd_blocos", "unid_por_andar", "fracao_ideal", "cobertura",
+        "testada_frente", "churrasqueira_privativa", "tem_seguranca", "condominio",
+        "dormitorios", "suites", "banheiros", "andar", "infra_lazer", "piscina_gourmet",
+    }
     for k_det in (
         "data_coleta", "latitude", "longitude", "setor_urbano", "renda_ibge", "pgv_prefeitura",
         "localizacao_vocacao", "infraestrutura_urbana", "idade_aparente", "dormitorios", "suites",
         "banheiros", "vagas", "vagas_cobertas", "vagas_descobertas", "vagas_livres", "vagas_presas",
-        "pavimentos", "andar", "qtd_blocos", "total_unidades", "condominio", "iptu",
-        "portaria_seguranca", "posicao_solar", "cep", "empreendimento", "valor_total", "valor_unitario",
+        "varanda", "qtd_varandas", "pavimentos", "subsolos", "andar", "unid_por_andar", "cobertura",
+        "elevador", "qtd_blocos", "total_unidades", "fracao_ideal", "posicao_fisica",
+        "tipo_empreendimento", "testada_frente", "condominio", "iptu",
+        "portaria_seguranca", "tem_seguranca", "infra_lazer", "piscina_gourmet",
+        "churrasqueira_privativa", "equipamentos_unidade_texto", "itens_lazer",
+        "posicao_solar", "cep", "empreendimento", "valor_total", "valor_unitario",
     ):
         if k_det in det and det[k_det] is not None:
             atual_v = d.get(k_det)
-            if atual_v in (None, "", "null", "None"):
+            if k_det in chaves_prioridade_det or atual_v in (None, "", "null", "None"):
                 d[k_det] = det[k_det]
-            elif k_det in ("idade_aparente", "suites") and atual_v == 0 and det[k_det] != 0:
+            elif k_det == "idade_aparente" and atual_v == 0 and det[k_det] != 0:
                 d[k_det] = det[k_det]
+
+    if det.get("idade_faixa_texto") and det.get("idade_aparente") is not None:
+        avisos.append(
+            f"Idade Estimada lida na faixa **`{det['idade_faixa_texto']}`** → adotado ponto médio: **{det['idade_aparente']} anos**."
+        )
+    if det.get("qtd_varandas") is not None and det["qtd_varandas"] > 0:
+        avisos.append(f"Divisão Interna: detectada(s) **{det['qtd_varandas']} sacada(s)/varanda(s)** (Varanda = {d.get('varanda', 1)}).")
+    if det.get("equipamentos_unidade_texto"):
+        avisos.append(f"Equipamentos lidos do laudo: **{det['equipamentos_unidade_texto']}**.")
+    if det.get("testada_frente"):
+        avisos.append(f"Testada / Frente do terreno lida do laudo: **{det['testada_frente']:.2f} m**.")
 
     end_raw_d = str(d.get("endereco") or "").strip()
     if end_raw_d:
@@ -3296,7 +4001,9 @@ def aplicar_dados_extraidos_em_meta(dados_ia, meta):
         ("empreendimento", "empreendimento"),
         ("tipo_empreendimento", "tipo_empreendimento"),
         ("portaria_seguranca", "portaria_seguranca"),
+        ("equipamentos_unidade_texto", "equipamentos_unidade_texto"),
         ("itens_lazer", "itens_lazer"),
+        ("posicao_fisica", "posicao_fisica"),
         ("data_coleta", "data_coleta"),
         ("posicao_solar", "posicao_solar"),
     ]:
@@ -3330,13 +4037,19 @@ def aplicar_dados_extraidos_em_meta(dados_ia, meta):
         ("vagas_livres", "vagas_livres", 0, 20),
         ("vagas_presas", "vagas_presas", 0, 20),
         ("varanda", "varanda", 0, 2),
+        ("qtd_varandas", "qtd_varandas", 0, 10),
         ("qtd_blocos", "qtd_blocos", 1, 100),
         ("total_unidades", "total_unidades", 1, 5000),
         ("pavimentos", "pavimentos", 1, 100),
+        ("subsolos", "subsolos", 0, 10),
         ("andar", "andar", 0, 100),
+        ("unid_por_andar", "unid_por_andar", 1, 100),
+        ("cobertura", "cobertura", 0, 1),
         ("elevador", "elevador", 0, 1),
+        ("tem_seguranca", "tem_seguranca", 0, 1),
         ("infra_lazer", "infra_lazer", 1, 3),
         ("piscina_gourmet", "piscina_gourmet", 0, 1),
+        ("churrasqueira_privativa", "churrasqueira_privativa", 0, 1),
     ]:
         v_i = _parse_float_seguro(dados_ia.get(k_src))
         if v_i is not None:
@@ -3355,6 +4068,9 @@ def aplicar_dados_extraidos_em_meta(dados_ia, meta):
         ("setor_urbano", "setor_urbano"),
         ("localizacao_vocacao", "localizacao_vocacao"),
         ("infraestrutura_urbana", "infraestrutura_urbana"),
+        ("area_comum", "area_comum"),
+        ("area_total_comuns", "area_total_comuns"),
+        ("fracao_ideal", "fracao_ideal"),
         ("testada_frente", "testada_frente"),
         ("topografia", "topografia"),
         ("situacao_quadra", "situacao_quadra"),
@@ -3395,6 +4111,8 @@ def montar_registro_avaliando_para_planilha_mae(meta, av_valores, vu_estimado=No
         "Telefone": "",
         "Tipologia": meta.get("tipologia", "Casa"),
         "Área Privativa (m²)": ar_p if ar_p > 0 else np.nan,
+        "Área Comum (m²)": meta.get("area_comum") if meta.get("area_comum") is not None else np.nan,
+        "Área Total c/ Comuns (m²)": meta.get("area_total_comuns") if meta.get("area_total_comuns") is not None else np.nan,
         "Área Total (m²)": ar_p if ar_p > 0 else np.nan,
         "Área Terreno (m²)": ar_t if ar_t > 0 else np.nan,
         "Relação Terreno/Construção": rel_tc,
@@ -3410,16 +4128,25 @@ def montar_registro_avaliando_para_planilha_mae(meta, av_valores, vu_estimado=No
         "Vagas Livres": meta.get("vagas_livres") if meta.get("vagas_livres") is not None else np.nan,
         "Vagas Presas": meta.get("vagas_presas") if meta.get("vagas_presas") is not None else np.nan,
         "Varanda": meta.get("varanda") if meta.get("varanda") is not None else np.nan,
+        "Qtd. Varandas / Sacadas": meta.get("qtd_varandas") if meta.get("qtd_varandas") is not None else np.nan,
         "Empreendimento / Condomínio": meta.get("empreendimento", ""),
         "Tipo Empreendimento": meta.get("tipo_empreendimento", ""),
         "Qtd. Blocos / Torres": meta.get("qtd_blocos") if meta.get("qtd_blocos") is not None else np.nan,
         "Total de Unidades": meta.get("total_unidades") if meta.get("total_unidades") is not None else np.nan,
+        "Fração Ideal": meta.get("fracao_ideal") if meta.get("fracao_ideal") is not None else np.nan,
+        "Posição Física": meta.get("posicao_fisica", ""),
         "Nº de Pavimentos": meta.get("pavimentos") if meta.get("pavimentos") is not None else np.nan,
+        "Nº de Subsolos": meta.get("subsolos") if meta.get("subsolos") is not None else np.nan,
         "Andar": meta.get("andar") if meta.get("andar") is not None else np.nan,
+        "Qtd. Unidades no Andar": meta.get("unid_por_andar") if meta.get("unid_por_andar") is not None else np.nan,
+        "Unidade Cobertura": meta.get("cobertura") if meta.get("cobertura") is not None else np.nan,
         "Elevador": meta.get("elevador") if meta.get("elevador") is not None else np.nan,
         "Portaria / Segurança": meta.get("portaria_seguranca", ""),
+        "Equipamentos de Segurança": meta.get("tem_seguranca") if meta.get("tem_seguranca") is not None else np.nan,
         "Infra Lazer": meta.get("infra_lazer") if meta.get("infra_lazer") is not None else np.nan,
         "Piscina / Área Gourmet": meta.get("piscina_gourmet") if meta.get("piscina_gourmet") is not None else np.nan,
+        "Churrasqueira / Espaço Gourmet": meta.get("churrasqueira_privativa") if meta.get("churrasqueira_privativa") is not None else np.nan,
+        "Equipamentos da Unidade": meta.get("equipamentos_unidade_texto", ""),
         "Itens de Lazer / Condomínio": meta.get("itens_lazer", ""),
         "Data_Coleta": meta.get("data_coleta", ""),
         "Latitude": meta.get("latitude") if meta.get("latitude") is not None else np.nan,
@@ -3489,12 +4216,21 @@ def sugerir_valor_avaliando_por_coluna(col_name, df_trab, dados_ia, meta=None):
         (("VAGAS LIVR",), "vagas_livres", True),
         (("VAGAS PRES",), "vagas_presas", True),
         (("VAGA",), "vagas_total", True),
-        (("VARANDA",), "varanda", True),
+        (("QTD. VARANDA", "QTD VARANDA", "VARANDAS / SACADAS"), "qtd_varandas", True),
+        (("VARANDA", "SACADA"), "varanda", True),
+        (("TESTADA", "FRENTE"), "testada_frente", False),
+        (("FRAÇÃO", "FRACAO"), "fracao_ideal", False),
+        (("UNIDADES NO ANDAR", "APTOS POR ANDAR"), "unid_por_andar", False),
+        (("COBERTURA",), "cobertura", True),
+        (("SUBSOLO",), "subsolos", True),
         (("PAVIMENT",), "pavimentos", False),
         (("ANDAR",), "andar", True),
         (("ELEVADOR",), "elevador", True),
         (("BLOC", "TORRE"), "qtd_blocos", False),
         (("TOTAL DE UNID",), "total_unidades", False),
+        (("ÁREA COMUM", "AREA COMUM"), "area_comum", True),
+        (("SEGURAN",), "tem_seguranca", True),
+        (("CHURRASQ",), "churrasqueira_privativa", True),
         (("LAZER",), "infra_lazer", False),
         (("PISCINA", "GOURMET"), "piscina_gourmet", True),
         (("CONDOM",), "condominio_valor", False),
@@ -4418,8 +5154,8 @@ def _obter_escala_completa_variavel(nome_var):
         return "TOPOGRAF", [1, 2, 3], {1: "Aclive/Declive Acentuado", 2: "Aclive/Declive Leve", 3: "Plano"}
     if "SITUA" in up:
         return "SITUA", [1, 2], {1: "Meio de Quadra", 2: "Esquina"}
-    if "PISCINA" in up or "GOURMET" in up:
-        return "PISCINA", [0, 1], {0: "Não possui", 1: "Possui"}
+    if "PISCINA" in up or "GOURMET" in up or "CHURRASQ" in up or "SEGURAN" in up or "COBERTURA" in up:
+        return "DICOT_0_1", [0, 1], {0: "Não possui", 1: "Possui"}
     if "LOCALIZA" in up or "VOCA" in up or "INFRA" in up:
         return "QUAL_1_5", [1, 2, 3, 4, 5], {
             1: "Baixa / Precária", 2: "Médio-Baixa", 3: "Média / Consolidada",
@@ -5073,7 +5809,7 @@ IMÓVEIS:
 def _tipo_variavel_sisren_dea(nome_var):
     """Classifica a variável para orientar o cadastro no SisReN / SisDEA."""
     up = str(nome_var or "").upper()
-    if any(k in up for k in ("ELEVADOR", "OFERTA", "TRANSA", "PISCINA", "GOURMET", "ESQUINA", "SITUA")):
+    if any(k in up for k in ("ELEVADOR", "OFERTA", "TRANSA", "PISCINA", "GOURMET", "CHURRASQ", "SEGURAN", "COBERTURA", "ESQUINA", "SITUA")):
         return "Dicotômica (0/1)"
     if any(k in up for k in ("PADR", "CONSERV", "SETOR", "LOCALIZA", "VOCA", "INFRA", "VARANDA", "LAZER", "TOPOGRAF", "SOLAR", "VISTA")):
         return "Código Alocado"
@@ -6921,6 +7657,8 @@ def _coluna_nao_aplicavel_linha(h_txt, tipologia_row, tipo_emp_row, origem_row, 
         if h_txt in ("Área Terreno (m²)", "Testada / Frente (m)", "Topografia", "Situação na Quadra", "Relação Terreno/Construção"):
             return True
     elif tip == "Casa":
+        if h_txt in ("Área Comum (m²)", "Área Total c/ Comuns (m²)", "Fração Ideal", "Qtd. Unidades no Andar", "Unidade Cobertura"):
+            return True
         te_l = str(tipo_emp_row or "").lower()
         if ("condom" not in te_l) and h_txt in ("Empreendimento / Condomínio", "Qtd. Blocos / Torres", "Total de Unidades", "Portaria / Segurança", "Itens de Lazer / Condomínio"):
             return True
@@ -6958,19 +7696,19 @@ def estilizar_planilha_mae_openpyxl(wb):
         "Latitude": "0F6B7A", "Longitude": "0F6B7A", "Setor Urbano": "0F6B7A",
         "Renda Censitária (IBGE)": "0F6B7A", "PGV Prefeitura": "0F6B7A",
         "Distância ao Polo (m)": "0F6B7A", "Localização / Vocação": "0F6B7A", "Infraestrutura Urbana": "0F6B7A",
-        "Área Privativa (m²)": "2E6B4E", "Área Total (m²)": "2E6B4E", "Área Terreno (m²)": "2E6B4E",
+        "Área Privativa (m²)": "2E6B4E", "Área Comum (m²)": "2E6B4E", "Área Total c/ Comuns (m²)": "2E6B4E", "Área Total (m²)": "2E6B4E", "Área Terreno (m²)": "2E6B4E",
         "Testada / Frente (m)": "2E6B4E", "Topografia": "2E6B4E", "Situação na Quadra": "2E6B4E",
         "Relação Terreno/Construção": "2E6B4E",
         "Padrão de Acabamento": "513B78", "Estado de Conservação": "513B78", "Idade Aparente": "513B78",
-        "Nº de Pavimentos": "513B78", "Andar": "513B78", "Elevador": "513B78",
+        "Nº de Pavimentos": "513B78", "Nº de Subsolos": "513B78", "Andar": "513B78", "Qtd. Unidades no Andar": "513B78", "Unidade Cobertura": "513B78", "Elevador": "513B78",
         "Andar_Sem_Elevador": "513B78", "Andar_Com_Elevador": "513B78",
         "Dormitórios": "2D5D9F", "Suítes": "2D5D9F", "Banheiros": "2D5D9F",
         "Total Geral de Vagas": "2D5D9F", "Vagas Cobertas": "2D5D9F", "Vagas Descobertas": "2D5D9F",
-        "Vagas Livres": "2D5D9F", "Vagas Presas": "2D5D9F", "Varanda": "2D5D9F",
+        "Vagas Livres": "2D5D9F", "Vagas Presas": "2D5D9F", "Varanda": "2D5D9F", "Qtd. Varandas / Sacadas": "2D5D9F",
         "Empreendimento / Condomínio": "0E7490", "Tipo Empreendimento": "0E7490",
-        "Qtd. Blocos / Torres": "0E7490", "Total de Unidades": "0E7490",
-        "Portaria / Segurança": "0E7490", "Infra Lazer": "0E7490",
-        "Piscina / Área Gourmet": "0E7490", "Itens de Lazer / Condomínio": "0E7490",
+        "Qtd. Blocos / Torres": "0E7490", "Total de Unidades": "0E7490", "Fração Ideal": "0E7490", "Posição Física": "0E7490",
+        "Portaria / Segurança": "0E7490", "Equipamentos de Segurança": "0E7490", "Infra Lazer": "0E7490",
+        "Piscina / Área Gourmet": "0E7490", "Churrasqueira / Espaço Gourmet": "0E7490", "Equipamentos da Unidade": "0E7490", "Itens de Lazer / Condomínio": "0E7490",
         "Posição Solar / Vista": "0E7490", "Condomínio (R$/mês)": "0E7490", "IPTU Anual (R$)": "0E7490",
         "Oferta/Transação": "9A6300", "Valor Total (R$)": "9A6300", "Valor Unitário (R$/m²)": "9A6300",
         "Origem_Dado": "475569", "Rastreio_Detetive": "475569",
@@ -6981,7 +7719,7 @@ def estilizar_planilha_mae_openpyxl(wb):
         "PGV Prefeitura", "Condomínio (R$/mês)", "IPTU Anual (R$)",
     }
     cols_destaque_valor = {"Valor Total (R$)", "Valor Unitário (R$/m²)"}
-    cols_area_dec = {"Área Privativa (m²)", "Área Total (m²)", "Área Terreno (m²)", "Testada / Frente (m)", "Distância ao Polo (m)"}
+    cols_area_dec = {"Área Privativa (m²)", "Área Comum (m²)", "Área Total c/ Comuns (m²)", "Área Total (m²)", "Área Terreno (m²)", "Testada / Frente (m)", "Distância ao Polo (m)"}
     cols_coord = {"Latitude", "Longitude"}
 
     font_hdr = Font(name="Calibri", size=10.5, bold=True, color="FFFFFF")
@@ -7760,17 +8498,28 @@ def _meta_avaliando_padrao():
         "vagas_livres": 2,
         "vagas_presas": 0,
         "varanda": 0,
+        "qtd_varandas": 0,
         "empreendimento": "",
         "tipo_empreendimento": "Isolado",
         "qtd_blocos": 1,
         "total_unidades": 1,
+        "fracao_ideal": None,
+        "posicao_fisica": "",
         "pavimentos": 1,
+        "subsolos": 0,
         "andar": 0,
+        "unid_por_andar": None,
+        "cobertura": 0,
         "elevador": 0,
         "portaria_seguranca": "",
+        "tem_seguranca": 0,
         "infra_lazer": 1,
         "piscina_gourmet": 0,
+        "churrasqueira_privativa": 0,
+        "equipamentos_unidade_texto": "",
         "itens_lazer": "",
+        "area_comum": None,
+        "area_total_comuns": None,
         "condominio_valor": 0.0,
         "iptu_valor": 0.0,
         "valor_compra_venda": 0.0,
@@ -8231,13 +8980,28 @@ elif st.session_state["etapa"] == 2:
         d_r = st.session_state["dados_rascunho_ia"]
         pad_lbl = ESCALAS_CAIXA_DESC["PADRAO"].get(int(meta.get("padrao_acabamento") or 4), "")
         cons_lbl = ESCALAS_CAIXA_DESC["CONSERV"].get(int(meta.get("estado_conservacao") or 5), "")
+        var_lbl_s = ESCALAS_CAIXA_DESC["VARANDA"].get(int(meta.get("varanda") or 0), "")
+        extras_res = []
+        if meta.get("area_comum"):
+            extras_res.append(f"Área Comum: **{float(meta['area_comum']):.2f} m²**")
+        if float(meta.get("testada_frente") or 0) > 0:
+            extras_res.append(f"Testada: **{float(meta['testada_frente']):.2f} m**")
+        extras_res.append(f"Quartos/Suítes/Banh.: **{meta['dormitorios']}/{meta['suites']}/{meta['banheiros']}**")
+        extras_res.append(f"Varandas: **{meta.get('qtd_varandas', 0)} ({var_lbl_s})**")
+        extras_res.append(f"Vagas: **{meta['vagas_total']} ({meta['vagas_livres']} livre / {meta['vagas_presas']} bloq.)**")
+        extras_res.append(f"Prédio: **{meta['pavimentos']} pav. · {meta['total_unidades']} unid. · {'Com' if meta['elevador'] else 'Sem'} elevador**")
+        if meta.get("tem_seguranca"):
+            extras_res.append("Segurança/Portaria: **Sim**")
+        if meta.get("churrasqueira_privativa"):
+            extras_res.append("Churrasqueira Priv.: **Sim**")
         st.success(
             f"✅ **Descrição lida do laudo:** **{meta['tipologia']}** · "
             f"Área Privativa: **{float(meta['area_principal']):.2f} m²** · "
             + (f"Terreno: **{float(meta['area_terreno']):.2f} m²** · " if float(meta.get("area_terreno") or 0) > 0 else "")
             + f"Padrão: **{meta['padrao_acabamento']} ({pad_lbl})** · "
             f"Conservação: **{meta['estado_conservacao']} ({cons_lbl})** · "
-            f"Idade: **{meta['idade_aparente']} anos**. Confira e ajuste nas abas abaixo se precisar."
+            f"Idade: **{meta['idade_aparente']} anos**  \n"
+            + " · ".join(extras_res)
         )
         for av_r in (st.session_state.get("avisos_rascunho_ia") or []):
             st.info(f"🛡️ {av_r}")
@@ -8247,7 +9011,8 @@ elif st.session_state["etapa"] == 2:
     if st.session_state["modo_avaliando"] is None:
         st.session_state["modo_avaliando"] = "manual"
 
-    # Formulário limpo em 3 Abas organizadas com tooltips (?) em todos os campos!
+    # Aviso visual claro + 3 Abas estilizadas como botões/cards clicáveis
+    st.markdown("##### 👆 Clique nos botões abaixo para preencher ou revisar cada seção:")
     tab_u1, tab_u2, tab_u3 = st.tabs([
         "🏠 1. Identificação & Valores",
         "📐 2. Dados da Unidade & Vagas",
@@ -8386,6 +9151,14 @@ elif st.session_state["etapa"] == 2:
         else:
             u3.metric("Relação Terreno / Construção", "—", "Informe terreno" if eh_casa_lote else "Opcional (Apto)")
 
+        ut1, ut2, ut3, ut4 = st.columns(4)
+        meta["area_comum"] = ut1.number_input("Área Comum (m²)", min_value=0.0, value=float(meta.get("area_comum") or 0.0), step=0.5, format="%.2f", help="Área comum proporcional da unidade (ex.: 16,51 m² em apartamentos).") or None
+        meta["area_total_comuns"] = ut2.number_input("Área Total c/ Comuns (m²)", min_value=0.0, value=float(meta.get("area_total_comuns") or 0.0), step=0.5, format="%.2f", help="Soma Privativa + Comum (ex.: 152,10 m²). O cálculo usa sempre a Área Privativa!") or None
+        meta["testada_frente"] = ut3.number_input("Testada / Frente (m)", min_value=0.0, value=float(meta.get("testada_frente") or 0.0), step=0.5, format="%.2f", help="Largura frontal do terreno/lote em metros (ex.: 10,00 m). Importante para Casas e Lotes.") or None
+        op_cober = [0, 1]
+        cob_cur = int(meta.get("cobertura") or 0)
+        meta["cobertura"] = ut4.selectbox("Unidade Cobertura?", op_cober, index=op_cober.index(cob_cur) if cob_cur in op_cober else 0, format_func=lambda x: "1 — Sim" if x == 1 else "0 — Não", help="Indica se a unidade é cobertura.")
+
         q1, q2, q3 = st.columns([1.3, 1.3, 0.9])
         op_pad = [1, 2, 3, 4, 5, 6, 7]
         pad_cur = int(meta.get("padrao_acabamento") or 4)
@@ -8420,19 +9193,20 @@ elif st.session_state["etapa"] == 2:
             help="Idade aparente estimada da edificação em anos (0 para imóvel novo).",
         )
 
-        d1, d2, d3, d4 = st.columns(4)
-        meta["dormitorios"] = d1.number_input("Nº de Quartos / Dormitórios", min_value=0, max_value=20, value=int(meta.get("dormitorios") or 0), step=1, help="Quantidade total de quartos (incluindo suítes).")
-        meta["suites"] = d2.number_input("Nº de Suítes", min_value=0, max_value=15, value=int(meta.get("suites") or 0), step=1, help="Quantidade de quartos com banheiro privativo.")
-        meta["banheiros"] = d3.number_input("Nº de Banheiros", min_value=0, max_value=20, value=int(meta.get("banheiros") or 0), step=1, help="Total de banheiros da unidade (sociais + suítes/lavabos).")
+        d1, d2, d3, d4, d5 = st.columns([1, 1, 1, 1.3, 1])
+        meta["dormitorios"] = d1.number_input("Quartos / Dormit.", min_value=0, max_value=20, value=int(meta.get("dormitorios") or 0), step=1, help="Quantidade total de quartos (incluindo suítes).")
+        meta["suites"] = d2.number_input("Nº de Suítes", min_value=0, max_value=15, value=int(meta.get("suites") or 0), step=1, help="Quartos com banheiro privativo (no laudo CAIXA: Banheiro Privativo).")
+        meta["banheiros"] = d3.number_input("Nº de Banheiros", min_value=0, max_value=20, value=int(meta.get("banheiros") or 0), step=1, help="Total de banheiros da unidade (Privativo + Social + Lavabo).")
         op_var = [0, 1, 2]
         var_cur = int(meta.get("varanda") or 0)
         meta["varanda"] = d4.selectbox(
-            "Varanda",
+            "Tipo de Varanda",
             options=op_var,
             index=op_var.index(var_cur) if var_cur in op_var else 0,
             format_func=lambda x: f"{x} — {ESCALAS_CAIXA_DESC['VARANDA'][x]}",
-            help="0 = Sem varanda | 1 = Varanda comum | 2 = Varanda gourmet.",
+            help="0 = Sem varanda | 1 = Varanda/Sacada comum | 2 = Varanda gourmet.",
         )
+        meta["qtd_varandas"] = d5.number_input("Qtd. Varandas/Sacadas", min_value=0, max_value=10, value=int(meta.get("qtd_varandas") or 0), step=1, help="Quantidade de sacadas/varandas descritas na Divisão Interna do laudo.")
 
         st.markdown("**🚗 Detalhamento das Vagas de Garagem (vai para a Planilha-Mãe):**")
         v1, v2, v3, v4, v5 = st.columns(5)
@@ -8456,21 +9230,39 @@ elif st.session_state["etapa"] == 2:
             placeholder="Ex.: Ed. Solar do Vale / Cond. Jardins",
             help="Nome do edifício, residencial ou condomínio fechado (se houver).",
         )
-        op_te = ["Isolado", "Condomínio de Casas", "Edifício Residencial", "Condomínio Clube", "Comercial / Misto"]
+        op_te = ["Isolado", "Condomínio", "Condomínio de Casas", "Edifício Residencial", "Condomínio Clube", "Comercial / Misto"]
         te_cur = meta.get("tipo_empreendimento") if meta.get("tipo_empreendimento") in op_te else ("Edifício Residencial" if meta["tipologia"] == "Apto" else "Isolado")
         meta["tipo_empreendimento"] = e2.selectbox("Tipo de Empreendimento", op_te, index=op_te.index(te_cur), help="Classificação geral do empreendimento.")
         meta["qtd_blocos"] = e3.number_input("Blocos / Torres", min_value=1, max_value=100, value=max(1, int(meta.get("qtd_blocos") or 1)), step=1, help="Quantidade de blocos ou torres no condomínio.")
         meta["total_unidades"] = e4.number_input("Total Unidades", min_value=1, max_value=5000, value=max(1, int(meta.get("total_unidades") or 1)), step=1, help="Total de casas ou apartamentos no condomínio.")
 
-        e5, e6, e7, e8 = st.columns(4)
-        meta["pavimentos"] = e5.number_input("Nº de Pavimentos", min_value=1, max_value=100, value=max(1, int(meta.get("pavimentos") or 1)), step=1, help="Total de pavimentos da edificação ou prédio.")
-        meta["andar"] = e6.number_input("Andar da Unidade", min_value=0, max_value=100, value=int(meta.get("andar") or 0), step=1, help="0 para térreo/casa; número do pavimento para apartamentos.")
+        e5, e5b, e6, e6b, e7, e8 = st.columns(6)
+        meta["pavimentos"] = e5.number_input("Pavim. Prédio", min_value=1, max_value=100, value=max(1, int(meta.get("pavimentos") or 1)), step=1, help="Total de pavimentos/andares do prédio ou edificação.")
+        meta["subsolos"] = e5b.number_input("Subsolos", min_value=0, max_value=10, value=int(meta.get("subsolos") or 0), step=1, help="Quantidade de subsolos.")
+        meta["andar"] = e6.number_input("Andar Unid.", min_value=0, max_value=100, value=int(meta.get("andar") or 0), step=1, help="0 para térreo/casa; número do andar para apartamentos.")
+        meta["unid_por_andar"] = e6b.number_input("Unid./Andar", min_value=0, max_value=100, value=int(meta.get("unid_por_andar") or 0), step=1, help="Quantidade de unidades por andar.") or None
         op_el = [0, 1]
         el_cur = int(meta.get("elevador") or 0)
-        meta["elevador"] = e7.selectbox("Elevador", op_el, index=op_el.index(el_cur) if el_cur in op_el else 0, format_func=lambda x: "1 — Possui elevador" if x == 1 else "0 — Sem elevador", help="Indica se o prédio possui elevador.")
+        meta["elevador"] = e7.selectbox("Elevador", op_el, index=op_el.index(el_cur) if el_cur in op_el else 0, format_func=lambda x: "1 — Sim" if x == 1 else "0 — Não", help="Indica se o prédio possui elevador.")
         op_lz = [1, 2, 3]
         lz_cur = int(meta.get("infra_lazer") or 1)
-        meta["infra_lazer"] = e8.selectbox("Infra Lazer", op_lz, index=op_lz.index(lz_cur) if lz_cur in op_lz else 0, format_func=lambda x: f"{x} — {ESCALAS_CAIXA_DESC['LAZER'][x]}", help="1 = Sem lazer | 2 = Básica (salão/churrasqueira) | 3 = Básica + Piscina.")
+        meta["infra_lazer"] = e8.selectbox("Infra Lazer", op_lz, index=op_lz.index(lz_cur) if lz_cur in op_lz else 0, format_func=lambda x: f"{x} — {ESCALAS_CAIXA_DESC['LAZER'][x]}", help="1 = Sem lazer | 2 = Básica (churrasqueira/salão) | 3 = Básica + Piscina.")
+
+        es1, es2, es3, es4 = st.columns([1.1, 1.3, 1.0, 1.1])
+        op_bin = [0, 1]
+        seg_cur = int(meta.get("tem_seguranca") or 0)
+        meta["tem_seguranca"] = es1.selectbox("Segurança / Portaria?", op_bin, index=op_bin.index(seg_cur) if seg_cur in op_bin else 0, format_func=lambda x: "1 — Sim" if x == 1 else "0 — Não", help="Variável 0/1: Equipamentos de Segurança, Portaria, CFTV, Cerca elétrica ou Interfone.")
+        chur_cur = int(meta.get("churrasqueira_privativa") or 0)
+        meta["churrasqueira_privativa"] = es2.selectbox("Churrasqueira / Gourmet Priv.?", op_bin, index=op_bin.index(chur_cur) if chur_cur in op_bin else 0, format_func=lambda x: "1 — Sim" if x == 1 else "0 — Não", help="Variável 0/1: Espaço com churrasqueira privativo ou área gourmet.")
+        meta["fracao_ideal"] = es3.number_input("Fração Ideal", min_value=0.0, max_value=1.0, value=float(meta.get("fracao_ideal") or 0.0), step=0.001, format="%.5f", help="Fração ideal da unidade no terreno (ex.: 0,08583).") or None
+        meta["posicao_fisica"] = es4.text_input("Posição Física", value=meta.get("posicao_fisica", ""), placeholder="Ex.: Frente/Canto", help="Posição física descrita no laudo (Frente/Canto, Fundos, Lateral).")
+
+        meta["equipamentos_unidade_texto"] = st.text_input(
+            "Equipamentos da Unidade / Empreendimento (lido do laudo)",
+            value=meta.get("equipamentos_unidade_texto", ""),
+            placeholder="Ex.: Equipamentos de Segurança, Espaço c/ Churrasqueira Privativo",
+            help="Lista completa de equipamentos disponíveis para a unidade.",
+        )
 
         e9, e10, e11, e12 = st.columns([1.2, 1.4, 0.9, 0.9])
         meta["portaria_seguranca"] = e9.text_input("Portaria / Segurança", value=meta.get("portaria_seguranca", ""), placeholder="Ex.: Portaria 24h / Virtual / Interfone", help="Tipo de controle de acesso e segurança do condomínio.")
