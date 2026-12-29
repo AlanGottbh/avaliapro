@@ -1,5 +1,5 @@
 """
-app.py — AvaliaPro v2.3 • Fluxo Guiado NBR 14.653 (SisReN / SisDEA)
+app.py — AvaliaPro v2.4 • Fluxo Guiado NBR 14.653 (SisReN / SisDEA)
 Interface passo a passo intuitiva para Engenharia de Avaliações (CAIXA).
 """
 import io
@@ -663,6 +663,30 @@ def _chamar_gemini_inteligente(api_key, contents, tipo_tarefa="profundo", usar_w
             ultimo_erro = exc
 
     raise RuntimeError(f"Falha ao consultar Gemini ({ultimo_erro})")
+
+
+def _extrair_metadados_grounding(resp):
+    """Extrai fontes (título + url) e queries reais executadas pelo Google Search Grounding."""
+    fontes = []
+    queries = []
+    try:
+        cand = resp.candidates[0]
+        gm = getattr(cand, "grounding_metadata", None)
+        chunks = getattr(gm, "grounding_chunks", None) or []
+        vistos = set()
+        for ch in chunks:
+            web = getattr(ch, "web", None)
+            if web:
+                uri = str(getattr(web, "uri", "") or "").strip()
+                title = str(getattr(web, "title", "") or uri).strip()
+                if uri and uri not in vistos:
+                    vistos.add(uri)
+                    fontes.append({"titulo": title, "url": uri})
+        raw_q = getattr(gm, "web_search_queries", None) or []
+        queries = [str(q).strip() for q in raw_q if str(q).strip()]
+    except Exception:
+        pass
+    return fontes, queries
 
 
 def _extrair_json_bloco(texto):
@@ -3062,6 +3086,7 @@ def _extrair_pares_caixa_pdf(pdf_bytes=None, txt_layout=""):
                         "predio", "empreendimento", "terreno", "unidade avalianda", "areas de construcao",
                         "nº de vagas", "no de vagas", "divisao interna", "folha ", "modelo ", "--- pagina",
                         "ocupacao terreo", "acabamento fachada", "piso areas", "estado de conservacao",
+                        "acabamentos", "pisos secos", "pisos molhados", "paredes molhadas", "paredes",
                     )):
                         break
                     buf_lns.append(nxt)
@@ -3092,8 +3117,10 @@ def _extrair_pares_caixa_pdf(pdf_bytes=None, txt_layout=""):
                                 ln2 = lines[val_idx_use + 1]
                                 if ln2.strip() and len(ln2[col_ini:col_fim].strip()) <= 18:
                                     seg2 = ln2[col_ini:col_fim].strip()
-                                    if seg and seg2 and not any(
-                                        _norm_colname(seg2).startswith(_norm_colname(p))
+                                    seg2_n = _norm_colname(seg2)
+                                    eh_lixo_ln2 = seg2_n.startswith(("pisos ", "paredes", "acabament", "estado de", "padrao de", "predio", "empreendimento", "terreno", "divisao", "folha", "modelo"))
+                                    if seg and seg2 and not eh_lixo_ln2 and not any(
+                                        seg2_n.startswith(_norm_colname(p))
                                         for p, _ in _LABELS_CAIXA_TABELA
                                     ):
                                         if not re.search(r"^(?:predio|empreendimento|terreno|divisao|folha|modelo|---)", _norm_colname(seg2)):
@@ -3294,7 +3321,8 @@ def _extrair_campos_deterministico_laudo(txt_pdf, pares_caixa=None):
         p_cod = _mapear_padrao_texto_caixa(pares["padrao_acabamento"])
         if p_cod is not None:
             out["padrao_acabamento"] = p_cod
-            out["padrao_texto_laudo"] = pares["padrao_acabamento"]
+            pt_cl = re.sub(r"^.*?(?=mínimo|minimo|baixo|normal|médio|medio|alto|luxo|especial)", "", str(pares["padrao_acabamento"]), flags=re.IGNORECASE).strip()
+            out["padrao_texto_laudo"] = pt_cl if pt_cl else pares["padrao_acabamento"]
     if out.get("padrao_acabamento") is None:
         padroes_pad = [
             r"(?:padr[ãa]o\s+(?:de\s+)?(?:acabamento|construtivo|da\s+constru[çc][ãa]o|da\s+edifica[çc][ãa]o))\s*[:\-]?\s*([^\n;|]{2,45})",
@@ -3505,6 +3533,13 @@ def _extrair_campos_deterministico_laudo(txt_pdf, pares_caixa=None):
         if m_eq:
             equip_txt = _limpar_quebra_palavra_caixa(m_eq.group(1))
     if equip_txt:
+        equip_txt = re.sub(
+            r"^(?:ou\s+)?dispon[íi]veis\s+para\s+a\s+unidade\s+no\s+empreendimento\s*",
+            "",
+            equip_txt,
+            flags=re.IGNORECASE,
+        ).strip(" ,;:-")
+    if equip_txt:
         out["equipamentos_unidade_texto"] = equip_txt
         out["itens_lazer"] = equip_txt
 
@@ -3654,7 +3689,9 @@ def _extrair_campos_deterministico_laudo(txt_pdf, pares_caixa=None):
             out["iptu"] = round(vi_f, 2)
 
     if pares.get("orientacao_solar"):
-        out["posicao_solar"] = pares["orientacao_solar"]
+        ps_cl = re.sub(r"\s+(?:pisos?|paredes?|acabament).*$", "", str(pares["orientacao_solar"]), flags=re.IGNORECASE).strip(" ,;:-")
+        if ps_cl:
+            out["posicao_solar"] = ps_cl
     else:
         m_ps = re.search(r"(?:posi[çc][ãa]o\s+solar|orienta[çc][ãa]o\s+solar|insola[çc][ãa]o|face)\s*[:\-]\s*([^\n;|]{3,35})", txt, flags=re.IGNORECASE)
         if m_ps:
@@ -4314,6 +4351,693 @@ def sugerir_valor_avaliando_por_coluna(col_name, df_trab, dados_ia, meta=None):
     return val_med
 
 
+def _avaliar_fatores_liquidez_imovel(meta):
+    """
+    Avalia objetivamente fatores de liquidez, atipicidade e diferenciais construtivos
+    a partir de TODOS os dados coletados pelo engenheiro de campo em `meta`.
+    NUNCA consulta preços de compra/venda ou amostras da planilha do usuário (análise cega e imparcial).
+    """
+    tip = _canon_tipologia(meta.get("tipologia") or "Casa")
+    area = float(meta.get("area_principal") or 0.0)
+    area_terr = float(meta.get("area_terreno") or 0.0)
+    pavs = int(meta.get("pavimentos") or 1)
+    andar = int(meta.get("andar") or 0)
+    elev = int(meta.get("elevador") or 0)
+    dorms = int(meta.get("dormitorios") or 0)
+    suites = int(meta.get("suites") or 0)
+    banhs = int(meta.get("banheiros") or 0)
+    v_tot = int(meta.get("vagas_total") or 0)
+    v_liv = int(meta.get("vagas_livres") or 0)
+    v_pre = int(meta.get("vagas_presas") or 0)
+    v_cob = int(meta.get("vagas_cobertas") or 0)
+    pad = int(meta.get("padrao_acabamento") or 4)
+    cons = int(meta.get("estado_conservacao") or 5)
+    idade = int(meta.get("idade_aparente") or 0)
+    tot_unid = int(meta.get("total_unidades") or 1)
+    lazer = int(meta.get("infra_lazer") or 1)
+    varanda = int(meta.get("varanda") or 0)
+    qtd_var = int(meta.get("qtd_varandas") or 0)
+    cond = float(meta.get("condominio_valor") or 0.0)
+    tem_seg = int(meta.get("tem_seguranca") or 0)
+    churr = int(meta.get("churrasqueira_privativa") or 0)
+    pisc = int(meta.get("piscina_gourmet") or 0)
+    cob = int(meta.get("cobertura") or 0)
+
+    negativos = []
+    positivos = []
+    score_liq = 0  # 0 = Média; <0 = Baixa/Baixa-Média; >0 = Alta/Média-Alta
+
+    if tip == "Apto":
+        if elev == 0 and pavs >= 2:
+            if pavs >= 4 or andar >= 2:
+                negativos.append(f"Sem elevador (prédio de {pavs} pav., unidade no {andar}º andar) — reduz liquidez e atratividade.")
+                score_liq -= 2
+            else:
+                negativos.append(f"Ausência de elevador (prédio baixo de {pavs} pavimentos).")
+                score_liq -= 1
+        elif elev == 1:
+            positivos.append("Prédio com elevador.")
+            score_liq += 1
+
+        if dorms >= 3 and v_tot <= 1:
+            negativos.append(f"Vaga subdimensionada: apenas {v_tot} vaga(s) para {dorms} quartos ({area:.2f} m²).")
+            score_liq -= 2
+        elif v_tot == 0:
+            negativos.append("Imóvel sem vaga de garagem.")
+            score_liq -= 2
+        elif dorms >= 3 and v_tot >= 2:
+            positivos.append(f"{v_tot} vagas para {dorms} quartos.")
+            score_liq += 1
+
+        if area >= 115.0 and (elev == 0 or (0 < cond <= 250.0) or (tot_unid <= 16 and lazer <= 2)):
+            negativos.append(
+                f"Metragem atípica/elevada ({area:.2f} m²) em prédio compacto/sem elevador e sem lazer completo — público comprador restrito (efeito escala reduz R$/m²)."
+            )
+            score_liq -= 2
+        elif area >= 150.0 and pad <= 4:
+            negativos.append(f"Metragem muito grande ({area:.2f} m²) para padrão {ESCALAS_CAIXA_DESC['PADRAO'].get(pad, pad)} — liquidez reduzida.")
+            score_liq -= 1
+
+        if v_pre > 0:
+            negativos.append(f"{v_pre} vaga(s) presa(s)/bloqueante(s).")
+            score_liq -= 1
+        elif v_tot > 0 and v_cob >= 1 and v_liv >= 1:
+            positivos.append(f"{v_cob} vaga(s) coberta(s) e livre(s).")
+
+        if cob == 1:
+            positivos.append("Unidade tipo cobertura.")
+    elif tip == "Casa":
+        if dorms >= 3 and v_tot <= 1:
+            negativos.append(f"Apenas {v_tot} vaga(s) para casa com {dorms} quartos.")
+            score_liq -= 1
+        if area >= 260.0 and pad <= 4:
+            negativos.append(f"Área construída elevada ({area:.2f} m²) para padrão {ESCALAS_CAIXA_DESC['PADRAO'].get(pad, pad)} — menor liquidez.")
+            score_liq -= 1
+        if area > 0 and area_terr > 0 and (area_terr / area) < 1.1:
+            negativos.append(f"Baixa relação terreno/construção ({area_terr/area:.2f}x) — pouca área livre.")
+
+    if cons <= 2:
+        negativos.append(f"Estado de conservação precário ({cons} — {ESCALAS_CAIXA_DESC['CONSERV'].get(cons, '')}).")
+        score_liq -= 2
+    elif cons == 3:
+        negativos.append("Necessita reparos importantes (conservação 3).")
+        score_liq -= 1
+    elif cons == 6:
+        positivos.append("Imóvel novo / totalmente reformado (conservação 6).")
+        score_liq += 1
+
+    if idade >= 25:
+        negativos.append(f"Idade aparente avançada ({idade} anos).")
+        score_liq -= 1
+    elif idade <= 5 and tip in ("Apto", "Casa"):
+        positivos.append(f"Imóvel jovem ({idade} anos).")
+        score_liq += 1
+
+    if lazer == 1 and tip == "Apto":
+        negativos.append("Condomínio sem área de lazer.")
+    elif lazer == 3:
+        positivos.append("Área de lazer com piscina.")
+        score_liq += 1
+
+    if tem_seg == 1 or str(meta.get("portaria_seguranca") or "").strip():
+        positivos.append(f"Segurança/portaria presente ({meta.get('portaria_seguranca') or 'Equipamentos de Segurança'}).")
+    if churr == 1:
+        positivos.append("Espaço com churrasqueira privativa / gourmet.")
+    if qtd_var >= 2 or varanda == 2:
+        positivos.append(f"{max(1, qtd_var)} sacada(s)/varanda(s)" + (" (Gourmet)." if varanda == 2 else "."))
+    elif varanda == 1:
+        positivos.append(f"{max(1, qtd_var)} sacada/varanda comum.")
+    if suites >= 1 and banhs >= 2:
+        positivos.append(f"{suites} suíte(s) e {banhs} banheiro(s).")
+    if pisc == 1 and lazer < 3 and churr == 0:
+        positivos.append("Possui piscina / espaço gourmet.")
+
+    if score_liq <= -4:
+        liq_label = "Baixa"
+    elif score_liq <= -2:
+        liq_label = "Baixa a Média"
+    elif score_liq <= 0:
+        liq_label = "Média"
+    elif score_liq == 1:
+        liq_label = "Média a Alta"
+    else:
+        liq_label = "Alta"
+
+    return {
+        "liquidez_label": liq_label,
+        "score_liq": score_liq,
+        "negativos": negativos,
+        "positivos": positivos,
+    }
+
+
+def _montar_ficha_tecnica_farol(meta, setor_tabela_df=None):
+    """
+    Constrói o dossiê completo do imóvel avaliando a partir de TODOS os dados coletados em campo (`meta`).
+    EXCLUI propositalmente Valor de Compra & Venda, Financiamento e amostras da planilha do usuário
+    para garantir independência absoluta e zero viés de ancoragem.
+    """
+    tip = _canon_tipologia(meta.get("tipologia") or "Casa")
+    area = float(meta.get("area_principal") or 0.0)
+    area_com = _parse_float_seguro(meta.get("area_comum"))
+    area_tot_c = _parse_float_seguro(meta.get("area_total_comuns"))
+    area_terr = float(meta.get("area_terreno") or 0.0)
+    testada = _parse_float_seguro(meta.get("testada_frente"))
+    pad = int(meta.get("padrao_acabamento") or 4)
+    cons = int(meta.get("estado_conservacao") or 5)
+    idade = int(meta.get("idade_aparente") or 0)
+    setor_v = _parse_float_seguro(meta.get("setor_urbano"))
+    if setor_v is None and setor_tabela_df is not None and meta.get("bairro"):
+        try:
+            s_hit, _ = buscar_setor_bairro_na_tabela(setor_tabela_df, meta.get("cidade") or "", meta.get("bairro") or "")
+            if s_hit is not None:
+                setor_v = float(s_hit)
+        except Exception:
+            pass
+    setor_desc = ESCALAS_CAIXA_DESC["SETOR"].get(int(round(setor_v)), "") if setor_v is not None else ""
+    var_cod = int(meta.get("varanda") or 0)
+    laz_cod = int(meta.get("infra_lazer") or 1)
+    elev = int(meta.get("elevador") or 0)
+    liq = _avaliar_fatores_liquidez_imovel(meta)
+
+    linhas = [
+        f"- Tipologia: {tip}",
+        f"- Endereço: {meta.get('endereco') or 'Não informado'}" + (f" | Complemento: {meta.get('complemento')}" if meta.get("complemento") else ""),
+        f"- Bairro: {meta.get('bairro') or 'Não informado'}" + (f" | Região: {meta.get('regiao')}" if meta.get("regiao") else "") + f" | Cidade/UF: {meta.get('cidade') or 'Não informada'}/{meta.get('uf') or ''}",
+    ]
+    if meta.get("cep"):
+        linhas.append(f"- CEP: {meta.get('cep')}")
+    if meta.get("latitude") is not None and meta.get("longitude") is not None:
+        linhas.append(f"- Coordenadas: {float(meta['latitude']):.6f}, {float(meta['longitude']):.6f}")
+    if meta.get("data_coleta"):
+        linhas.append(f"- Data da Vistoria: {meta.get('data_coleta')}")
+    if setor_v is not None:
+        linhas.append(f"- Setor Urbano: {int(round(setor_v))} ({setor_desc})")
+    if meta.get("renda_ibge_kml"):
+        linhas.append(f"- Renda Censitária Média do Setor (IBGE): {fmt_moeda_ptbr(meta['renda_ibge_kml'])}")
+    if meta.get("infraestrutura_urbana"):
+        linhas.append(f"- Infraestrutura Urbana (escala 1–5): {int(round(float(meta['infraestrutura_urbana'])))}")
+    if meta.get("localizacao_vocacao"):
+        linhas.append(f"- Localização / Vocação (escala 1–5): {int(round(float(meta['localizacao_vocacao'])))}")
+
+    linhas.append(f"- Área Privativa Principal: {area:.2f} m² (BASE DO R$/m²!)")
+    if area_com is not None and area_com > 0:
+        linhas.append(f"- Área Comum: {area_com:.2f} m²" + (f" | Área Total c/ Comuns: {area_tot_c:.2f} m²" if area_tot_c else ""))
+    if area_terr > 0:
+        rel_tc = f" (Relação Terreno/Construção: {area_terr/area:.2f}x)" if area > 0 else ""
+        linhas.append(f"- Área do Terreno: {area_terr:.2f} m²{rel_tc}")
+    if testada and testada > 0:
+        linhas.append(f"- Testada / Frente: {testada:.2f} m")
+    if meta.get("fracao_ideal"):
+        linhas.append(f"- Fração Ideal: {float(meta['fracao_ideal']):.5f}")
+    if meta.get("posicao_fisica"):
+        linhas.append(f"- Posição Física: {meta.get('posicao_fisica')}")
+    if meta.get("posicao_solar"):
+        linhas.append(f"- Posição Solar / Vista: {meta.get('posicao_solar')}")
+
+    linhas.append(f"- Padrão de Acabamento (CAIXA 1–7): {pad} — {ESCALAS_CAIXA_DESC['PADRAO'].get(pad, '')}")
+    linhas.append(f"- Estado de Conservação (CAIXA 1–6): {cons} — {ESCALAS_CAIXA_DESC['CONSERV'].get(cons, '')}")
+    linhas.append(f"- Idade Aparente: {idade} anos")
+    linhas.append(
+        f"- Divisão Interna: {int(meta.get('dormitorios') or 0)} quarto(s), "
+        f"{int(meta.get('suites') or 0)} suíte(s), {int(meta.get('banheiros') or 0)} banheiro(s), "
+        f"{int(meta.get('qtd_varandas') or 0)} sacada(s)/varanda(s) (tipo: {var_cod} — {ESCALAS_CAIXA_DESC['VARANDA'].get(var_cod, '')})"
+    )
+    linhas.append(
+        f"- Vagas de Garagem: {int(meta.get('vagas_total') or 0)} total "
+        f"({int(meta.get('vagas_cobertas') or 0)} coberta(s), {int(meta.get('vagas_descobertas') or 0)} descoberta(s) | "
+        f"{int(meta.get('vagas_livres') or 0)} livre(s), {int(meta.get('vagas_presas') or 0)} presa(s)/bloqueante(s))"
+    )
+    if tip == "Apto" or int(meta.get("total_unidades") or 1) > 1 or meta.get("empreendimento"):
+        linhas.append(
+            f"- Prédio / Empreendimento: {meta.get('empreendimento') or 'Não nomeado'} ({meta.get('tipo_empreendimento') or 'Condomínio'}) | "
+            f"{int(meta.get('pavimentos') or 1)} pavimento(s) no prédio | {int(meta.get('subsolos') or 0)} subsolo(s) | "
+            f"{int(meta.get('qtd_blocos') or 1)} bloco(s) | {int(meta.get('total_unidades') or 1)} unidade(s) | "
+            f"Andar da unidade: {int(meta.get('andar') or 0)} | Unid./andar: {meta.get('unid_por_andar') or 'N/I'} | "
+            f"Cobertura: {'Sim' if int(meta.get('cobertura') or 0) == 1 else 'Não'} | "
+            f"ELEVADOR: {'SIM (1)' if elev == 1 else 'NÃO (0 — PRÉDIO SEM ELEVADOR!)'}"
+        )
+    if float(meta.get("condominio_valor") or 0) > 0:
+        linhas.append(f"- Taxa de Condomínio: {fmt_moeda_ptbr(meta['condominio_valor'])}/mês")
+    if float(meta.get("iptu_valor") or 0) > 0:
+        linhas.append(f"- IPTU Anual: {fmt_moeda_ptbr(meta['iptu_valor'])}")
+    linhas.append(f"- Infra Lazer (1–3): {laz_cod} — {ESCALAS_CAIXA_DESC['LAZER'].get(laz_cod, '')}")
+    linhas.append(
+        f"- Segurança / Portaria: {'SIM' if int(meta.get('tem_seguranca') or 0) == 1 else 'Não informado'} "
+        + (f"({meta.get('portaria_seguranca')})" if meta.get("portaria_seguranca") else "")
+    )
+    if int(meta.get("churrasqueira_privativa") or 0) == 1:
+        linhas.append("- Churrasqueira / Espaço Gourmet Privativo: SIM")
+    if meta.get("equipamentos_unidade_texto"):
+        linhas.append(f"- Equipamentos da Unidade (texto do laudo): {meta.get('equipamentos_unidade_texto')}")
+    elif meta.get("itens_lazer"):
+        linhas.append(f"- Itens de Lazer / Condomínio: {meta.get('itens_lazer')}")
+
+    ficha_md = "\n".join(linhas)
+    if liq["negativos"]:
+        ficha_md += "\n\nFATORES DE ATIPICIDADE / MENOR LIQUIDEZ IDENTIFICADOS EM CAMPO:\n" + "\n".join(f"  * {x}" for x in liq["negativos"])
+    if liq["positivos"]:
+        ficha_md += "\n\nDIFERENCIAIS POSITIVOS IDENTIFICADOS EM CAMPO:\n" + "\n".join(f"  * {x}" for x in liq["positivos"])
+    ficha_md += f"\n- Liquidez Preliminar (cálculo determinístico): **{liq['liquidez_label']}**"
+    return ficha_md, liq
+
+
+def _chave_cache_mercado_regional(meta):
+    """Chave completa que invalida automaticamente o Farol se QUALQUER dado relevante mudar na Etapa 2."""
+    campos = [
+        _norm_cmp_texto(meta.get("cidade")),
+        _norm_cmp_texto(meta.get("regiao")),
+        _norm_cmp_texto(meta.get("bairro")),
+        _canon_tipologia(meta.get("tipologia")),
+        f"{float(meta.get('area_principal') or 0):.2f}",
+        f"{float(meta.get('area_terreno') or 0):.1f}",
+        f"{float(meta.get('testada_frente') or 0):.1f}",
+        str(int(meta.get("padrao_acabamento") or 4)),
+        str(int(meta.get("estado_conservacao") or 5)),
+        str(int(meta.get("idade_aparente") or 0)),
+        str(int(meta.get("dormitorios") or 0)),
+        str(int(meta.get("suites") or 0)),
+        str(int(meta.get("banheiros") or 0)),
+        str(int(meta.get("vagas_total") or 0)),
+        str(int(meta.get("vagas_livres") or 0)),
+        str(int(meta.get("vagas_presas") or 0)),
+        str(int(meta.get("varanda") or 0)),
+        str(int(meta.get("qtd_varandas") or 0)),
+        str(int(meta.get("pavimentos") or 1)),
+        str(int(meta.get("andar") or 0)),
+        str(int(meta.get("elevador") or 0)),
+        str(int(meta.get("total_unidades") or 1)),
+        str(int(meta.get("cobertura") or 0)),
+        str(int(meta.get("tem_seguranca") or 0)),
+        str(int(meta.get("churrasqueira_privativa") or 0)),
+        str(int(meta.get("infra_lazer") or 1)),
+        str(int(meta.get("piscina_gourmet") or 0)),
+        f"{float(meta.get('condominio_valor') or 0):.0f}",
+    ]
+    return hashlib.sha1("|".join(campos).encode("utf-8")).hexdigest()[:16]
+
+
+def _quantil_ponderado(valores, pesos, q):
+    """Calcula quantil ponderado exato (ex.: q=0.25, 0.50 mediana, 0.75)."""
+    vals = np.asarray(valores, dtype=float)
+    ws = np.asarray(pesos, dtype=float)
+    mask = np.isfinite(vals) & np.isfinite(ws) & (ws > 0)
+    vals, ws = vals[mask], ws[mask]
+    if len(vals) == 0:
+        return 0.0
+    if len(vals) == 1:
+        return float(vals[0])
+    ord_idx = np.argsort(vals)
+    vals, ws = vals[ord_idx], ws[ord_idx]
+    cdf = (np.cumsum(ws) - 0.5 * ws) / np.sum(ws)
+    return float(np.interp(float(q), cdf, vals))
+
+
+def _parse_bool_opcional(v):
+    if v is None:
+        return None
+    if isinstance(v, (bool, np.bool_)):
+        return bool(v)
+    s = str(v).strip().lower()
+    if s in ("true", "sim", "s", "1", "com", "possui"):
+        return True
+    if s in ("false", "nao", "não", "n", "0", "sem", "nao possui", "não possui"):
+        return False
+    return None
+
+
+def _homogeneizar_comparaveis_farol(
+    comparaveis_brutos,
+    meta,
+    fator_oferta_pct=8.0,
+    usar_elasticidade_area=True,
+    expoente_area=0.12,
+):
+    """
+    Motor Determinístico de Homogeneização por Fatores (ABNT NBR 14.653-2):
+    Recebe anúncios brutos coletados na web, recalcula R$/m² em Python, aplica fatores transparentes
+    e conservadores (Oferta, Localização, Escala/Área, Elevador, Vagas, Padrão, Conservação/Idade,
+    Lazer/Equipamentos), rejeita outliers estatísticos (Tukey IQR) e devolve estatísticas ponderadas.
+    """
+    tip_av = _canon_tipologia(meta.get("tipologia") or "Casa")
+    area_av = max(10.0, float(meta.get("area_principal") or 100.0))
+    bai_av_n = _norm_bairro_setor(meta.get("bairro") or "")
+    elev_av = int(meta.get("elevador") or 0)
+    pav_av = int(meta.get("pavimentos") or 1)
+    vagas_av = int(meta.get("vagas_total") or 0)
+    vagas_pres_av = int(meta.get("vagas_presas") or 0)
+    dorms_av = int(meta.get("dormitorios") or 0)
+    pad_av = int(meta.get("padrao_acabamento") or 4)
+    cons_av = int(meta.get("estado_conservacao") or 5)
+    idade_av = int(meta.get("idade_aparente") or 0)
+    laz_av = int(meta.get("infra_lazer") or 1)
+    var_av = int(meta.get("varanda") or 0)
+    seg_av = int(meta.get("tem_seguranca") or 0)
+    churr_av = int(meta.get("churrasqueira_privativa") or 0)
+    area_terr_av = float(meta.get("area_terreno") or 0.0)
+    liq_info = _avaliar_fatores_liquidez_imovel(meta)
+
+    f_of_pad = max(0.80, min(1.00, 1.0 - float(fator_oferta_pct) / 100.0))
+    f_loc_mapa = {
+        "mesmo_bairro": 1.00,
+        "equivalente": 1.00,
+        "inferior": 1.06,
+        "pouco_superior": 0.93,
+        "superior": 0.85,
+    }
+
+    vistos = set()
+    linhas = []
+    for it in (comparaveis_brutos or []):
+        if not isinstance(it, dict):
+            continue
+        ar_c = _parse_float_seguro(it.get("area_m2") if it.get("area_m2") is not None else it.get("Área (m²)"))
+        vt_c = _parse_float_seguro(it.get("valor_anuncio") if it.get("valor_anuncio") is not None else it.get("Valor Anúncio (R$)"))
+        vu_c_inf = _parse_float_seguro(it.get("vu_anuncio") if it.get("vu_anuncio") is not None else it.get("R$/m²"))
+        if (vt_c is None or vt_c <= 0) and (vu_c_inf and ar_c and ar_c > 0):
+            vt_c = vu_c_inf * ar_c
+        if (ar_c is None or ar_c <= 8.0 or ar_c > 50000.0) or (vt_c is None or vt_c <= 10000.0):
+            continue
+        vu_bruto = vt_c / ar_c
+        if tip_av in ("Apto", "Casa") and not (400.0 <= vu_bruto <= 45000.0):
+            continue
+        if tip_av == "Lote" and not (30.0 <= vu_bruto <= 30000.0):
+            continue
+
+        bai_c = str(it.get("bairro") or it.get("Bairro / Referência") or "").strip()
+        ref_c = str(it.get("endereco_ref") or it.get("Bairro / Referência") or bai_c or "Imóvel").strip()
+        dedup_k = (_norm_bairro_setor(bai_c or ref_c), round(ar_c, 0), round(vt_c, -2))
+        if dedup_k in vistos:
+            continue
+        vistos.add(dedup_k)
+
+        # Mesmo bairro (verificação tanto pelo flag quanto por comparação normalizada de strings)
+        mb_flag = _parse_bool_opcional(it.get("mesmo_bairro"))
+        mb_str = bool(bai_av_n and _norm_bairro_setor(bai_c) and (bai_av_n in _norm_bairro_setor(bai_c) or _norm_bairro_setor(bai_c) in bai_av_n))
+        mesmo_bai = bool(mb_flag or mb_str)
+
+        eq_b = str(it.get("nivel_equivalencia_bairro") or ("mesmo_bairro" if mesmo_bai else "equivalente")).strip().lower()
+        if mesmo_bai:
+            eq_b = "mesmo_bairro"
+        if eq_b not in f_loc_mapa:
+            eq_b = "equivalente"
+
+        # Status Oferta vs Transação
+        status_txt = str(it.get("data_ou_status") or "Oferta").lower()
+        eh_transacao = any(k in status_txt for k in ("transa", "vendid", "escritur", "itbi", "fechad"))
+        f_of = 1.00 if eh_transacao else f_of_pad
+
+        # 1. Localização
+        f_loc = f_loc_mapa[eq_b]
+
+        # 2. Escala / Área (elasticidade real imobiliária: aptos menores têm R$/m² mais alto!)
+        if usar_elasticidade_area and ar_c > 0 and area_av > 0 and tip_av in ("Apto", "Casa", "Lote", "Comercial"):
+            ratio_ar = ar_c / area_av
+            f_area = float(np.clip(ratio_ar ** float(expoente_area), 0.84, 1.16))
+        else:
+            f_area = 1.00
+
+        # 3. Elevador (somente para Apto)
+        elv_c = _parse_bool_opcional(it.get("tem_elevador"))
+        pav_c = _parse_float_seguro(it.get("pavimentos"))
+        f_elv = 1.00
+        if tip_av == "Apto" and elv_c is not None:
+            if elev_av == 0 and elv_c is True:
+                # Desconto mais conservador se for prédio baixo vs torre alta com elevador
+                f_elv = 0.90 if (pav_c is None or pav_c >= 4) else 0.93
+            elif elev_av == 1 and elv_c is False:
+                f_elv = 1.10 if (pav_av >= 4) else 1.07
+
+        # 4. Vagas de garagem
+        vag_c = _parse_float_seguro(it.get("vagas"))
+        f_vag = 1.00
+        if tip_av in ("Apto", "Casa") and vag_c is not None:
+            dv = vagas_av - int(round(vag_c))
+            # Se alvo tem >= 3 quartos e <= 1 vaga, excesso de vagas no comparável pesa um pouco mais
+            passo_v = 0.06 if (tip_av == "Apto" and dorms_av >= 3 and vagas_av <= 1 and dv < 0) else 0.05
+            f_vag = float(np.clip(1.0 + passo_v * dv, 0.86, 1.14))
+            if vagas_pres_av > 0 and dv == 0:
+                f_vag = round(f_vag * 0.985, 4)
+
+        # 5. Padrão Construtivo (escala CAIXA 1–7)
+        pad_c = _parse_float_seguro(it.get("padrao_1_7"))
+        f_pad = 1.00
+        if pad_c is not None and 1 <= pad_c <= 7:
+            dp = pad_av - float(pad_c)
+            f_pad = float(np.clip(1.08 ** dp, 0.76, 1.30))
+
+        # 6. Conservação (escala 1–6) ou fallback suave por Idade Aparente
+        cons_c = _parse_float_seguro(it.get("conservacao_1_6"))
+        id_c = _parse_float_seguro(it.get("idade_anos"))
+        f_cons = 1.00
+        if cons_c is not None and 1 <= cons_c <= 6:
+            dc = cons_av - float(cons_c)
+            f_cons = float(np.clip(1.06 ** dc, 0.80, 1.24))
+        elif id_c is not None and idade_av > 0 and 0 <= id_c <= 80:
+            # ~0.4% por ano de diferença, limitado a ±10%
+            f_cons = float(np.clip(1.004 ** (id_c - idade_av), 0.90, 1.10))
+
+        # 7. Infraestrutura de Lazer / Equipamentos (agrupado e travado em [0.90, 1.10] p/ evitar dupla contagem)
+        f_eq_raw = 1.00
+        laz_c = _parse_float_seguro(it.get("lazer_1_3"))
+        if laz_c is not None and 1 <= laz_c <= 3:
+            f_eq_raw *= 1.035 ** (laz_av - float(laz_c))
+        seg_c = _parse_bool_opcional(it.get("tem_seguranca"))
+        if seg_c is not None:
+            if seg_av == 1 and seg_c is False:
+                f_eq_raw *= 1.02
+            elif seg_av == 0 and seg_c is True:
+                f_eq_raw *= 0.98
+        ch_c = _parse_bool_opcional(it.get("churrasqueira"))
+        if ch_c is not None:
+            if churr_av == 1 and ch_c is False:
+                f_eq_raw *= 1.02
+            elif churr_av == 0 and ch_c is True:
+                f_eq_raw *= 0.98
+        vr_c = _parse_float_seguro(it.get("varanda_0_2"))
+        if vr_c is not None and 0 <= vr_c <= 2:
+            if var_av > vr_c:
+                f_eq_raw *= 1.02
+            elif var_av < vr_c:
+                f_eq_raw *= 0.98
+        # Terreno (para Casas)
+        if tip_av == "Casa" and area_terr_av > 0:
+            at_c = _parse_float_seguro(it.get("area_terreno_m2"))
+            if at_c and at_c > 20:
+                f_eq_raw *= float(np.clip((area_terr_av / at_c) ** 0.15, 0.90, 1.10))
+        f_equip = float(np.clip(f_eq_raw, 0.90, 1.10))
+
+        # Fator combinado de atributos (sem oferta)
+        f_adj = f_loc * f_area * f_elv * f_vag * f_pad * f_cons * f_equip
+        vu_homog = vu_bruto * f_of * f_adj
+
+        # Peso de similaridade
+        campos_conhecidos = sum(x is not None for x in (elv_c if tip_av == "Apto" else True, vag_c, pad_c, cons_c if cons_c is not None else id_c, laz_c))
+        frac_comp = campos_conhecidos / 5.0
+        w_loc = 2.0 if eq_b == "mesmo_bairro" else (1.2 if eq_b == "equivalente" else (0.7 if eq_b in ("inferior", "pouco_superior") else 0.4))
+        w_adj = 1.0 / (1.0 + 3.0 * abs(math.log(max(0.2, f_adj))))
+        w_ar = 1.0 / (1.0 + 0.8 * abs(math.log(max(0.1, ar_c / area_av))))
+        w_info = 0.70 + 0.30 * frac_comp
+        peso = w_loc * w_adj * w_ar * w_info
+        if mesmo_bai and (tip_av != "Apto" or elv_c == (elev_av == 1)) and (vag_c is not None and abs(int(round(vag_c)) - vagas_av) <= 1):
+            peso *= 1.35
+
+        baixa_comp = (f_adj < 0.65) or (f_adj > 1.54)
+        if baixa_comp:
+            peso *= 0.25
+
+        linhas.append({
+            "Ref / Endereço": ref_c,
+            "Bairro": bai_c,
+            "Mesmo Bairro": "Sim" if mesmo_bai else f"Não ({eq_b.replace('_', ' ')})",
+            "Área (m²)": round(ar_c, 2),
+            "Valor Anúncio (R$)": round(vt_c, 2),
+            "R$/m² Bruto": round(vu_bruto, 2),
+            "Quartos": int(it["quartos"]) if _parse_float_seguro(it.get("quartos")) is not None else "—",
+            "Vagas": int(round(vag_c)) if vag_c is not None else "—",
+            "Elevador": "Sim" if elv_c is True else ("Não" if elv_c is False else "N/I"),
+            "Padrão": int(round(pad_c)) if pad_c is not None else "—",
+            "Conserv.": int(round(cons_c)) if cons_c is not None else "—",
+            "F_of": round(f_of, 3),
+            "F_loc": round(f_loc, 3),
+            "F_area": round(f_area, 3),
+            "F_elv": round(f_elv, 3),
+            "F_vag": round(f_vag, 3),
+            "F_pad": round(f_pad, 3),
+            "F_cons": round(f_cons, 3),
+            "F_equip": round(f_equip, 3),
+            "F_adj": round(f_adj, 3),
+            "R$/m² Homog.": round(vu_homog, 2),
+            "Peso": round(peso, 3),
+            "Status": "Baixa Comp." if baixa_comp else "OK",
+            "Fonte / Imobiliária": str(it.get("fonte_imobiliaria") or it.get("Fonte / Imobiliária") or "").strip(),
+            "Link": str(it.get("url") or "").strip(),
+            "Obs.": str(it.get("observacao_comparabilidade") or "").strip(),
+            "_mesmo_bairro_b": mesmo_bai,
+            "_vu_homog": vu_homog,
+            "_vu_bruto": vu_bruto,
+            "_peso": peso,
+        })
+
+    if not linhas:
+        return {
+            "n_brutos": 0,
+            "n_ativos": 0,
+            "n_mesmo_bairro": 0,
+            "n_outliers": 0,
+            "n_baixa_comp": 0,
+            "vu_bruto_mediana": 0.0,
+            "vu_min": 0.0,
+            "vu_q25": 0.0,
+            "vu_medio": 0.0,
+            "vu_media_pond": 0.0,
+            "vu_q75": 0.0,
+            "vu_max": 0.0,
+            "valor_total_min": 0.0,
+            "valor_total_aderencia_min": 0.0,
+            "valor_total_medio": 0.0,
+            "valor_total_aderencia_max": 0.0,
+            "valor_total_max": 0.0,
+            "cv_pct": 0.0,
+            "assemelhados_df": pd.DataFrame(),
+            "liquidez_info": liq_info,
+        }
+
+    df_h = pd.DataFrame(linhas)
+    # Se houver pelo menos 4 imóveis com Status == 'OK', descarta 'Baixa Comp.' do cálculo principal
+    n_ok_pre = int((df_h["Status"] == "OK").sum())
+    mask_pool = (df_h["Status"] == "OK") if n_ok_pre >= 4 else pd.Series(True, index=df_h.index)
+    vals_pool = df_h.loc[mask_pool, "_vu_homog"].values.astype(float)
+
+    # Detecção de Outliers (Tukey IQR)
+    if len(vals_pool) >= 5:
+        q1, q3 = float(np.percentile(vals_pool, 25)), float(np.percentile(vals_pool, 75))
+        iqr = q3 - q1
+        if iqr > 0:
+            lo_f, hi_f = q1 - 1.5 * iqr, q3 + 1.5 * iqr
+            out_idx = df_h.index[mask_pool & ((df_h["_vu_homog"] < lo_f) | (df_h["_vu_homog"] > hi_f))].tolist()
+            # Só remove se sobrarem pelo menos 3 válidos
+            if len(vals_pool) - len(out_idx) >= 3:
+                for oid in out_idx:
+                    df_h.at[oid, "Status"] = "Outlier"
+
+    df_ativos = df_h[df_h["Status"] == "OK"]
+    if len(df_ativos) == 0:
+        df_ativos = df_h[df_h["Status"] != "Outlier"]
+    if len(df_ativos) == 0:
+        df_ativos = df_h
+
+    vus = df_ativos["_vu_homog"].values.astype(float)
+    ws = df_ativos["_peso"].values.astype(float)
+
+    vu_bruto_med = float(np.median(df_h["_vu_bruto"].values.astype(float)))
+    vu_med_p = _quantil_ponderado(vus, ws, 0.50)
+    vu_q25 = _quantil_ponderado(vus, ws, 0.25)
+    vu_q75 = _quantil_ponderado(vus, ws, 0.75)
+    vu_media_p = float(np.average(vus, weights=ws)) if np.sum(ws) > 0 else float(np.mean(vus))
+    if len(vus) >= 2 and np.sum(ws) > 0:
+        var_p = float(np.average((vus - vu_media_p) ** 2, weights=ws))
+        cv_pct = (math.sqrt(max(0.0, var_p)) / vu_media_p) * 100.0 if vu_media_p > 0 else 0.0
+    else:
+        cv_pct = 0.0
+
+    # Aderência comercial: Q25–Q75 ponderado (garante faixa mínima razoável de ±5% se n muito pequeno)
+    ad_lo = min(vu_q25, vu_med_p * 0.95)
+    ad_hi = max(vu_q75, vu_med_p * 1.05)
+
+    v_tot_med = round(vu_med_p * area_av, 2)
+    arb_lo = round(v_tot_med * 0.85, 2)
+    arb_hi = round(v_tot_med * 1.15, 2)
+    ader_lo = round(max(ad_lo * area_av, arb_lo), 2)
+    ader_hi = round(min(ad_hi * area_av, arb_hi), 2)
+
+    cols_vis = [c for c in df_h.columns if not c.startswith("_")]
+    n_mb = int(df_ativos["_mesmo_bairro_b"].sum())
+    df_out = df_h[cols_vis].sort_values(["Status", "Peso"], ascending=[True, False]).reset_index(drop=True)
+
+    return {
+        "n_brutos": int(len(df_h)),
+        "n_ativos": int(len(df_ativos)),
+        "n_mesmo_bairro": n_mb,
+        "n_outliers": int((df_h["Status"] == "Outlier").sum()),
+        "n_baixa_comp": int((df_h["Status"] == "Baixa Comp.").sum()),
+        "vu_bruto_mediana": round(vu_bruto_med, 2),
+        "vu_min": round(vu_med_p * 0.85, 2),
+        "vu_q25": round(ad_lo, 2),
+        "vu_medio": round(vu_med_p, 2),
+        "vu_media_pond": round(vu_media_p, 2),
+        "vu_q75": round(ad_hi, 2),
+        "vu_max": round(vu_med_p * 1.15, 2),
+        "valor_total_min": arb_lo,
+        "valor_total_aderencia_min": ader_lo,
+        "valor_total_medio": v_tot_med,
+        "valor_total_aderencia_max": ader_hi,
+        "valor_total_max": arb_hi,
+        "cv_pct": round(cv_pct, 1),
+        "assemelhados_df": df_out,
+        "liquidez_info": liq_info,
+    }
+
+
+def _classificar_confianca_farol(usou_web, n_fontes, n_ativos, n_mesmo_bairro, cv_pct):
+    """Classifica o grau de confiabilidade real do Farol de Mercado de forma transparente e sem maquiagem."""
+    if not usou_web:
+        return "🔴 Sem Busca Web", "Google Search indisponível na chave API — valor NÃO foi verificado em anúncios reais."
+    if n_ativos == 0:
+        return "🔴 Sem Amostras", "Nenhum anúncio válido com área e preço pôde ser validado na busca web."
+    if n_fontes == 0:
+        return "🟡 Parcial (s/ links)", "A API não devolveu links de grounding para auditoria direta — revise a tabela de anúncios."
+    if n_ativos >= 6 and n_mesmo_bairro >= 2 and cv_pct <= 18.0:
+        return "🟢 Alta", f"{n_ativos} comparáveis válidos ({n_mesmo_bairro} no mesmo bairro), baixa dispersão (CV={cv_pct:.1f}%) e {n_fontes} fonte(s) web."
+    if n_ativos >= 4 and cv_pct <= 28.0:
+        return "🟡 Média", f"{n_ativos} comparáveis válidos ({n_mesmo_bairro} no mesmo bairro), dispersão moderada (CV={cv_pct:.1f}%) e {n_fontes} fonte(s) web."
+    motivos = []
+    if n_ativos < 4:
+        motivos.append(f"poucos anúncios ({n_ativos})")
+    if cv_pct > 28.0:
+        motivos.append(f"alta dispersão (CV={cv_pct:.1f}%)")
+    if n_mesmo_bairro == 0:
+        motivos.append("nenhum anúncio direto no mesmo bairro")
+    return "🔴 Baixa", "Limitação: " + ", ".join(motivos) + "."
+
+
+def recalcular_homogeneizacao_farol(res_mkt, meta, fator_oferta_pct=8.0, usar_elasticidade_area=True, expoente_area=0.12):
+    """
+    Recalcula instantaneamente em Python (zero chamada à API) a homogeneização e estatísticas
+    do Farol de Mercado quando o avaliador altera o Fator de Oferta (%) ou Elasticidade de Área.
+    """
+    if not isinstance(res_mkt, dict):
+        return res_mkt
+    comps = res_mkt.get("comparaveis_brutos") or []
+    hom = _homogeneizar_comparaveis_farol(
+        comps,
+        meta=meta,
+        fator_oferta_pct=fator_oferta_pct,
+        usar_elasticidade_area=usar_elasticidade_area,
+        expoente_area=expoente_area,
+    )
+    novo = dict(res_mkt)
+    novo.update(hom)
+    novo["fator_oferta_pct"] = float(fator_oferta_pct)
+    novo["usar_elasticidade_area"] = bool(usar_elasticidade_area)
+    novo["expoente_area"] = float(expoente_area)
+    usou_web = bool(novo.get("usou_web", False))
+    n_fontes = len(novo.get("fontes") or [])
+    conf_lbl, conf_det = _classificar_confianca_farol(
+        usou_web=usou_web,
+        n_fontes=n_fontes,
+        n_ativos=hom["n_ativos"],
+        n_mesmo_bairro=hom["n_mesmo_bairro"],
+        cv_pct=hom["cv_pct"],
+    )
+    novo["confianca_label"] = conf_lbl
+    novo["confianca_detalhe"] = conf_det
+    # Mantém compatibilidade com campos antigos (assemelhados)
+    novo["assemelhados"] = hom["assemelhados_df"].to_dict(orient="records") if len(hom["assemelhados_df"]) > 0 else []
+    novo["sucesso"] = bool(usou_web and hom["vu_medio"] > 0 and hom["n_ativos"] >= 1)
+    return novo
+
+
 def analisar_aderencia_mercado_web(
     api_key,
     meta,
@@ -4326,27 +5050,21 @@ def analisar_aderencia_mercado_web(
     av_valores=None,
 ):
     """
-    Pesquisa anúncios semelhantes na região via Gemini + Google Search para gerar
-    uma justificativa técnica fundamentada comparando o Valor de Compra & Venda com o Valor do Cálculo.
+    Pesquisa anúncios semelhantes na região via Gemini + Google Search usando o dossiê completo
+    de campo (`meta`) para gerar justificativa técnica fundamentada comparando Compra & Venda vs. Cálculo.
     """
-    from google.genai import types
-
     area = float(meta.get("area_principal") or 100.0)
     vu_cv = (valor_compra_venda / area) if area > 0 else 0.0
     dif_rs = valor_compra_venda - valor_calculo
     dif_pct = ((valor_compra_venda - valor_calculo) / valor_calculo) * 100.0 if valor_calculo > 0 else 0.0
-    local = " — ".join([x for x in [meta.get("bairro"), meta.get("cidade")] if str(x or "").strip()])
+    ficha_completa, liq_info = _montar_ficha_tecnica_farol(meta, setor_tabela_df=st.session_state.get("tabela_setor_urbano_df"))
 
     prompt_ad = f"""
 Você é um Engenheiro de Avaliações Sênior (ABNT NBR 14.653-2 e normativos CAIXA).
 Precisamos de uma **Justificativa Técnica Fundamentada com Pesquisa de Mercado na Web** para explicar a aderência (ou divergência) entre o **Valor de Compra & Venda** e o **Valor Calculado pelo Modelo Estatístico**.
 
-DADOS DO IMÓVEL AVALIANDO:
-- Endereço: {meta.get('endereco') or 'Não informado'}
-- Bairro / Cidade: {local or 'Não informado'}
-- Tipologia: {meta.get('tipologia') or 'Casa'}
-- Área Principal: {area:.2f} m²
-- Variáveis do Avaliando: {json.dumps(av_valores or {}, ensure_ascii=False)}
+DOSSIÊ COMPLETO COLETADO EM CAMPO (use TODOS os atributos, especialmente elevador, vagas, idade, padrão, conservação e metragem atípica!):
+{ficha_completa}
 
 COMPARATIVO DE VALORES:
 - Valor Total Compra & Venda: {fmt_moeda_ptbr(valor_compra_venda)} ({fmt_moeda_ptbr(vu_cv)}/m²)
@@ -4356,48 +5074,27 @@ COMPARATIVO DE VALORES:
 - Valor Proposto a Financiar: {fmt_moeda_ptbr(valor_financiado) if valor_financiado > 0 else 'Não informado'}
 
 TAREFA OBRIGATÓRIA:
-1. Use a busca na internet (Google Search) para localizar anúncios atuais de imóveis semelhantes (mesma tipologia, bairro/região e faixa de área) em imobiliárias locais e portais (ZAP, VivaReal, OLX, Imovelweb, Chaves na Mão).
-2. Apresente uma **tabela Markdown** com os imóveis comparáveis encontrados (Bairro/Rua, Área m², Valor Total, R$/m², Fonte/Imobiliária).
-3. Elabore uma **Justificativa Técnica Fundamentada (pronta para constar no laudo ou parecer)** analisando:
-   - O valor de Compra & Venda ({fmt_moeda_ptbr(valor_compra_venda)}) está compatível, acima ou abaixo dos anúncios semelhantes da região?
-   - O valor do cálculo ({fmt_moeda_ptbr(valor_calculo)}) reflete adequadamente o mercado ou há fatores (ex.: área construída, terreno, padrão, conservação, benfeitorias não captadas ou fator oferta ~5%–10%) que explicam a diferença de {dif_pct:+.1f}%?
-   - Recomendação objetiva para o avaliador (manter o valor do modelo, usar o campo de arbítrio, ou revisar variáveis/amostras).
+1. Use Google Search para localizar anúncios atuais (2026) comparáveis em imobiliárias locais e portais (ZAP, VivaReal, OLX, Imovelweb, Chaves na Mão), diferenciando explicitamente prédios com elevador e ≥ 2 vagas de prédios baixos sem elevador / 1 vaga.
+2. Apresente uma **tabela Markdown** com os imóveis comparáveis encontrados (Bairro/Ref., Área m², Quartos/Vagas, Elevador, Valor Total, R$/m², Fonte/Imobiliária).
+3. Elabore uma **Justificativa Técnica Fundamentada** considerando a liquidez inferida ({liq_info['liquidez_label']}), efeito escala da área, fator de oferta (~5%–10%), e recomendação objetiva ao avaliador.
 """
-
     resp, _mod_ad, usou_web, aviso = _chamar_gemini_inteligente(
         api_key=api_key,
         contents=prompt_ad,
         tipo_tarefa="profundo",
         usar_web=True,
-        temperature=0.2,
+        temperature=0.15,
     )
-
     texto = getattr(resp, "text", "") or ""
-    fontes = []
-    try:
-        cand = resp.candidates[0]
-        gm = getattr(cand, "grounding_metadata", None)
-        chunks = getattr(gm, "grounding_chunks", None) or []
-        vistos = set()
-        for ch in chunks:
-            web = getattr(ch, "web", None)
-            if web:
-                uri = getattr(web, "uri", "")
-                title = getattr(web, "title", "") or uri
-                if uri and uri not in vistos:
-                    vistos.add(uri)
-                    fontes.append({"titulo": title, "url": uri})
-    except Exception:
-        pass
-
-    return {"texto_md": texto, "fontes": fontes, "usou_web": usou_web, "aviso": aviso}
+    fontes, queries = _extrair_metadados_grounding(resp)
+    return {"texto_md": texto, "fontes": fontes, "queries": queries, "usou_web": usou_web, "aviso": aviso}
 
 
 def estimar_referencia_local_amostra(df_base, meta, av_valores, col_y):
     """
-    Calcula imediatamente uma estimativa de referência a partir dos imóveis mais assemelhados
-    da própria base ativa (mesmo bairro/padrão/faixa de área ±35%), servindo tanto como
-    trava de sanidade contra explosões matemáticas (ex.: 1/y) quanto como referência instantânea.
+    Calcula uma referência SECUNDÁRIA a partir da própria planilha ativa do usuário.
+    ATENÇÃO: nunca deve substituir nem mascarar o Farol Independente de Mercado Web,
+    para não perpetuar eventuais erros/vieses da amostra.
     """
     if df_base is None or len(df_base) == 0 or not col_y or col_y not in df_base.columns:
         return None
@@ -4412,8 +5109,7 @@ def estimar_referencia_local_amostra(df_base, meta, av_valores, col_y):
     bai_av = _norm_cmp_texto(meta.get("bairro") or "")
     av_vals = av_valores or {}
 
-    # Extrai padrão do avaliando se disponível
-    pad_av = None
+    pad_av = _parse_float_seguro(meta.get("padrao_acabamento"))
     for k, v in av_vals.items():
         if "PADR" in str(k).upper() and v is not None:
             pad_av = float(v)
@@ -4426,7 +5122,6 @@ def estimar_referencia_local_amostra(df_base, meta, av_valores, col_y):
     col_pad = next((c for c in df.columns if "PADR" in c.upper()), None)
     col_bai = next((c for c in df.columns if c.upper() == "BAIRRO"), None)
 
-    # Calcula distância de similaridade por linha
     dist = pd.Series(0.0, index=df.index)
     if col_pad and pad_av is not None:
         s_pad = _normalizar_num_ptbr(df[col_pad])
@@ -4447,7 +5142,7 @@ def estimar_referencia_local_amostra(df_base, meta, av_valores, col_y):
     vu_max = float(np.percentile(vu_vals, 80))
 
     return {
-        "fonte": f"Base Local ({len(df_top)} imóveis mais assemelhados)",
+        "fonte": f"Base Local ({len(df_top)} imóveis da sua planilha)",
         "n_comp": int(len(df_top)),
         "vu_min": round(vu_min, 2),
         "vu_medio": round(vu_med, 2),
@@ -4458,39 +5153,58 @@ def estimar_referencia_local_amostra(df_base, meta, av_valores, col_y):
     }
 
 
-def estimar_valor_mercado_regional_web(api_key, meta, av_valores=None):
+def estimar_valor_mercado_regional_web(
+    api_key,
+    meta,
+    av_valores=None,
+    fator_oferta_pct=8.0,
+    usar_elasticidade_area=True,
+    expoente_area=0.12,
+    modo_profundo=True,
+    setor_tabela_df=None,
+):
     """
-    Consulta anúncios reais de imóveis assemelhados na região via Gemini + Google Search
-    para gerar uma Estimativa Independente de Mercado Regional (R$/m² e Valor Total)
-    e compará-la ao valor do cálculo estatístico.
+    FAROL DE MERCADO INDEPENDENTE (v2.4 — Máxima Capacidade Analítica):
+      1. Envia o DOSSIÊ COMPLETO coletado pelo engenheiro de campo (`meta`) — NUNCA `av_valores` vazio,
+         NUNCA a planilha/amostra do usuário e NUNCA o valor de Compra & Venda (zero viés!).
+      2. Executa varredura Google Search em 3 estratos (mesmo bairro direto, mesmo bairro outras metragens,
+         bairros vizinhos equivalentes) com 2ª passagem automática de refinamento se necessário.
+      3. Recalcula TODOS os R$/m², fatores de homogeneização NBR (Oferta, Localização, Escala/Área,
+         Elevador, Vagas, Padrão, Conservação/Idade, Lazer/Equipamentos), outliers IQR, pesos,
+         mediana ponderada e faixas (±15% e Q25–Q75) em PYTHON puro — nunca aceitando chute da IA!
+      4. Bloqueia falsos rótulos: se `usou_web=False`, marca claramente como sem verificação web.
     """
     area = float(meta.get("area_principal") or 100.0)
     cidade = str(meta.get("cidade") or "").strip()
     bairro = str(meta.get("bairro") or "").strip()
-    tipologia = str(meta.get("tipologia") or "Casa").strip()
-    local = " — ".join([x for x in [bairro, cidade] if x]) or "região informada"
+    regiao = str(meta.get("regiao") or "").strip()
+    tipologia = _canon_tipologia(meta.get("tipologia") or "Casa")
+    local = " — ".join([x for x in [bairro, regiao, cidade] if x]) or "região informada"
+    elev_av = int(meta.get("elevador") or 0)
+    vagas_av = int(meta.get("vagas_total") or 0)
 
-    # Monta resumo legível das características do imóvel avaliando
-    caracs = []
-    for k, v in (av_valores or {}).items():
-        if k != "AREA_PRINCIPAL" and v is not None:
-            caracs.append(_explicar_indice_variavel(k, float(v)))
-    caracs_str = ", ".join(caracs) if caracs else "padrão normal"
+    ficha_completa, liq_info = _montar_ficha_tecnica_farol(meta, setor_tabela_df=setor_tabela_df)
 
-    prompt_mkt = f"""
-Você é um Perito Avaliador de Imóveis (ABNT NBR 14.653-2 / CAIXA).
-Faça uma **CONSULTA INDEPENDENTE DE MERCADO NA INTERNET (Google Search)** buscando imóveis reais à venda ASSEMELHADOS ao avaliando abaixo na mesma região/bairro (e bairros vizinhos equivalentes se necessário), em imobiliárias locais e portais (ZAP, VivaReal, OLX, Imovelweb, Chaves na Mão).
+    prompt_pass1 = f"""
+Você é um Engenheiro de Avaliações Perito (ABNT NBR 14.653-2 / CAIXA / IBAPE), encarregado de construir o **FAROL INDEPENDENTE DE MERCADO** que orientará o cálculo avaliativo.
+Esta pesquisa é **100% cega e independente** de qualquer planilha ou proposta de compra e venda.
 
-IMÓVEL AVALIANDO:
-- Tipologia: {tipologia}
-- Endereço / Bairro / Cidade: {meta.get('endereco') or ''} — {local}
-- Área Principal: {area:.2f} m²
-- Características: {caracs_str}
+DOSSIÊ COMPLETO DO IMÓVEL AVALIANDO (coletado em campo pelo engenheiro — respeite CADA detalhe!):
+{ficha_completa}
 
-REGRAS ESTRITAS:
-1. Busque de 5 a 10 anúncios reais assemelhados (mesma tipologia, faixa de área próxima a {area:.0f} m² e padrão compatível).
-2. Aplique mentalmente um fator de elasticidade de oferta prudente (~5% a 10% sobre anúncios de oferta) para estimar o **valor provável de mercado** (R$/m² e Valor Total para {area:.2f} m²).
-3. Retorne SOMENTE um bloco JSON válido delimitado por ```json e ``` no formato exato:
+ESTRATÉGIA OBRIGATÓRIA DE PESQUISA NA INTERNET (Google Search — anúncios reais atuais de 2026):
+Busque entre **8 e 14 anúncios REAIS à venda** em portais (ZAP Imóveis, VivaReal, OLX, Imovelweb, Chaves na Mão) e **imobiliárias locais de {cidade}**, cobrindo **3 estratos distintos**:
+- **ESTRATO A (Prioridade Máxima):** {tipologia} no **próprio bairro ({bairro})** com perfil mais próximo possível (ex.: {"prédios baixos sem elevador / 1 vaga / padrão normal / conservação usado" if tipologia == "Apto" and elev_av == 0 else f"padrão/conservação/vagas compatíveis"}).
+- **ESTRATO B (Âncora real do bairro):** {tipologia} no **próprio bairro ({bairro})** com outras metragens (ex.: 2 ou 3 quartos menores ou maiores) para ancorar o **verdadeiro R$/m² praticado dentro de {bairro}**.
+- **ESTRATO C (Bairros vizinhos comparáveis):** somente para complementar, indicando explicitamente em `nivel_equivalencia_bairro` se o bairro vizinho é `"equivalente"`, `"inferior"`, `"pouco_superior"` ou `"superior"` em relação a **{bairro}**.
+
+REGRAS ESTRITAS DE INTEGRIDADE (ANTI-DISTORÇÃO):
+1. **NUNCA** misture apartamentos grandes de alto padrão/elevador/2–3 vagas/lazer clube em bairros nobres como se fossem iguais a um apartamento usado sem elevador com 1 vaga! Se encontrar um anúncio com elevador ou 2+ vagas, **preencha exatamente** `tem_elevador: true`, `vagas: 2`, `padrao_1_7`, `lazer_1_3` e `nivel_equivalencia_bairro` para que o motor estatístico em Python faça a homogeneização exata!
+2. **NÃO invente atributos nem anúncios:** se um anúncio não informar `elevador`, `idade_anos`, `condominio` ou `conservacao_1_6`, devolva `null`. Só inclua anúncios realmente encontrados com **área (m²)** e **preço (R$)** informados.
+3. Inclua o nome da **imobiliária/portal** e o **URL** real quando disponível.
+4. No campo `resumo_tecnico`, explique a dinâmica de mercado de **{bairro}**, o efeito da **metragem ({area:.2f} m²)** e dos fatores de **liquidez** ({liq_info['liquidez_label']}: {', '.join(liq_info['negativos'][:3]) if liq_info['negativos'] else 'sem restrições graves'}).
+
+Retorne SOMENTE um bloco JSON válido delimitado por ```json e ```:
 ```json
 {{
   "vu_mercado_min": 0.0,
@@ -4499,96 +5213,303 @@ REGRAS ESTRITAS:
   "valor_total_mercado_min": 0.0,
   "valor_total_mercado_medio": 0.0,
   "valor_total_mercado_max": 0.0,
-  "resumo_tecnico": "Resumo objetivo (2 a 4 linhas) explicando a faixa de R$/m² encontrada nos anúncios assemelhados da região.",
-  "assemelhados": [
+  "liquidez_inferida": "Alta | Média a Alta | Média | Baixa a Média | Baixa",
+  "analise_liquidez": "Justificativa objetiva da liquidez considerando metragem, elevador, vagas, idade e perfil de demanda do bairro.",
+  "resumo_tecnico": "Análise técnica (4 a 6 linhas) da dinâmica de R$/m² em {bairro}/{cidade}, comparando Estrato A, B e C.",
+  "comparaveis": [
     {{
-      "Bairro / Referência": "",
-      "Tipologia": "{tipologia}",
-      "Área (m²)": 0.0,
-      "Valor Anúncio (R$)": 0.0,
-      "R$/m²": 0.0,
-      "Fonte / Imobiliária": ""
+      "endereco_ref": "Rua / Edifício ou referência",
+      "bairro": "{bairro}",
+      "mesmo_bairro": true,
+      "nivel_equivalencia_bairro": "mesmo_bairro | equivalente | inferior | pouco_superior | superior",
+      "tipologia": "{tipologia}",
+      "area_m2": 0.0,
+      "area_terreno_m2": null,
+      "valor_anuncio": 0.0,
+      "quartos": 3,
+      "suites": 1,
+      "banheiros": 2,
+      "vagas": 1,
+      "tem_elevador": false,
+      "pavimentos": 2,
+      "padrao_1_7": 4,
+      "conservacao_1_6": 5,
+      "idade_anos": 8,
+      "lazer_1_3": 2,
+      "varanda_0_2": 1,
+      "tem_seguranca": true,
+      "churrasqueira": false,
+      "condominio": null,
+      "fonte_imobiliaria": "Nome do portal ou imobiliária",
+      "url": "https://...",
+      "data_ou_status": "Oferta 2026",
+      "observacao_comparabilidade": "Resumo curto da semelhança/diferença vs. avaliando"
     }}
   ]
 }}
 ```
 """
-    resp, mod_usado, usou_web, aviso = _chamar_gemini_inteligente(
+
+    resp1, mod_usado, usou_web1, aviso1 = _chamar_gemini_inteligente(
         api_key=api_key,
-        contents=prompt_mkt,
+        contents=prompt_pass1,
         tipo_tarefa="profundo",
         usar_web=True,
-        temperature=0.15,
+        temperature=0.10,
     )
-    txt = getattr(resp, "text", "") or ""
-    dados = _extrair_json_bloco(txt)
+    txt1 = getattr(resp1, "text", "") or ""
+    dados1 = _extrair_json_bloco(txt1)
+    fontes1, queries1 = _extrair_metadados_grounding(resp1)
 
-    fontes = []
-    try:
-        cand = resp.candidates[0]
-        gm = getattr(cand, "grounding_metadata", None)
-        chunks = getattr(gm, "grounding_chunks", None) or []
-        vistos = set()
-        for ch in chunks:
-            web = getattr(ch, "web", None)
-            if web:
-                uri = getattr(web, "uri", "")
-                title = getattr(web, "title", "") or uri
-                if uri and uri not in vistos:
-                    vistos.add(uri)
-                    fontes.append({"titulo": title, "url": uri})
-    except Exception:
-        pass
+    comps_raw = list(dados1.get("comparaveis") or dados1.get("assemelhados") or [])
+    fontes_all = list(fontes1)
+    queries_all = list(queries1)
+    avisos_all = [aviso1] if aviso1 else []
+    passagens = 1
 
-    assem = dados.get("assemelhados") or []
-    vu_med = _parse_float_seguro(dados.get("vu_mercado_medio")) or 0.0
-    vu_min = _parse_float_seguro(dados.get("vu_mercado_min")) or 0.0
-    vu_max = _parse_float_seguro(dados.get("vu_mercado_max")) or 0.0
+    # Avaliação preliminar para decidir se precisamos da 2ª passagem focalizada!
+    hom_p1 = _homogeneizar_comparaveis_farol(
+        comps_raw, meta=meta, fator_oferta_pct=fator_oferta_pct,
+        usar_elasticidade_area=usar_elasticidade_area, expoente_area=expoente_area,
+    )
+    precisa_pass2 = (
+        modo_profundo
+        and usou_web1
+        and (
+            hom_p1["n_ativos"] < 6
+            or hom_p1["n_mesmo_bairro"] < 2
+            or (tipologia == "Apto" and elev_av == 0 and all(str(r.get("Elevador")) == "Sim" for r in hom_p1["assemelhados_df"].to_dict(orient="records")))
+        )
+    )
+    if precisa_pass2:
+        passagens = 2
+        foco_extra = ""
+        if tipologia == "Apto" and elev_av == 0:
+            foco_extra = "Dê FOCO TOTAL em apartamentos em **prédios baixos SEM elevador (2 a 4 andares), usados, 1 vaga de garagem** (mesmo que com área menor, entre 55 e 120 m²)."
+        elif vagas_av <= 1:
+            foco_extra = f"Priorize imóveis **com apenas {vagas_av} vaga(s)** ou perfil econômico/normal mais próximo."
+        if hom_p1["n_mesmo_bairro"] < 2:
+            foco_extra += f" Reforce a busca especificamente em **\"{bairro}\" \"{cidade}\"** (imobiliárias locais, OLX, Chaves na Mão, VivaReal)."
 
-    # Se o JSON veio com assemelhados mas sem vu_medio, calcula a mediana diretamente
-    if vu_med <= 0 and assem:
-        vus_a = []
-        for it in assem:
-            v_u = _parse_float_seguro(it.get("R$/m²"))
-            if v_u and v_u > 0:
-                vus_a.append(v_u)
-            else:
-                vt_i = _parse_float_seguro(it.get("Valor Anúncio (R$)"))
-                ar_i = _parse_float_seguro(it.get("Área (m²)"))
-                if vt_i and ar_i and ar_i > 0:
-                    vus_a.append(vt_i / ar_i)
-        if vus_a:
-            vu_med = round(float(np.median(vus_a)) * 0.95, 2)  # Fator oferta 5%
-            vu_min = round(float(np.min(vus_a)) * 0.92, 2)
-            vu_max = round(float(np.max(vus_a)) * 0.98, 2)
+        prompt_pass2 = f"""
+Você está realizando uma **2ª VARREDURA DE REFINAMENTO** para completar o Farol Independente de Mercado em **{local}** ({tipologia}, ~{area:.0f} m²).
+Na 1ª busca encontramos {hom_p1['n_ativos']} comparável(is) válido(s) ({hom_p1['n_mesmo_bairro']} no próprio bairro **{bairro}**).
 
-    v_tot_med = _parse_float_seguro(dados.get("valor_total_mercado_medio")) or (round(vu_med * area, 2) if vu_med > 0 else 0.0)
-    v_tot_min = _parse_float_seguro(dados.get("valor_total_mercado_min")) or (round(vu_min * area, 2) if vu_min > 0 else 0.0)
-    v_tot_max = _parse_float_seguro(dados.get("valor_total_mercado_max")) or (round(vu_max * area, 2) if vu_max > 0 else 0.0)
+{foco_extra}
 
-    # Garante coerência se valor_total_mercado_medio divergir grosseiramente de vu_med * area
-    if vu_med > 0 and area > 0 and (v_tot_med <= 0 or abs(v_tot_med - vu_med * area) / (vu_med * area) > 0.25):
-        v_tot_med = round(vu_med * area, 2)
-        if vu_min > 0:
-            v_tot_min = round(vu_min * area, 2)
-        if vu_max > 0:
-            v_tot_max = round(vu_max * area, 2)
+Busque **mais 5 a 8 anúncios REAIS e DIFERENTES** dos já listados, sem repetir os mesmos valores/áreas.
+Retorne SOMENTE um bloco JSON válido delimitado por ```json e ```:
+```json
+{{
+  "comparaveis": [
+    {{
+      "endereco_ref": "",
+      "bairro": "{bairro}",
+      "mesmo_bairro": true,
+      "nivel_equivalencia_bairro": "mesmo_bairro | equivalente | inferior | pouco_superior | superior",
+      "tipologia": "{tipologia}",
+      "area_m2": 0.0,
+      "area_terreno_m2": null,
+      "valor_anuncio": 0.0,
+      "quartos": null,
+      "suites": null,
+      "banheiros": null,
+      "vagas": null,
+      "tem_elevador": null,
+      "pavimentos": null,
+      "padrao_1_7": null,
+      "conservacao_1_6": null,
+      "idade_anos": null,
+      "lazer_1_3": null,
+      "varanda_0_2": null,
+      "tem_seguranca": null,
+      "churrasqueira": null,
+      "condominio": null,
+      "fonte_imobiliaria": "",
+      "url": "",
+      "data_ou_status": "Oferta 2026",
+      "observacao_comparabilidade": ""
+    }}
+  ]
+}}
+```
+"""
+        try:
+            resp2, _, usou_web2, aviso2 = _chamar_gemini_inteligente(
+                api_key=api_key,
+                contents=prompt_pass2,
+                tipo_tarefa="profundo",
+                usar_web=True,
+                temperature=0.10,
+            )
+            dados2 = _extrair_json_bloco(getattr(resp2, "text", "") or "")
+            f2, q2 = _extrair_metadados_grounding(resp2)
+            comps_raw.extend(list(dados2.get("comparaveis") or dados2.get("assemelhados") or []))
+            urls_vistos = {f["url"] for f in fontes_all}
+            for fx in f2:
+                if fx["url"] not in urls_vistos:
+                    urls_vistos.add(fx["url"])
+                    fontes_all.append(fx)
+            for qx in q2:
+                if qx not in queries_all:
+                    queries_all.append(qx)
+            if aviso2:
+                avisos_all.append(aviso2)
+        except Exception as exc_p2:
+            avisos_all.append(f"2ª varredura de refinamento ignorada ({exc_p2}).")
 
-    return {
-        "sucesso": vu_med > 0,
-        "vu_min": round(vu_min, 2),
-        "vu_medio": round(vu_med, 2),
-        "vu_max": round(vu_max, 2),
-        "valor_total_min": round(v_tot_min, 2),
-        "valor_total_medio": round(v_tot_med, 2),
-        "valor_total_max": round(v_tot_max, 2),
-        "resumo_tecnico": str(dados.get("resumo_tecnico") or "").strip(),
-        "assemelhados": assem,
-        "fontes": fontes,
-        "usou_web": usou_web,
+    # Homogeneização 100% determinística em Python!
+    vu_ia_bruto = _parse_float_seguro(dados1.get("vu_mercado_medio")) or 0.0
+    vt_ia_bruto = _parse_float_seguro(dados1.get("valor_total_mercado_medio")) or 0.0
+    res_base = {
+        "sucesso": False,
+        "comparaveis_brutos": comps_raw,
+        "fontes": fontes_all,
+        "queries": queries_all,
+        "usou_web": bool(usou_web1),
         "modelo": mod_usado,
-        "aviso": aviso,
+        "passagens": passagens,
+        "aviso": " | ".join(avisos_all),
+        "resumo_tecnico": str(dados1.get("resumo_tecnico") or "").strip(),
+        "liquidez_ia": str(dados1.get("liquidez_inferida") or liq_info["liquidez_label"]).strip(),
+        "analise_liquidez_ia": str(dados1.get("analise_liquidez") or "").strip(),
+        "vu_ia_bruto": round(vu_ia_bruto, 2),
+        "valor_total_ia_bruto": round(vt_ia_bruto, 2),
+        "ficha_enviada": ficha_completa,
+        "chave_cache": _chave_cache_mercado_regional(meta),
     }
+    return recalcular_homogeneizacao_farol(
+        res_base,
+        meta=meta,
+        fator_oferta_pct=fator_oferta_pct,
+        usar_elasticidade_area=usar_elasticidade_area,
+        expoente_area=expoente_area,
+    )
+
+
+def _renderizar_painel_farol_mercado(mkt_res, meta, api_key, key_prefix="e4", ref_local=None):
+    """
+    Painel auditável unificado do Farol Independente de Mercado (usado na Etapa 4 e Etapa 5):
+    - Mostra explicitamente se houve pesquisa Google Search REAL (nunca mascara fallback!).
+    - Exibe KPIs, Liquidez, Fatores de Homogeneização, recalibração instantânea (Oferta / Escala),
+      tabela completa de anúncios, dossiê enviado e links verificados.
+    """
+    if not mkt_res:
+        return
+
+    usou_web = bool(mkt_res.get("usou_web", False))
+    conf_lbl = mkt_res.get("confianca_label") or ("🟢 Alta" if usou_web else "🔴 Sem Busca Web")
+    conf_det = mkt_res.get("confianca_detalhe") or ""
+    liq_info = mkt_res.get("liquidez_info") or _avaliar_fatores_liquidez_imovel(meta)
+    df_ass = mkt_res.get("assemelhados_df")
+    if df_ass is None and mkt_res.get("assemelhados"):
+        df_ass = pd.DataFrame(mkt_res["assemelhados"])
+
+    if not usou_web:
+        st.error(
+            f"🚨 **SEM PESQUISA WEB REAL:** o Google Search não respondeu nesta chave API. "
+            f"{mkt_res.get('aviso') or ''}  \nNão utilize esta estimativa como Farol definitivo sem validar anúncios reais."
+        )
+    elif int(mkt_res.get("n_ativos") or 0) == 0:
+        st.warning("⚠️ A pesquisa web executou, mas nenhum anúncio com **área + preço válidos** passou no filtro de sanidade.")
+    else:
+        badge_cor = st.success if "Alta" in conf_lbl else (st.warning if "Média" in conf_lbl or "Parcial" in conf_lbl else st.error)
+        badge_cor(
+            f"**🧭 Farol Independente de Mercado (Web — {mkt_res.get('passagens', 1)} varredura(s) · `{mkt_res.get('modelo', '')}`) — "
+            f"Confiança: {conf_lbl}**  \n{conf_det}"
+        )
+
+    v_med = float(mkt_res.get("valor_total_medio") or 0.0)
+    vu_med = float(mkt_res.get("vu_medio") or 0.0)
+    if v_med > 0:
+        k1, k2, k3, k4 = st.columns(4)
+        k1.metric("🧭 Farol Homogeneizado", fmt_moeda_ptbr(v_med), f"{fmt_moeda_ptbr(vu_med)}/m²")
+        k2.metric(
+            "📏 Intervalo Admissível (±15%)",
+            f"{fmt_moeda_ptbr(mkt_res.get('valor_total_min', v_med*0.85))}",
+            f"até {fmt_moeda_ptbr(mkt_res.get('valor_total_max', v_med*1.15))}",
+        )
+        k3.metric(
+            "🎯 Aderência Comercial (Q25–Q75)",
+            f"{fmt_moeda_ptbr(mkt_res.get('valor_total_aderencia_min', v_med*0.93))}",
+            f"até {fmt_moeda_ptbr(mkt_res.get('valor_total_aderencia_max', v_med*1.07))}",
+        )
+        k4.metric(
+            "💧 Liquidez Inferida",
+            mkt_res.get("liquidez_ia") or liq_info["liquidez_label"],
+            f"n={mkt_res.get('n_ativos', 0)} · {mkt_res.get('n_mesmo_bairro', 0)} m. bairro · CV {mkt_res.get('cv_pct', 0):.1f}%",
+        )
+
+    # Recalibração instantânea em Python (sem gastar API!)
+    with st.expander("🔍 Auditar Farol de Mercado (Anúncios, Fatores, Liquidez, Dossiê e Fontes Web)", expanded=False):
+        if mkt_res.get("comparaveis_brutos"):
+            rc1, rc2, rc3, rc4 = st.columns([1.3, 1.3, 1.1, 0.9])
+            cur_of = float(mkt_res.get("fator_oferta_pct", 8.0))
+            cur_el = bool(mkt_res.get("usar_elasticidade_area", True))
+            cur_exp = float(mkt_res.get("expoente_area", 0.12))
+            novo_of = rc1.slider("Fator de Oferta (%)", min_value=0, max_value=15, value=int(round(cur_of)), step=1, key=f"{key_prefix}_farol_of_pct", help="Desconto de negociação aplicado em Python sobre anúncios de oferta (transações ficam em 0%).")
+            novo_el = rc2.checkbox("Elasticidade de Área (efeito escala)", value=cur_el, key=f"{key_prefix}_farol_elast", help="Ajusta R$/m² quando o comparável tem área menor/maior que o avaliando (aptos maiores têm R$/m² menor).")
+            novo_exp = rc3.selectbox("Expoente escala", options=[0.08, 0.12, 0.15, 0.20], index=[0.08, 0.12, 0.15, 0.20].index(cur_exp) if cur_exp in (0.08, 0.12, 0.15, 0.20) else 1, disabled=(not novo_el), key=f"{key_prefix}_farol_exp")
+            if rc4.button("🔄 Recalcular", use_container_width=True, key=f"{key_prefix}_farol_recalc"):
+                st.session_state["mercado_regional_res"] = recalcular_homogeneizacao_farol(
+                    mkt_res, meta=meta, fator_oferta_pct=novo_of, usar_elasticidade_area=novo_el, expoente_area=novo_exp
+                )
+                st.rerun()
+
+        ta1, ta2, ta3 = st.tabs([
+            f"📊 Anúncios & Fatores ({0 if df_ass is None else len(df_ass)})",
+            "💧 Liquidez & Dossiê de Campo",
+            f"🔗 Fontes & Buscas ({len(mkt_res.get('fontes') or [])})",
+        ])
+        with ta1:
+            if df_ass is not None and len(df_ass) > 0:
+                cols_show = [c for c in [
+                    "Ref / Endereço", "Bairro", "Mesmo Bairro", "Área (m²)", "Valor Anúncio (R$)",
+                    "R$/m² Bruto", "Quartos", "Vagas", "Elevador", "Padrão", "Conserv.",
+                    "F_of", "F_loc", "F_area", "F_elv", "F_vag", "F_pad", "F_cons", "F_equip",
+                    "F_adj", "R$/m² Homog.", "Peso", "Status", "Fonte / Imobiliária",
+                ] if c in df_ass.columns]
+                st.dataframe(df_ass[cols_show], use_container_width=True, hide_index=True)
+                st.caption(
+                    f"📌 **R$/m² Bruto (mediana anúncios):** {fmt_moeda_ptbr(mkt_res.get('vu_bruto_mediana', 0))}/m² · "
+                    f"**R$/m² Homogeneizado (Python, mediana ponderada):** {fmt_moeda_ptbr(vu_med)}/m² · "
+                    f"**R$/m² sugerido pela IA (antes da auditoria Python):** {fmt_moeda_ptbr(mkt_res.get('vu_ia_bruto', 0))}/m² · "
+                    f"Outliers IQR descartados: **{mkt_res.get('n_outliers', 0)}** · Baixa comparabilidade: **{mkt_res.get('n_baixa_comp', 0)}**."
+                )
+                if ref_local and float(ref_local.get("vu_medio") or 0) > 0:
+                    st.caption(
+                        f"📋 *Comparação informativa com a sua planilha (não influencia o Farol!):* "
+                        f"{ref_local['fonte']} = **{fmt_moeda_ptbr(ref_local['valor_total_medio'])}** ({fmt_moeda_ptbr(ref_local['vu_medio'])}/m²)."
+                    )
+            else:
+                st.info("Nenhum anúncio detalhado retornado para exibir na tabela de homogeneização.")
+
+        with ta2:
+            if mkt_res.get("resumo_tecnico"):
+                st.markdown(f"**Análise do Micro-mercado:** {mkt_res['resumo_tecnico']}")
+            if mkt_res.get("analise_liquidez_ia"):
+                st.markdown(f"**Análise de Liquidez:** {mkt_res['analise_liquidez_ia']}")
+            if liq_info["negativos"]:
+                st.warning("**Restrições de Liquidez / Atipicidade detectadas:**\n" + "\n".join(f"- {x}" for x in liq_info["negativos"]))
+            if liq_info["positivos"]:
+                st.success("**Diferenciais Positivos:**\n" + "\n".join(f"- {x}" for x in liq_info["positivos"]))
+            if mkt_res.get("ficha_enviada"):
+                st.markdown("**Dossiê Completo Enviado à Pesquisa (sem planilha e sem C&V):**")
+                st.code(mkt_res["ficha_enviada"], language="markdown")
+
+        with ta3:
+            qs = mkt_res.get("queries") or []
+            if qs:
+                st.markdown("**Buscas reais executadas no Google Search:**")
+                for q in qs:
+                    st.caption(f"• `{q}`")
+            fs = mkt_res.get("fontes") or []
+            if fs:
+                st.markdown("**Fontes / Links retornados pelo Google Grounding:**")
+                for f_it in fs:
+                    st.markdown(f"- [{f_it['titulo']}]({f_it['url']})")
+            if not fs and not qs:
+                st.info("Sem metadados de busca retornados nesta execução.")
 
 
 # ==============================================================================
@@ -7322,7 +8243,7 @@ def _estilizar_planilha_openpyxl(wb):
             ws.column_dimensions[col_letter].width = min(max_len + 4, 52)
 
 
-def gerar_excel_calculo_laudo(df_origem, res, col_y, meta, av_valores, eq_laudo, modo_sw, df_base_completa=None):
+def gerar_excel_calculo_laudo(df_origem, res, col_y, meta, av_valores, eq_laudo, modo_sw, df_base_completa=None, farol_res=None):
     """
     Cria o Pacote Completo de Replicação SisReN / SisDEA em Excel estilizado:
       1_Colar_SisReN_SisDEA        -> Somente dados HABILITADOS, ordem exata para Ctrl+C / Ctrl+V
@@ -7427,6 +8348,9 @@ def gerar_excel_calculo_laudo(df_origem, res, col_y, meta, av_valores, eq_laudo,
             df_micro_idx_x.drop(columns=["_cor"], errors="ignore").to_excel(
                 writer, sheet_name="5_Micronumerosidade_Indices", index=False
             )
+        if isinstance(farol_res, dict) and farol_res.get("assemelhados_df") is not None and len(farol_res["assemelhados_df"]) > 0:
+            df_f_exp = farol_res["assemelhados_df"].copy()
+            df_f_exp.to_excel(writer, sheet_name="6_Farol_Mercado_Web", index=False)
         _estilizar_planilha_openpyxl(writer.book)
     return buf.getvalue()
 
@@ -10196,25 +11120,23 @@ elif st.session_state["etapa"] == 4:
         if diag_cons_e4["escala_suspeita_1_4"]:
             st.error(f"🚨 **Estado de Conservação fora do padrão 1–6 CAIXA:** {diag_cons_e4['motivo_escala']} Ajuste na Etapa 3 → aba `🛠️ Padronizar`.")
 
-        # Referência de mercado para Busca de Valor
+        # Referência de mercado INDEPENDENTE (Farol Web — blindado contra erros da planilha!)
         area_av_e4 = float(meta.get("area_principal") or 100.0)
+        chave_mkt_e4 = _chave_cache_mercado_regional(meta)
         ref_local_e4 = estimar_referencia_local_amostra(df_trab, meta, st.session_state.get("av_valores_vars"), col_vu)
         mkt_web_e4 = st.session_state.get("mercado_regional_res")
-        tem_web_e4 = bool(mkt_web_e4 and mkt_web_e4.get("sucesso") and float(mkt_web_e4.get("vu_medio") or 0) > 0)
+        cache_valido_e4 = bool(mkt_web_e4 and st.session_state.get("mercado_regional_chave") == chave_mkt_e4)
+        tem_web_e4 = bool(cache_valido_e4 and mkt_web_e4.get("sucesso") and mkt_web_e4.get("usou_web") and float(mkt_web_e4.get("vu_medio") or 0) > 0)
         if tem_web_e4:
             vu_mkt_e4 = float(mkt_web_e4["vu_medio"])
             v_tot_mkt_e4 = float(mkt_web_e4.get("valor_total_medio") or (vu_mkt_e4 * area_av_e4))
-            fonte_mkt_e4 = "Pesquisa Web (Imóveis Assemelhados)"
-        elif ref_local_e4 and float(ref_local_e4.get("vu_medio") or 0) > 0:
-            vu_mkt_e4 = float(ref_local_e4["vu_medio"])
-            v_tot_mkt_e4 = float(ref_local_e4.get("valor_total_medio") or (vu_mkt_e4 * area_av_e4))
-            fonte_mkt_e4 = ref_local_e4["fonte"]
+            fonte_mkt_e4 = "Farol Independente Web (Homogeneizado Python)"
         else:
-            vu_mkt_e4, v_tot_mkt_e4, fonte_mkt_e4 = 0.0, 0.0, "Sem referência"
+            vu_mkt_e4, v_tot_mkt_e4, fonte_mkt_e4 = 0.0, 0.0, ""
 
         # Objetivo da Busca de Valor (compartilhado entre Auto e Manual para evitar oscilações!)
         opcoes_busca = [
-            "🏘️ Buscar Valor de Mercado (Web + Base Local)",
+            "🧭 Buscar Valor de Mercado (Farol Web Independente)",
             "🎯 Buscar Valor Estipulado por Mim",
             "📊 Apenas Melhor Ajuste Estatístico (R² / Grau III)",
         ]
@@ -10225,7 +11147,7 @@ elif st.session_state["etapa"] == 4:
             index=idx_bv_def,
             horizontal=True,
             key="wiz_radio_busca_valor",
-            help="Ancora a seleção de transformações e modelos dentro da NBR para evitar oscilações bruscas de valor.",
+            help="Usa exclusivamente o Farol Web independente (sem viés da sua amostra) para ancorar transformações e modelos dentro da NBR.",
         )
 
         vu_alvo_efetivo, v_tot_alvo_efetivo, modo_busca_ativo = None, 0.0, False
@@ -10234,18 +11156,33 @@ elif st.session_state["etapa"] == 4:
             modo_busca_ativo = True
             vu_alvo_efetivo = vu_mkt_e4 if vu_mkt_e4 > 0 else None
             v_tot_alvo_efetivo = v_tot_mkt_e4
-            cm1, cm2 = st.columns([2.4, 1.2])
-            if v_tot_mkt_e4 > 0:
-                cm1.info(f"📌 **Referência de Mercado ({fonte_mkt_e4}):** **{fmt_moeda_ptbr(v_tot_mkt_e4)}** ({fmt_moeda_ptbr(vu_mkt_e4)}/m²)")
-            if cm2.button("🔄 Atualizar Mercado Web" if tem_web_e4 else "🌐 Consultar Mercado Web", use_container_width=True, key="e4_btn_consultar_mkt_web"):
+            cm1, cm2, cm3 = st.columns([2.0, 1.0, 1.1])
+            modo_prof_e4 = cm2.checkbox("🔬 Farol 2 Passagens", value=True, key="e4_chk_farol_prof", help="Faz 2ª busca focalizada se a 1ª trouxer poucos imóveis do bairro ou com elevador diferente.")
+            if cm3.button("🔄 Atualizar Farol Web" if cache_valido_e4 else "🧭 Gerar Farol de Mercado Web", type="primary" if not tem_web_e4 else "secondary", use_container_width=True, key="e4_btn_consultar_mkt_web"):
                 if not api_key:
                     st.warning("Configure a Chave API Gemini na barra lateral.")
                 else:
-                    with st.spinner("Consultando imóveis assemelhados na região..."):
-                        res_m4 = estimar_valor_mercado_regional_web(api_key=api_key, meta=meta, av_valores=st.session_state.get("av_valores_vars"))
+                    with st.spinner("Executando pesquisa web cega com dossiê completo + homogeneização Python..."):
+                        res_m4 = estimar_valor_mercado_regional_web(
+                            api_key=api_key,
+                            meta=meta,
+                            fator_oferta_pct=8.0,
+                            usar_elasticidade_area=True,
+                            expoente_area=0.12,
+                            modo_profundo=modo_prof_e4,
+                            setor_tabela_df=st.session_state.get("tabela_setor_urbano_df"),
+                        )
                         st.session_state["mercado_regional_res"] = res_m4
-                        st.session_state["mercado_regional_chave"] = f"{meta.get('cidade')}|{meta.get('bairro')}|{meta.get('tipologia')}|{round(area_av_e4, 1)}"
+                        st.session_state["mercado_regional_chave"] = chave_mkt_e4
                     st.rerun()
+            if cache_valido_e4:
+                _renderizar_painel_farol_mercado(mkt_web_e4, meta, api_key, key_prefix="e4", ref_local=ref_local_e4)
+            elif mkt_web_e4 and not cache_valido_e4:
+                cm1.warning("⚠️ Os dados do imóvel mudaram na Etapa 2 — clique em **Gerar Farol de Mercado Web** para atualizar a referência.")
+            else:
+                cm1.info("🧭 Clique em **Gerar Farol de Mercado Web** para pesquisar anúncios reais usando TODOS os dados de campo (independente da planilha).")
+                if ref_local_e4 and float(ref_local_e4.get("vu_medio") or 0) > 0:
+                    st.caption(f"📋 *Consulta secundária da sua planilha (não usada como Farol Web):* {ref_local_e4['fonte']} = {fmt_moeda_ptbr(ref_local_e4['valor_total_medio'])} ({fmt_moeda_ptbr(ref_local_e4['vu_medio'])}/m²).")
         elif "Estipulado" in esc_busca:
             st.session_state["modo_busca_valor"] = "estipulado"
             modo_busca_ativo = True
@@ -10312,10 +11249,18 @@ elif st.session_state["etapa"] == 4:
                 with st.status("🤖 Simulando combinações de variáveis, transformações e dados dentro da ABNT NBR 14.653-2...", expanded=True) as st_opt:
                     if st.session_state.get("modo_busca_valor") == "mercado" and not tem_web_e4 and bool(api_key) and bool(str(meta.get("cidade") or "").strip()):
                         try:
-                            res_m_auto = estimar_valor_mercado_regional_web(api_key=api_key, meta=meta, av_valores=st.session_state.get("av_valores_vars"))
-                            if res_m_auto and res_m_auto.get("sucesso") and float(res_m_auto.get("vu_medio") or 0) > 0:
-                                st.session_state["mercado_regional_res"] = res_m_auto
-                                st.session_state["mercado_regional_chave"] = f"{meta.get('cidade')}|{meta.get('bairro')}|{meta.get('tipologia')}|{round(area_av_e4, 1)}"
+                            res_m_auto = estimar_valor_mercado_regional_web(
+                                api_key=api_key,
+                                meta=meta,
+                                fator_oferta_pct=8.0,
+                                usar_elasticidade_area=True,
+                                expoente_area=0.12,
+                                modo_profundo=True,
+                                setor_tabela_df=st.session_state.get("tabela_setor_urbano_df"),
+                            )
+                            st.session_state["mercado_regional_res"] = res_m_auto
+                            st.session_state["mercado_regional_chave"] = chave_mkt_e4
+                            if res_m_auto and res_m_auto.get("sucesso") and res_m_auto.get("usou_web") and float(res_m_auto.get("vu_medio") or 0) > 0:
                                 vu_alvo_efetivo = float(res_m_auto["vu_medio"])
                                 v_tot_alvo_efetivo = float(res_m_auto.get("valor_total_medio") or (vu_alvo_efetivo * area_av_e4))
                         except Exception:
@@ -10630,7 +11575,7 @@ elif st.session_state["etapa"] == 5:
         df_colar_rep, df_aud_rep = montar_auditoria_replicacao(st.session_state["df_pesquisa"], st.session_state["ultimo_df_trab"], res, st.session_state["ultimo_col_y"])
         df_micro_idx_e5, n_tot_micro_e5 = montar_tabela_micronumerosidade_indices(st.session_state["ultimo_df_trab"], res, st.session_state["ultimo_col_y"])
         nome_arq_laudo = f"{_sanitizar_nome_arquivo(meta.get('endereco') or meta.get('bairro') or meta.get('cidade') or 'Calculo_Avaliando')}.xlsx"
-        xlsx_laudo_dedicado = gerar_excel_calculo_laudo(st.session_state["ultimo_df_trab"], res, st.session_state["ultimo_col_y"], meta, st.session_state["av_valores_vars"], eq_laudo, modo_sw, df_base_completa=st.session_state["df_pesquisa"])
+        xlsx_laudo_dedicado = gerar_excel_calculo_laudo(st.session_state["ultimo_df_trab"], res, st.session_state["ultimo_col_y"], meta, st.session_state["av_valores_vars"], eq_laudo, modo_sw, df_base_completa=st.session_state["df_pesquisa"], farol_res=st.session_state.get("mercado_regional_res"))
 
         n_verm_m = int((df_micro_idx_e5["_cor"] == "vermelho").sum()) if len(df_micro_idx_e5) > 0 else 0
         lbl_tab_stat = f"📊 2. Micronumerosidade & Estatística ({'🔴 ' + str(n_verm_m) if n_verm_m > 0 else '🟢 OK'})"
@@ -10682,35 +11627,49 @@ elif st.session_state["etapa"] == 5:
                 key="wiz_info_comp_laudo",
             )
 
-            # Comparativo de Mercado Regional vs Cálculo
+            # Comparativo de Farol Independente de Mercado vs Cálculo
             st.divider()
-            st.subheader("🏘️ Mercado Regional vs. Valor do Cálculo")
+            st.subheader("🧭 Farol Independente de Mercado vs. Valor do Cálculo")
             ref_local = estimar_referencia_local_amostra(st.session_state["df_pesquisa"], meta, av_vals_map, st.session_state["ultimo_col_y"])
-            chave_mkt = f"{meta.get('cidade')}|{meta.get('bairro')}|{meta.get('tipologia')}|{round(float(meta.get('area_principal') or 0), 1)}"
+            chave_mkt = _chave_cache_mercado_regional(meta)
             rodar_mkt_auto = bool(api_key) and bool(str(meta.get("cidade") or "").strip()) and (st.session_state.get("mercado_regional_chave") != chave_mkt)
-            if rodar_mkt_auto or st.button("🔄 Atualizar Estimativa de Mercado (Web)", key="e5_btn_refresh_mkt"):
+            if rodar_mkt_auto or st.button("🔄 Atualizar Farol de Mercado (Web — 2 Passagens)", key="e5_btn_refresh_mkt"):
                 if api_key:
-                    with st.spinner("Consultando imóveis assemelhados na região..."):
+                    with st.spinner("Executando pesquisa web cega + homogeneização Python..."):
                         try:
-                            st.session_state["mercado_regional_res"] = estimar_valor_mercado_regional_web(api_key=api_key, meta=meta, av_valores=av_vals_map)
+                            st.session_state["mercado_regional_res"] = estimar_valor_mercado_regional_web(
+                                api_key=api_key,
+                                meta=meta,
+                                fator_oferta_pct=8.0,
+                                usar_elasticidade_area=True,
+                                expoente_area=0.12,
+                                modo_profundo=True,
+                                setor_tabela_df=st.session_state.get("tabela_setor_urbano_df"),
+                            )
                             st.session_state["mercado_regional_chave"] = chave_mkt
-                        except Exception:
-                            pass
+                        except Exception as exc_mk:
+                            st.warning(f"Falha ao consultar Farol Web: {exc_mk}")
 
             mkt_web = st.session_state.get("mercado_regional_res")
-            usar_web_mkt = bool(mkt_web and mkt_web.get("sucesso") and float(mkt_web.get("valor_total_medio") or 0) > 0)
+            if mkt_web:
+                _renderizar_painel_farol_mercado(mkt_web, meta, api_key, key_prefix="e5", ref_local=ref_local)
+
+            usar_web_mkt = bool(mkt_web and mkt_web.get("sucesso") and mkt_web.get("usou_web") and float(mkt_web.get("valor_total_medio") or 0) > 0)
             if usar_web_mkt:
-                v_mkt_tot, vu_mkt, fonte_mkt_lbl = float(mkt_web["valor_total_medio"]), float(mkt_web["vu_medio"]), "Consulta Web"
-            elif ref_local and float(ref_local.get("valor_total_medio") or 0) > 0:
-                v_mkt_tot, vu_mkt, fonte_mkt_lbl = float(ref_local["valor_total_medio"]), float(ref_local["vu_medio"]), ref_local["fonte"]
+                v_mkt_tot, vu_mkt, fonte_mkt_lbl = float(mkt_web["valor_total_medio"]), float(mkt_web["vu_medio"]), "Farol Web Independente"
             else:
                 v_mkt_tot, vu_mkt, fonte_mkt_lbl = 0.0, 0.0, ""
+                if ref_local and float(ref_local.get("valor_total_medio") or 0) > 0:
+                    st.info(
+                        f"📋 *Farol Web indisponível; exibindo apenas referência secundária da sua planilha:* "
+                        f"{ref_local['fonte']} = **{fmt_moeda_ptbr(ref_local['valor_total_medio'])}** ({fmt_moeda_ptbr(ref_local['vu_medio'])}/m²)."
+                    )
 
             if v_mkt_tot > 0 and v_tot_med > 0:
                 disc_rs = v_tot_med - v_mkt_tot
                 disc_pct = (disc_rs / v_mkt_tot) * 100.0
                 mc1, mc2, mc3 = st.columns(3)
-                mc1.metric(f"📌 Mercado ({fonte_mkt_lbl})", fmt_moeda_ptbr(v_mkt_tot), f"{fmt_moeda_ptbr(vu_mkt)}/m²")
+                mc1.metric(f"🧭 {fonte_mkt_lbl}", fmt_moeda_ptbr(v_mkt_tot), f"{fmt_moeda_ptbr(vu_mkt)}/m²")
                 mc2.metric("🧮 Valor do Cálculo", fmt_moeda_ptbr(v_tot_med), f"{fmt_moeda_ptbr(vu_med)}/m²")
                 mc3.metric("⚖️ Discrepância", f"{disc_pct:+.1f}%".replace(".", ","), fmt_moeda_ptbr(disc_rs))
 
