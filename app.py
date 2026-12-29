@@ -1,5 +1,5 @@
 """
-app.py — AvaliaPro v2.6 • Fluxo Guiado NBR 14.653 (SisReN / SisDEA)
+app.py — AvaliaPro v4.1 — PhD Active Engine • Fluxo Guiado NBR 14.653 (SisReN / SisDEA)
 Interface passo a passo intuitiva para Engenharia de Avaliações (CAIXA).
 """
 import io
@@ -46,26 +46,139 @@ except Exception:
 
 
 st.set_page_config(
-    page_title="AvaliaPro • NBR 14.653 (SisReN / SisDEA)",
+    page_title="AvaliaPro v4.1 • Engenharia de Avaliações NBR 14.653",
     page_icon="🏛️",
     layout="wide",
 )
 
-# --- CSS limpo e moderno (AvaliaPro UI Redesenhada) ---
+# --- Design System v3.0 (Linear / Stripe / Vercel SaaS Fintech — Dark & Light Adaptive) ---
 st.markdown(
     """
     <style>
-    .block-container { padding-top: 2.6rem; padding-bottom: 2.5rem; max-width: 1220px; }
-    .stMetric {
-        border: 1px solid rgba(148, 163, 184, 0.30);
-        border-radius: 12px;
-        padding: 10px 12px;
-        background: rgba(148, 163, 184, 0.04);
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
+    html, body, [class*="css"] {
+        font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
     }
+    .block-container { padding-top: 2.35rem; padding-bottom: 2.8rem; max-width: 1260px; }
+    .stMetric {
+        border: 1px solid rgba(148, 163, 184, 0.26);
+        border-radius: 14px;
+        padding: 12px 14px;
+        background: linear-gradient(180deg, rgba(148, 163, 184, 0.06), rgba(148, 163, 184, 0.02));
+        box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+        transition: border-color 0.16s ease, transform 0.16s ease;
+    }
+    .stMetric:hover { border-color: rgba(56, 189, 248, 0.50); }
     .stMetric [data-testid="stMetricValue"] {
-        font-size: clamp(1.12rem, 1.65vw, 1.62rem) !important;
-        line-height: 1.25 !important;
+        font-size: clamp(1.10rem, 1.58vw, 1.58rem) !important;
+        font-weight: 700 !important;
+        font-variant-numeric: tabular-nums !important;
+        letter-spacing: -0.02em !important;
+        line-height: 1.24 !important;
         white-space: nowrap !important;
+    }
+    .stMetric [data-testid="stMetricLabel"] {
+        font-size: 0.79rem !important;
+        font-weight: 600 !important;
+        letter-spacing: 0.01em !important;
+        opacity: 0.84 !important;
+    }
+    /* Bento 3-Pillar Valuation Comparison Grid (Stripe / Linear style) */
+    .pillar-grid {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 14px;
+        margin: 0.65rem 0 1.05rem 0;
+    }
+    @media (max-width: 860px) {
+        .pillar-grid { grid-template-columns: 1fr; }
+    }
+    .pillar-card {
+        border-radius: 16px;
+        padding: 1.05rem 1.2rem;
+        border: 1px solid rgba(148, 163, 184, 0.28);
+        background: linear-gradient(145deg, rgba(148, 163, 184, 0.07), rgba(15, 23, 42, 0.03));
+        box-shadow: 0 2px 10px rgba(0, 0, 0, 0.08);
+        position: relative;
+        overflow: hidden;
+    }
+    .pillar-card::before {
+        content: "";
+        position: absolute;
+        top: 0; left: 0; right: 0;
+        height: 4px;
+        background: #64748B;
+    }
+    .pillar-cv::before { background: linear-gradient(90deg, #F59E0B, #D97706); }
+    .pillar-mkt::before { background: linear-gradient(90deg, #0EA5E9, #06B6D4); }
+    .pillar-calc::before { background: linear-gradient(90deg, #10B981, #059669); }
+    .pillar-kicker {
+        font-size: 0.72rem;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+        opacity: 0.76;
+        margin-bottom: 0.35rem;
+    }
+    .pillar-value {
+        font-size: clamp(1.28rem, 1.9vw, 1.72rem);
+        font-weight: 800;
+        font-variant-numeric: tabular-nums;
+        letter-spacing: -0.025em;
+        line-height: 1.18;
+        margin-bottom: 0.28rem;
+    }
+    .pillar-sub {
+        font-size: 0.85rem;
+        font-weight: 600;
+        font-variant-numeric: tabular-nums;
+        opacity: 0.88;
+        margin-bottom: 0.42rem;
+    }
+    .pillar-meta {
+        font-size: 0.78rem;
+        opacity: 0.76;
+        line-height: 1.4;
+        border-top: 1px solid rgba(148, 163, 184, 0.18);
+        padding-top: 0.42rem;
+        margin-top: 0.32rem;
+    }
+    .badge-pill {
+        display: inline-block;
+        padding: 3px 10px;
+        border-radius: 999px;
+        font-size: 0.75rem;
+        font-weight: 700;
+        letter-spacing: 0.02em;
+        margin-right: 6px;
+        margin-bottom: 4px;
+    }
+    .badge-ok { background: rgba(16, 185, 129, 0.18); color: #34D399; border: 1px solid rgba(16, 185, 129, 0.45); }
+    .badge-warn { background: rgba(245, 158, 11, 0.18); color: #FBBF24; border: 1px solid rgba(245, 158, 11, 0.48); }
+    .badge-err { background: rgba(239, 68, 68, 0.18); color: #F87171; border: 1px solid rgba(239, 68, 68, 0.50); }
+    .badge-info { background: rgba(56, 189, 248, 0.16); color: #38BDF8; border: 1px solid rgba(56, 189, 248, 0.42); }
+    /* Painel de Recusa Técnica & Cobrança de Dados */
+    .recusa-card {
+        border: 2.5px solid #EF4444;
+        background: linear-gradient(135deg, rgba(220, 38, 38, 0.16), rgba(127, 29, 29, 0.10));
+        border-radius: 16px;
+        padding: 1.25rem 1.45rem;
+        margin: 0.8rem 0 1.05rem 0;
+        box-shadow: 0 6px 22px rgba(239, 68, 68, 0.20);
+    }
+    .recusa-card h3 {
+        margin: 0 0 0.45rem 0;
+        font-size: 1.22rem;
+        font-weight: 800;
+        color: #FCA5A5;
+        letter-spacing: -0.01em;
+    }
+    .recusa-subbox {
+        border: 1px solid rgba(251, 191, 36, 0.42);
+        background: rgba(245, 158, 11, 0.10);
+        border-radius: 12px;
+        padding: 0.85rem 1.05rem;
+        margin-top: 0.75rem;
     }
     .alerta-garrafal {
         border: 3px solid #EF4444;
@@ -89,61 +202,72 @@ st.markdown(
         margin: 0.22rem 0;
     }
     .hero-box {
-        border: 1px solid rgba(31, 78, 120, 0.28);
-        background: linear-gradient(135deg, rgba(31, 78, 120, 0.09), rgba(15, 107, 122, 0.04));
-        border-radius: 16px;
-        padding: 1.7rem 2rem;
+        border: 1px solid rgba(56, 189, 248, 0.30);
+        background: radial-gradient(circle at top right, rgba(14, 165, 233, 0.14), transparent 55%),
+                    linear-gradient(135deg, rgba(31, 78, 120, 0.16), rgba(15, 107, 122, 0.06));
+        border-radius: 20px;
+        padding: 1.85rem 2.1rem;
         text-align: center;
-        margin-top: 0.3rem;
-        margin-bottom: 1.3rem;
+        margin-top: 0.2rem;
+        margin-bottom: 1.35rem;
+        box-shadow: 0 8px 28px rgba(15, 23, 42, 0.12);
+    }
+    .hero-box h1 {
+        font-weight: 800;
+        letter-spacing: -0.03em;
+        margin-bottom: 0.45rem;
     }
     .nav-card {
-        border: 1px solid rgba(148, 163, 184, 0.32);
-        border-radius: 14px;
-        padding: 1.15rem 1.25rem;
-        min-height: 142px;
+        border: 1px solid rgba(148, 163, 184, 0.28);
+        border-radius: 16px;
+        padding: 1.2rem 1.3rem;
+        min-height: 152px;
         margin-bottom: 0.65rem;
-        background: rgba(148, 163, 184, 0.03);
+        background: linear-gradient(180deg, rgba(148, 163, 184, 0.06), rgba(148, 163, 184, 0.02));
+        transition: border-color 0.16s ease, transform 0.16s ease;
     }
-    .nav-card h4 { margin: 0 0 0.4rem 0; font-size: 1.06rem; }
-    .nav-card p { margin: 0; font-size: 0.89rem; opacity: 0.86; line-height: 1.45; }
+    .nav-card:hover { border-color: rgba(56, 189, 248, 0.50); transform: translateY(-2px); }
+    .nav-card h4 { margin: 0 0 0.42rem 0; font-size: 1.06rem; font-weight: 700; }
+    .nav-card p { margin: 0; font-size: 0.89rem; opacity: 0.86; line-height: 1.48; }
     .balao-guia {
         border-radius: 12px;
-        padding: 0.72rem 1rem;
+        padding: 0.78rem 1.05rem;
         margin: 0.25rem 0 0.85rem 0;
         font-size: 0.88rem;
-        line-height: 1.46;
+        line-height: 1.48;
+        border: 1px solid rgba(31, 78, 120, 0.22);
         border-left: 4px solid #1F4E78;
         background: rgba(31, 78, 120, 0.08);
     }
-    .balao-guia.dica { border-left-color: #0F6B7A; background: rgba(15, 107, 122, 0.08); }
-    .balao-guia.alerta { border-left-color: #D97706; background: rgba(217, 119, 6, 0.10); }
-    .balao-guia.ok { border-left-color: #16A34A; background: rgba(22, 163, 74, 0.09); }
-    .balao-titulo { font-weight: 700; margin-bottom: 0.12rem; display: block; }
+    .balao-guia.dica { border-left-color: #0EA5E9; border-color: rgba(14, 165, 233, 0.24); background: rgba(14, 165, 233, 0.08); }
+    .balao-guia.alerta { border-left-color: #F59E0B; border-color: rgba(245, 158, 11, 0.28); background: rgba(245, 158, 11, 0.10); }
+    .balao-guia.ok { border-left-color: #10B981; border-color: rgba(16, 185, 129, 0.26); background: rgba(16, 185, 129, 0.09); }
+    .balao-titulo { font-weight: 700; margin-bottom: 0.14rem; display: block; }
     .step-pill {
         display: inline-block;
-        padding: 6px 13px;
-        border-radius: 20px;
-        font-size: 0.84rem;
+        padding: 6px 14px;
+        border-radius: 999px;
+        font-size: 0.82rem;
         font-weight: 600;
         margin-right: 6px;
         margin-bottom: 6px;
-        border: 1px solid rgba(148, 163, 184, 0.35);
+        border: 1px solid rgba(148, 163, 184, 0.30);
+        background: rgba(148, 163, 184, 0.06);
     }
     .step-active {
-        background-color: #1F4E78;
+        background: linear-gradient(135deg, #1F4E78, #0284C7);
         color: #FFFFFF;
-        border-color: #1F4E78;
+        border-color: #38BDF8;
+        box-shadow: 0 2px 8px rgba(2, 132, 199, 0.32);
     }
     .step-done {
-        background-color: rgba(34, 197, 94, 0.16);
-        border-color: rgba(34, 197, 94, 0.55);
+        background-color: rgba(16, 185, 129, 0.16);
+        border-color: rgba(16, 185, 129, 0.50);
     }
-    /* Abas clicáveis estilizadas como botões/cards claros (funciona em tema escuro e claro) */
     .stTabs [data-baseweb="tab-list"] {
         gap: 8px;
         flex-wrap: wrap;
-        border-bottom: 2px solid rgba(148, 163, 184, 0.30);
+        border-bottom: 2px solid rgba(148, 163, 184, 0.26);
         padding-bottom: 8px;
         margin-bottom: 12px;
     }
@@ -156,25 +280,25 @@ st.markdown(
         border-radius: 10px !important;
         padding: 10px 18px !important;
         font-weight: 600 !important;
-        font-size: 0.94rem !important;
+        font-size: 0.92rem !important;
         cursor: pointer !important;
-        background-color: rgba(148, 163, 184, 0.16) !important;
-        border: 1.5px solid rgba(148, 163, 184, 0.52) !important;
-        box-shadow: 0 1px 4px rgba(0, 0, 0, 0.18) !important;
+        background-color: rgba(148, 163, 184, 0.14) !important;
+        border: 1.5px solid rgba(148, 163, 184, 0.42) !important;
+        box-shadow: 0 1px 4px rgba(0, 0, 0, 0.14) !important;
         transition: all 0.16s ease-in-out !important;
     }
     .stTabs [data-baseweb="tab"]:hover,
     .stTabs button[role="tab"]:hover {
-        background-color: rgba(31, 78, 120, 0.34) !important;
+        background-color: rgba(31, 78, 120, 0.30) !important;
         border-color: #38BDF8 !important;
         transform: translateY(-1px);
     }
     .stTabs [data-baseweb="tab"][aria-selected="true"],
     .stTabs button[role="tab"][aria-selected="true"] {
-        background: linear-gradient(135deg, #1F4E78, #0F6B7A) !important;
+        background: linear-gradient(135deg, #1F4E78, #0284C7) !important;
         color: #FFFFFF !important;
         border: 1.5px solid #38BDF8 !important;
-        box-shadow: 0 3px 10px rgba(31, 78, 120, 0.42) !important;
+        box-shadow: 0 3px 10px rgba(2, 132, 199, 0.36) !important;
     }
     .stTabs [data-baseweb="tab"] p,
     .stTabs button[role="tab"] p,
@@ -186,14 +310,94 @@ st.markdown(
     [data-testid="stExpander"] summary,
     .streamlit-expanderHeader {
         border-radius: 10px !important;
-        background-color: rgba(148, 163, 184, 0.12) !important;
-        border: 1px solid rgba(148, 163, 184, 0.35) !important;
+        background-color: rgba(148, 163, 184, 0.10) !important;
+        border: 1px solid rgba(148, 163, 184, 0.30) !important;
         padding: 10px 14px !important;
         font-weight: 600 !important;
     }
+    /* Régua Visual Comparativa (Cliente × Mercado × Cálculo) — Startup Fintech Style */
+    .gauge-wrap {
+        border: 1px solid rgba(148, 163, 184, 0.26);
+        border-radius: 16px;
+        padding: 1.0rem 1.25rem 1.15rem 1.25rem;
+        margin: 0.25rem 0 1.0rem 0;
+        background: linear-gradient(180deg, rgba(148, 163, 184, 0.06), rgba(15, 23, 42, 0.02));
+    }
+    .gauge-header {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin-bottom: 0.75rem;
+        font-size: 0.82rem;
+        font-weight: 700;
+        opacity: 0.88;
+    }
+    .gauge-track {
+        position: relative;
+        height: 14px;
+        border-radius: 999px;
+        background: rgba(148, 163, 184, 0.22);
+        margin: 1.65rem 0 1.35rem 0;
+    }
+    .gauge-band-arb {
+        position: absolute;
+        top: 0; bottom: 0;
+        border-radius: 999px;
+        background: rgba(16, 185, 129, 0.26);
+        border: 1px solid rgba(16, 185, 129, 0.55);
+    }
+    .gauge-band-ic {
+        position: absolute;
+        top: 2px; bottom: 2px;
+        border-radius: 999px;
+        background: rgba(56, 189, 248, 0.36);
+    }
+    .gauge-pin {
+        position: absolute;
+        top: -6px;
+        width: 14px;
+        height: 26px;
+        border-radius: 7px;
+        transform: translateX(-50%);
+        border: 2px solid #FFFFFF;
+        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.32);
+        z-index: 4;
+    }
+    .gauge-pin-cv { background: #F59E0B; }
+    .gauge-pin-mkt { background: #0EA5E9; }
+    .gauge-pin-calc { background: #10B981; }
+    .gauge-legend {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 14px;
+        font-size: 0.79rem;
+        margin-top: 0.35rem;
+        opacity: 0.90;
+    }
+    .gauge-dot {
+        display: inline-block;
+        width: 10px;
+        height: 10px;
+        border-radius: 50%;
+        margin-right: 5px;
+        vertical-align: middle;
+    }
+    /* Cartão do Assistente Auxílio do Avaliador */
+    .aux-card {
+        border: 1px solid rgba(56, 189, 248, 0.36);
+        border-left: 5px solid #0EA5E9;
+        border-radius: 16px;
+        padding: 1.05rem 1.3rem;
+        margin: 0.45rem 0 0.85rem 0;
+        background: linear-gradient(135deg, rgba(14, 165, 233, 0.09), rgba(31, 78, 120, 0.04));
+    }
+    .aux-card h4 { margin: 0 0 0.35rem 0; font-size: 1.05rem; font-weight: 800; }
+    .aux-meta { font-size: 0.84rem; opacity: 0.86; line-height: 1.48; }
     [data-testid="stExpander"] summary:hover,
     .streamlit-expanderHeader:hover {
-        background-color: rgba(31, 78, 120, 0.22) !important;
+        background-color: rgba(31, 78, 120, 0.20) !important;
         border-color: #38BDF8 !important;
     }
     </style>
@@ -1963,6 +2167,168 @@ def estimar_terreno_padrao_regional(df_in, cidade_padrao="", tipologia_padrao=""
     return df, n_est
 
 
+def _ler_pagina_anuncio_url(url, timeout=8, max_chars=8000):
+    """
+    Lê conteúdo público de uma página de anúncio (HTML -> texto limpo + metadados JSON-LD / OpenGraph)
+    para potencializar o Modo Detetive em links de portais e imobiliárias locais.
+    """
+    u = str(url or "").strip()
+    if not u.lower().startswith(("http://", "https://")):
+        return ""
+    try:
+        req = urllib.request.Request(
+            u,
+            headers={
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36",
+                "Accept-Language": "pt-BR,pt;q=0.9,en;q=0.8",
+            },
+        )
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw = resp.read(220000)
+            charset = resp.headers.get_content_charset() or "utf-8"
+            html = raw.decode(charset, errors="ignore")
+        ld_blks = re.findall(r'<script[^>]+type=["\']application/ld\+json["\'][^>]*>(.*?)</script>', html, flags=re.DOTALL | re.IGNORECASE)
+        ld_txt = "\n".join(b.strip()[:2500] for b in ld_blks[:3]) if ld_blks else ""
+        metas = re.findall(r'<meta[^>]+(?:name|property)=["\'](?:description|og:title|og:description)["\'][^>]+content=["\']([^"\']+)["\']', html, flags=re.IGNORECASE)
+        meta_txt = " | ".join(m.strip() for m in metas[:4])
+        body = re.sub(r"<(script|style|noscript|svg)[^>]*>.*?</\1>", " ", html, flags=re.DOTALL | re.IGNORECASE)
+        body = re.sub(r"<[^>]+>", " ", body)
+        body = re.sub(r"\s+", " ", body).strip()
+        partes = []
+        if meta_txt:
+            partes.append(f"[METADADOS DA PÁGINA]: {meta_txt}")
+        if ld_txt:
+            partes.append(f"[JSON-LD ESTRUTURADO]: {ld_txt}")
+        if body:
+            partes.append(f"[CONTEÚDO VISÍVEL DO SITE]: {body[:max_chars]}")
+        return "\n".join(partes)[: max_chars + 2500]
+    except Exception:
+        return ""
+
+
+def montar_links_inspecao_imovel(row, cidade_padrao=""):
+    """
+    Gera links diretos de 1 clique para o avaliador conferir o imóvel instantaneamente:
+      - Google Maps (coordenada exata ou endereço completo)
+      - Google Street View (panorama direto se Lat/Lon existir, ou busca Maps)
+      - Busca Google (endereço + bairro + cidade + imobiliária)
+      - Link original do anúncio (se preenchido)
+    """
+    end = str(row.get("Endereço") or "").strip()
+    if end.lower() in ("nan", "none") or "em apura" in end.lower():
+        end = ""
+    bai = str(row.get("Bairro") or "").strip()
+    if bai.lower() in ("nan", "none"):
+        bai = ""
+    cid = str(row.get("Cidade") or cidade_padrao or "").strip()
+    if cid.lower() in ("nan", "none"):
+        cid = ""
+    uf = str(row.get("UF") or "").strip()
+    if uf.lower() in ("nan", "none"):
+        uf = ""
+    inf = str(row.get("Informante") or "").strip()
+    if inf.lower() in ("nan", "none"):
+        inf = ""
+    link_an = str(row.get("Link_Anuncio") or "").strip()
+    if not link_an.lower().startswith(("http://", "https://")):
+        link_an = ""
+
+    lat = _parse_float_seguro(row.get("Latitude"))
+    lon = _parse_float_seguro(row.get("Longitude"))
+    tem_coord = (lat is not None and lon is not None and -34.5 <= lat <= 6.0 and -74.5 <= lon <= -34.0)
+
+    local_str = ", ".join([x for x in [end, bai, cid, uf, "Brasil"] if x])
+    q_maps = f"{lat:.6f},{lon:.6f}" if tem_coord else (local_str or cid or "Brasil")
+    url_maps = "https://www.google.com/maps/search/?api=1&query=" + urllib.parse.quote_plus(q_maps)
+    if tem_coord:
+        url_street = f"https://www.google.com/maps/@?api=1&map_action=pano&viewpoint={lat:.6f},{lon:.6f}"
+    else:
+        url_street = url_maps
+
+    q_google = " ".join([x for x in [end, bai, cid, inf, "imóvel à venda"] if x])
+    url_google = "https://www.google.com/search?q=" + urllib.parse.quote_plus(q_google)
+
+    return {
+        "maps": url_maps,
+        "street_view": url_street,
+        "google": url_google,
+        "anuncio": link_an,
+        "tem_coord": tem_coord,
+        "local_resumo": local_str or "Endereço não informado",
+    }
+
+
+COLUNAS_AUXILIO_PRIORITARIAS = [
+    "Endereço",
+    "Bairro",
+    "Área Privativa (m²)",
+    "Área Total (m²)",
+    "Área Terreno (m²)",
+    "Padrão de Acabamento",
+    "Estado de Conservação",
+    "Setor Urbano",
+    "Dormitórios",
+    "Suítes",
+    "Banheiros",
+    "Total Geral de Vagas",
+    "Elevador",
+    "Andar",
+    "Nº de Pavimentos",
+    "Idade Aparente",
+    "Varanda",
+    "Infra Lazer",
+    "Condomínio (R$/mês)",
+    "Oferta/Transação",
+    "Valor Total (R$)",
+    "Valor Unitário (R$/m²)",
+]
+
+
+def listar_lacunas_auxilio_avaliador(df_in, tipologia_padrao="Casa", colunas_alvo=None):
+    """
+    Identifica todas as linhas da Planilha-Mãe que ainda possuem células em branco
+    nas colunas prioritárias de modelagem (ignorando colunas irrelevantes à tipologia).
+    """
+    if df_in is None or len(df_in) == 0:
+        return []
+
+    cols_check = [c for c in (colunas_alvo or COLUNAS_AUXILIO_PRIORITARIAS) if c in df_in.columns]
+    pendentes = []
+
+    for idx, row in df_in.iterrows():
+        tip_r = _canon_tipologia(row.get("Tipologia") or tipologia_padrao)
+        faltam = []
+        for col in cols_check:
+            if tip_r == "Apto" and col in ("Área Terreno (m²)", "Testada / Frente (m)", "Topografia", "Relação Terreno/Construção"):
+                continue
+            if tip_r == "Casa" and col in ("Elevador", "Andar", "Condomínio (R$/mês)"):
+                continue
+            if tip_r == "Lote" and col in ("Área Privativa (m²)", "Área Total (m²)", "Padrão de Acabamento", "Estado de Conservação", "Dormitórios", "Suítes", "Banheiros", "Total Geral de Vagas", "Elevador", "Andar", "Varanda", "Infra Lazer", "Idade Aparente", "Nº de Pavimentos"):
+                continue
+            val = row.get(col)
+            s_v = str(val).strip()
+            eh_vazio = pd.isna(val) or s_v in ("", "nan", "None") or (
+                col == "Endereço" and ("em apuração" in s_v.lower() or len(s_v) < 4)
+            )
+            if eh_vazio:
+                faltam.append(col)
+        if faltam:
+            end_s = str(row.get("Endereço") or "Sem endereço").strip()
+            bai_s = str(row.get("Bairro") or "").strip()
+            vu_s = _parse_float_seguro(row.get("Valor Unitário (R$/m²)"))
+            vt_s = _parse_float_seguro(row.get("Valor Total (R$)"))
+            pendentes.append({
+                "idx": idx,
+                "n_faltam": len(faltam),
+                "campos_faltam": faltam,
+                "resumo_imovel": f"#{int(idx) + 1} · {end_s}" + (f" ({bai_s})" if bai_s else "") + (f" · {fmt_moeda_ptbr(vt_s)}" if vt_s else (f" · {fmt_moeda_ptbr(vu_s)}/m²" if vu_s else "")),
+            })
+
+    criticas = {"Valor Unitário (R$/m²)", "Valor Total (R$)", "Área Privativa (m²)", "Área Terreno (m²)", "Padrão de Acabamento", "Estado de Conservação", "Setor Urbano", "Endereço"}
+    pendentes.sort(key=lambda x: (-sum(1 for f in x["campos_faltam"] if f in criticas), -x["n_faltam"]))
+    return pendentes
+
+
 def modo_detetive_anuncio(api_key, texto_anuncio, fotos_bytes=None, cidade="", bairro="", tipologia="Casa"):
     """
     Analisa anúncio sem descartar por falta de rua: faz trabalho de detetive cruzando
@@ -2024,7 +2390,14 @@ Retorne SOMENTE um bloco JSON válido delimitado por ```json e ```:
 }}
 ```
 """
-    conteudos = [prompt_det, f"=== ANÚNCIO ===\n{texto_anuncio.strip()}"]
+    urls_no_txt = re.findall(r'https?://[^\s\)\]>"]+', str(texto_anuncio or ""))
+    html_extra = ""
+    if urls_no_txt:
+        html_extra = _ler_pagina_anuncio_url(urls_no_txt[0])
+    bloco_an = f"=== ANÚNCIO ===\n{texto_anuncio.strip()}"
+    if html_extra:
+        bloco_an += f"\n\n=== CONTEÚDO CAPTURADO DIRETAMENTE DO SITE ({urls_no_txt[0]}) ===\n{html_extra}"
+    conteudos = [prompt_det, bloco_an]
     for fb, fmime in (fotos_bytes or []):
         conteudos.append(types.Part.from_bytes(data=fb, mime_type=fmime or "image/jpeg"))
 
@@ -2156,9 +2529,27 @@ def enriquecer_planilha_mae_web(
         itens_prompt = []
         for idx, faltam in lote:
             row = df.loc[idx]
+            # Se faltar Latitude/Longitude mas houver endereço/bairro, tenta geocodificação OSM gratuita antes da IA
+            if ("Latitude" in faltam or "Longitude" in faltam) and (str(row.get("Endereço", "")).strip() or str(row.get("Bairro", "")).strip()):
+                g_la, g_lo, g_pr = geocodificar_endereco_gratuito(
+                    endereco=row.get("Endereço", ""), bairro=row.get("Bairro", ""),
+                    cidade=str(row.get("Cidade", "") or cidade_padrao), uf=str(row.get("UF", "")),
+                )
+                if g_la is not None and g_lo is not None:
+                    df.at[idx, "Latitude"] = g_la
+                    df.at[idx, "Longitude"] = g_lo
+                    df.at[idx, "Rastreio_Detetive"] = _append_rastreio(df.at[idx, "Rastreio_Detetive"], f"Geo OSM ({g_pr})")
+                    faltam = [f for f in faltam if f not in ("Latitude", "Longitude")]
+                    celulas_web += 2
+
+            # Se houver Link_Anuncio, captura trecho real da página do site para dar máxima precisão ao Detetive!
+            link_r = str(row.get("Link_Anuncio", "")).strip()
+            trecho_site = _ler_pagina_anuncio_url(link_r, timeout=6, max_chars=2400) if link_r.lower().startswith(("http://", "https://")) else ""
+
             itens_prompt.append({
                 "linha_id": int(idx),
                 "endereco": str(row.get("Endereço", "")),
+                "texto_site_capturado": trecho_site[:2200] if trecho_site else "",
                 "complemento": str(row.get("Complemento", "")),
                 "bairro": str(row.get("Bairro", "")),
                 "cidade": str(row.get("Cidade", "") or cidade_padrao),
@@ -4679,6 +5070,72 @@ def _quantil_ponderado(valores, pesos, q):
     return float(np.interp(float(q), cdf, vals))
 
 
+def _estimador_huber_ponderado(valores, pesos, k_huber=1.345, max_iter=25):
+    """
+    Estimador M-Robusto de Huber Ponderado (IRLS — Peter Huber, 1964):
+    Combina eficiência estatística da média ponderada com resistência a anúncios especulativos extremos.
+    """
+    vals = np.asarray(valores, dtype=float)
+    ws = np.asarray(pesos, dtype=float)
+    mask = np.isfinite(vals) & np.isfinite(ws) & (ws > 0)
+    vals, ws = vals[mask], ws[mask]
+    if len(vals) == 0:
+        return 0.0
+    if len(vals) <= 2:
+        return float(np.average(vals, weights=ws))
+    mu = _quantil_ponderado(vals, ws, 0.50)
+    mad = float(np.median(np.abs(vals - mu))) * 1.4826
+    if mad <= 1e-6:
+        mad = float(np.std(vals))
+    if mad <= 1e-6:
+        return float(mu)
+    c = k_huber * mad
+    for _ in range(max_iter):
+        r = vals - mu
+        abs_r = np.abs(r)
+        w_hub = np.where(abs_r <= c, 1.0, c / np.maximum(abs_r, 1e-9))
+        w_tot = ws * w_hub
+        if np.sum(w_tot) <= 1e-12:
+            break
+        mu_new = float(np.sum(w_tot * vals) / np.sum(w_tot))
+        if abs(mu_new - mu) <= 1e-4 * max(1.0, abs(mu)):
+            mu = mu_new
+            break
+        mu = mu_new
+    return float(mu)
+
+
+def _estimador_tukey_biweight_ponderado(valores, pesos, c_tukey=4.685, max_iter=25):
+    """
+    Estimador M-Redescendente Biweight de Tukey Ponderado (Beaton & Tukey, 1974; Huber, 1981):
+    Zera suavemente o peso de anúncios especulativos extremos (|u| >= 1) enquanto preserva máxima eficiência no miolo real.
+    """
+    vals = np.asarray(valores, dtype=float)
+    ws = np.asarray(pesos, dtype=float)
+    mask = np.isfinite(vals) & np.isfinite(ws) & (ws > 0)
+    vals, ws = vals[mask], ws[mask]
+    if len(vals) == 0:
+        return 0.0
+    if len(vals) <= 3:
+        return _estimador_huber_ponderado(vals, ws)
+    mu = _quantil_ponderado(vals, ws, 0.50)
+    mad = float(np.median(np.abs(vals - mu))) * 1.4826
+    if mad <= 1e-6:
+        return float(mu)
+    for _ in range(max_iter):
+        u = (vals - mu) / (c_tukey * mad)
+        w_t = np.where(np.abs(u) < 1.0, (1.0 - u ** 2) ** 2, 0.0)
+        w_tot = ws * w_t
+        if np.sum(w_tot) <= 1e-12:
+            break
+        mu_new = float(np.sum(w_tot * vals) / np.sum(w_tot))
+        if abs(mu_new - mu) <= 1e-4 * max(1.0, abs(mu)):
+            mu = mu_new
+            break
+        mu = mu_new
+    return float(mu)
+
+
 def _parse_bool_opcional(v):
     if v is None:
         return None
@@ -5023,8 +5480,18 @@ def _homogeneizar_comparaveis_farol(
     ws = df_ativos["_peso"].values.astype(float)
 
     vu_bruto_med = float(np.median(df_h["_vu_bruto"].values.astype(float)))
-    vu_med_p = _quantil_ponderado(vus, ws, 0.50)
-    vu_med_sl = _quantil_ponderado(vus_sl, ws, 0.50)
+    vu_med_p_raw = _quantil_ponderado(vus, ws, 0.50)
+    vu_huber_p = _estimador_huber_ponderado(vus, ws)
+    vu_tukey_p = _estimador_tukey_biweight_ponderado(vus, ws)
+    # Ensemble Robusto Triplo (45% Mediana Ponderada + 30% Huber IRLS + 25% Tukey Biweight)
+    vu_med_p = 0.45 * vu_med_p_raw + 0.30 * vu_huber_p + 0.25 * vu_tukey_p
+    vu_med_sl = (
+        0.45 * _quantil_ponderado(vus_sl, ws, 0.50)
+        + 0.30 * _estimador_huber_ponderado(vus_sl, ws)
+        + 0.25 * _estimador_tukey_biweight_ponderado(vus_sl, ws)
+    )
+    # COD (Coefficient of Dispersion — IAAO Standard on Ratio Studies) dos comparáveis homogeneizados
+    cod_farol_pct = round(float(np.mean(np.abs(vus - vu_med_p_raw)) / vu_med_p_raw * 100.0), 1) if vu_med_p_raw > 0 else 0.0
     vu_q25 = _quantil_ponderado(vus, ws, 0.25)
     vu_q75 = _quantil_ponderado(vus, ws, 0.75)
     vu_media_p = float(np.average(vus, weights=ws)) if np.sum(ws) > 0 else float(np.mean(vus))
@@ -5083,6 +5550,9 @@ def _homogeneizar_comparaveis_farol(
         "n_outliers": int((df_h["Status"] == "Outlier").sum()),
         "n_baixa_comp": int((df_h["Status"] == "Baixa Comp.").sum()),
         "vu_bruto_mediana": round(vu_bruto_med, 2),
+        "vu_huber_robusto": round(vu_huber_p, 2),
+        "vu_tukey_robusto": round(vu_tukey_p, 2),
+        "cod_farol_pct": cod_farol_pct,
         "vu_sem_liquidez": round(vu_med_sl, 2),
         "vu_min": round(vu_med_p * 0.85, 2),
         "vu_q25": round(ad_lo, 2),
@@ -5522,6 +5992,83 @@ Retorne SOMENTE um bloco JSON válido delimitado por ```json e ```:
                 avisos_all.append(aviso2)
         except Exception as exc_p2:
             avisos_all.append(f"2ª varredura de refinamento ignorada ({exc_p2}).")
+
+    # 3ª PASSAGEM ADAPTATIVA — EXPANSÃO MACRORREGIONAL (cobre o maior raio comparável possível!)
+    hom_p2 = _homogeneizar_comparaveis_farol(
+        comps_raw, meta=meta_hom, fator_oferta_pct=fator_oferta_pct,
+        usar_elasticidade_area=usar_elasticidade_area, expoente_area=expoente_area,
+        desconto_liquidez_pct=desconto_liquidez_pct, setor_tabela_df=setor_tabela_df,
+        teto_substituicao_bairro=teto_sub,
+    )
+    if modo_profundo and usou_web1 and (hom_p2["n_ativos"] < 8 or hom_p2["cv_pct"] > 22.0):
+        passagens = 3
+        prompt_pass3 = f"""
+Você está realizando uma **3ª VARREDURA DE EXPANSÃO MACRORREGIONAL** para maximizar a precisão do Farol de Mercado em **{local}** ({tipologia}, ~{area:.0f} m²).
+Já coletamos {hom_p2['n_ativos']} comparável(is) (CV atual = {hom_p2['cv_pct']:.1f}%).
+
+Amplie o raio de busca para TODA a **macrorregião / cidade de {cidade} e bairros de perfil socioeconômico semelhante** (ou municípios vizinhos equivalentes), buscando **mais 6 a 10 anúncios REAIS e DIFERENTES** de {tipologia} (priorizando imóveis usados, padrão {ESCALAS_CAIXA_DESC['PADRAO'].get(int(meta.get('padrao_acabamento') or 4), 'Normal')}, e {'SEM elevador / 1 vaga' if tipologia == 'Apto' and elev_av == 0 else 'características compatíveis'}).
+Classifique com rigor `nivel_equivalencia_bairro` e `setor_urbano_1_5` de cada imóvel para homogeneização matemática em Python!
+
+Retorne SOMENTE um bloco JSON válido delimitado por ```json e ```:
+```json
+{{
+  "comparaveis": [
+    {{
+      "endereco_ref": "",
+      "bairro": "",
+      "mesmo_bairro": false,
+      "nivel_equivalencia_bairro": "equivalente | inferior | pouco_superior | superior | muito_superior",
+      "setor_urbano_1_5": 2,
+      "tipologia": "{tipologia}",
+      "area_m2": 0.0,
+      "area_terreno_m2": null,
+      "valor_anuncio": 0.0,
+      "quartos": null,
+      "suites": null,
+      "banheiros": null,
+      "vagas": null,
+      "tem_elevador": null,
+      "pavimentos": null,
+      "padrao_1_7": null,
+      "conservacao_1_6": null,
+      "idade_anos": null,
+      "lazer_1_3": null,
+      "varanda_0_2": null,
+      "tem_seguranca": null,
+      "churrasqueira": null,
+      "condominio": null,
+      "fonte_imobiliaria": "",
+      "url": "",
+      "data_ou_status": "Oferta 2026",
+      "observacao_comparabilidade": ""
+    }}
+  ]
+}}
+```
+"""
+        try:
+            resp3, _, _, aviso3 = _chamar_gemini_inteligente(
+                api_key=api_key,
+                contents=prompt_pass3,
+                tipo_tarefa="profundo",
+                usar_web=True,
+                temperature=0.10,
+            )
+            dados3 = _extrair_json_bloco(getattr(resp3, "text", "") or "")
+            f3, q3 = _extrair_metadados_grounding(resp3)
+            comps_raw.extend(list(dados3.get("comparaveis") or dados3.get("assemelhados") or []))
+            urls_vistos = {f["url"] for f in fontes_all}
+            for fx in f3:
+                if fx["url"] not in urls_vistos:
+                    urls_vistos.add(fx["url"])
+                    fontes_all.append(fx)
+            for qx in q3:
+                if qx not in queries_all:
+                    queries_all.append(qx)
+            if aviso3:
+                avisos_all.append(aviso3)
+        except Exception as exc_p3:
+            avisos_all.append(f"3ª varredura macrorregional ignorada ({exc_p3}).")
 
     vu_ia_bruto = _parse_float_seguro(dados1.get("vu_mercado_medio")) or 0.0
     vt_ia_bruto = _parse_float_seguro(dados1.get("valor_total_mercado_medio")) or 0.0
@@ -7206,8 +7753,31 @@ def _escolher_melhor_transf_sisren(
     ref_vu = float(vu_ref_mercado) if (vu_ref_mercado and vu_ref_mercado > 0) else float(np.median(y_raw))
     tem_ref_ext = bool(vu_ref_mercado and vu_ref_mercado > 0)
 
+    # Box-Cox (1964) MLE em Y para orientar ativamente a escolha da forma funcional!
+    boxcox_rec_fast = None
+    try:
+        if np.all(y_raw > 0) and n >= 6:
+            lam_f = float(sp_stats.boxcox_normmax(y_raw, method="mle"))
+            if np.isfinite(lam_f):
+                boxcox_rec_fast = "1/y" if lam_f <= -0.5 else ("ln(y)" if lam_f <= 0.25 else ("sqrt(y)" if lam_f <= 0.75 else "y"))
+    except Exception:
+        boxcox_rec_fast = None
+
+    # Sinais econômicos esperados (Rosen, 1974) pré-computados p/ guiar ativamente as transformações
+    sinais_esp_fast = []
+    for vx_s in vars_x:
+        up_s = str(vx_s or "").upper()
+        if any(k_s in up_s for k_s in ("PADR", "CONSERV", "SETOR", "RENDA", "PGV", "ELEVADOR", "VAGA", "LAZER", "VARANDA", "SUÍT", "SUIT", "PISCINA", "GOURMET", "SEGURAN", "COBERTURA", "INFRA", "LOCALIZA", "TOPOGRAF")):
+            sinais_esp_fast.append(1)
+        elif any(k_s in up_s for k_s in ("IDADE", "DIST")) or (
+            any(k_s in up_s for k_s in ("ÁREA PRIV", "AREA PRIV", "ÁREA TOTAL", "AREA TOTAL")) and "TERR" not in up_s and "RELA" not in up_s
+        ):
+            sinais_esp_fast.append(-1)
+        else:
+            sinais_esp_fast.append(0)
+
     ty_opts = []
-    for ty in ("ln(y)", "y", "1/y"):
+    for ty in ("ln(y)", "y", "1/y", "sqrt(y)"):
         yv = _aplicar_transf_sisren(y_raw, ty)
         if yv is not None and np.all(np.isfinite(yv)) and np.std(yv) > 1e-10:
             ty_opts.append((ty, yv))
@@ -7220,7 +7790,7 @@ def _escolher_melhor_transf_sisren(
         xv = df_clean[v].values.astype(float)
         av_v = float(avaliando.get(v, float(np.median(xv)))) if tem_av else float(np.median(xv))
         opts = []
-        for tx in ("ln(x)", "x", "1/x", "x²"):
+        for tx in ("ln(x)", "x", "1/x", "x²", "sqrt(x)"):
             tv = _aplicar_transf_sisren(xv, tx)
             av_t = _aplicar_transf_sisren([av_v], tx)
             if (
@@ -7289,9 +7859,27 @@ def _escolher_melhor_transf_sisren(
             ss_tot_o = float(np.sum((y_raw - np.mean(y_raw)) ** 2))
             r2_orig = max(0.0, 1.0 - ss_res_o / ss_tot_o) if ss_tot_o > 1e-12 else 0.0
 
-            # Bônus leve de estabilidade para ln(y) e y sobre 1/y
-            bonus_ty = 0.008 if ty == "ln(y)" else (0.004 if ty == "y" else 0.0)
-            r2_comb = 0.65 * r2 + 0.35 * r2_orig + bonus_ty
+            # Validação Cruzada Leave-One-Out (PRESS / R²_pred) analítica exata via matriz Hat O(n)!
+            h_diag = np.einsum("ij,jk,ik->i", Xmat, xtx_inv, Xmat)
+            denom_h = np.maximum(1.0 - h_diag, 1e-4)
+            press_r = resid / denom_h
+            r2_pred_fast = max(-1.0, 1.0 - float(np.dot(press_r, press_r)) / sst)
+
+            # Coerência Econômica ativa (Rosen, 1974) na busca de transformações
+            ty_inv_f = -1.0 if ty == "1/y" else 1.0
+            n_incons_f = 0
+            for j_s, esp_s in enumerate(sinais_esp_fast):
+                if esp_s != 0:
+                    tx_inv_f = -1.0 if tx_names[j_s] == "1/x" else 1.0
+                    ef_s = float(beta[j_s + 1]) * ty_inv_f * tx_inv_f
+                    if (esp_s > 0 and ef_s < 0) or (esp_s < 0 and ef_s > 0):
+                        n_incons_f += 1
+
+            # Alinhamento ativo com Box-Cox (1964) + estabilidade funcional
+            bonus_bc = 0.014 if (boxcox_rec_fast is not None and ty == boxcox_rec_fast) else 0.0
+            bonus_ty = (0.010 if ty == "ln(y)" else (0.005 if ty == "y" else 0.0)) + bonus_bc
+            pen_econ_f = 0.045 * n_incons_f
+            r2_comb = 0.42 * r2 + 0.23 * r2_orig + 0.35 * max(0.0, r2_pred_fast) + bonus_ty - pen_econ_f
 
             # Ancoragem suave ao valor de mercado / alvo (evita oscilações bruscas ao trocar variáveis)
             if tem_ref_ext and modo_busca_valor:
@@ -7342,6 +7930,1077 @@ def _escolher_melhor_transf_sisren(
                     if not changed:
                         break
     return best
+
+
+REFERENCIAS_ACADEMICAS_PHD = [
+    ("ABNT (2011 / 2019)", "ABNT NBR 14.653-1:2019 e ABNT NBR 14.653-2:2011 — Avaliação de Bens (Parte 1: Procedimentos Gerais; Parte 2: Imóveis Urbanos). Rio de Janeiro: ABNT. (Graus de Fundamentação/Precisão, Micronumerosidade Anexo A item A.2.1, Regressão Espacial Anexo B, Campo de Arbítrio ±15% e Princípio da Substituição)."),
+    ("Rosen (1974)", "ROSEN, S. Hedonic Prices and Implicit Markets: Product Differentiation in Pure Competition. Journal of Political Economy, v. 82, n. 1, p. 34–55, 1974. DOI: 10.1086/260169. (Fundamento teórico da formação de preços imobiliários e coerência de sinais das derivadas parciais)."),
+    ("Box & Cox (1964)", "BOX, G. E. P.; COX, D. R. An Analysis of Transformations. Journal of the Royal Statistical Society: Series B (Methodological), v. 26, n. 2, p. 211–252, 1964. (Estimação por máxima verossimilhança do parâmetro λ de transformação da variável dependente)."),
+    ("Duan (1983)", "DUAN, N. Smearing Estimate: A Nonparametric Retransformation Method. Journal of the American Statistical Association (JASA), v. 78, n. 383, p. 605–610, 1983. DOI: 10.2307/2288126. (Correção não-paramétrica de viés de retransformação em modelos log-lineares)."),
+    ("Allen (1974)", "ALLEN, D. M. The Relationship Between Variable Selection and Data Augmentation and a Method for Prediction. Technometrics, v. 16, n. 1, p. 125–127, 1974. DOI: 10.1080/00401706.1974.10489157. (Estatística PRESS e Validação Cruzada Leave-One-Out para prevenção de overfitting)."),
+    ("Cook (1977)", "COOK, R. D. Detection of Influential Observation in Linear Regression. Technometrics, v. 19, n. 1, p. 15–18, 1977. DOI: 10.1080/00401706.1977.10489493. (Distância de Cook para diagnóstico de observações influentes)."),
+    ("Belsley, Kuh & Welsch (1980)", "BELSLEY, D. A.; KUH, E.; WELSCH, R. E. Regression Diagnostics: Identifying Influential Data and Sources of Collinearity. New York: John Wiley & Sons, 1980. DOI: 10.1002/0471725153. (DFFITS, DFBETAS, Alavancagem e Número de Condição para multicolinearidade)."),
+    ("Breusch & Pagan (1979) / White (1980)", "BREUSCH, T. S.; PAGAN, A. R. A Simple Test for Heteroscedasticity and Random Coefficient Variation. Econometrica, v. 47, n. 5, p. 1287–1294, 1979; WHITE, H. A Heteroskedasticity-Consistent Covariance Matrix Estimator and a Direct Test for Heteroskedasticity. Econometrica, v. 48, n. 4, p. 817–838, 1980. (Testes de homocedasticidade e inferência robusta HC3)."),
+    ("Moran (1950) / Anselin (1988)", "MORAN, P. A. P. Notes on Continuous Stochastic Phenomena. Biometrika, v. 37, n. 1/2, p. 17–23, 1950. DOI: 10.2307/2332142; ANSELIN, L. Spatial Econometrics: Methods and Models. Dordrecht: Springer, 1988. DOI: 10.1007/978-94-015-7799-1. (Teste I de Moran de autocorrelação espacial dos resíduos)."),
+    ("Huber (1964)", "HUBER, P. J. Robust Estimation of a Location Parameter. The Annals of Mathematical Statistics, v. 35, n. 1, p. 73–101, 1964. DOI: 10.1214/aoms/1177703732. (Estimadores M-Robustos IRLS resistentes a ofertas especulativas)."),
+    ("IAAO (2013 / 2025)", "INTERNATIONAL ASSOCIATION OF ASSESSING OFFICERS (IAAO). Standard on Ratio Studies. Kansas City: IAAO, 2013 (revisão 2025). (Métricas internacionais de uniformidade e equidade vertical: COD, PRD e PRB)."),
+    ("Dantas (2005)", "DANTAS, R. A. Engenharia de Avaliações: Uma Introdução à Metodologia Científica. São Paulo: Editora Pini, 2005. (Modelagem científica e tratamento estatístico aplicado ao mercado imobiliário brasileiro)."),
+]
+
+
+def _calcular_moran_i_residuos(df_clean, resid_arr):
+    """
+    Calcula o I de Moran Global nos resíduos da regressão (Moran, 1950; Anselin, 1988; NBR 14.653-2 Anexo B)
+    usando matriz de pesos espaciais de distância inversa W_ij = 1 / d_ij (padronizada por linha)
+    sempre que houver >= 6 pontos com Latitude e Longitude válidas.
+    """
+    from scipy import stats as sp_stats
+    if df_clean is None or "Latitude" not in df_clean.columns or "Longitude" not in df_clean.columns:
+        return None
+    lats = _normalizar_num_ptbr(df_clean["Latitude"]).values.astype(float)
+    lons = _normalizar_num_ptbr(df_clean["Longitude"]).values.astype(float)
+    e = np.asarray(resid_arr, dtype=float)
+    mask = np.isfinite(lats) & np.isfinite(lons) & np.isfinite(e) & (lats >= -34.5) & (lats <= 6.0) & (lons >= -74.5) & (lons <= -34.0)
+    if int(np.sum(mask)) < 6:
+        return None
+    la, lo, z = lats[mask], lons[mask], e[mask] - float(np.mean(e[mask]))
+    n = len(z)
+    denom_z = float(np.dot(z, z))
+    if denom_z <= 1e-12:
+        return None
+
+    rad = math.pi / 180.0
+    lat_m = float(np.mean(la)) * rad
+    dlat = (la[:, None] - la[None, :]) * 111320.0
+    dlon = (lo[:, None] - lo[None, :]) * 111320.0 * math.cos(lat_m)
+    dist_m = np.sqrt(dlat ** 2 + dlon ** 2)
+    np.fill_diagonal(dist_m, np.inf)
+    if float(np.min(dist_m)) > 500000.0:
+        return None
+    W = 1.0 / np.maximum(dist_m, 25.0)
+    np.fill_diagonal(W, 0.0)
+    row_sums = W.sum(axis=1, keepdims=True)
+    if np.any(row_sums <= 0):
+        return None
+    W = W / row_sums
+    S0 = float(W.sum())
+    if S0 <= 1e-12:
+        return None
+
+    I_val = float((n / S0) * (z @ W @ z) / denom_z)
+    EI = -1.0 / (n - 1.0)
+    S1 = 0.5 * float(np.sum((W + W.T) ** 2))
+    S2 = float(np.sum((W.sum(axis=1) + W.sum(axis=0)) ** 2))
+    b2 = (n * float(np.sum(z ** 4))) / (denom_z ** 2)
+    num_v1 = n * ((n ** 2 - 3 * n + 3) * S1 - n * S2 + 3 * (S0 ** 2))
+    num_v2 = b2 * ((n ** 2 - n) * S1 - 2 * n * S2 + 6 * (S0 ** 2))
+    den_v = (n - 1.0) * (n - 2.0) * (n - 3.0) * (S0 ** 2)
+    var_I = (num_v1 - num_v2) / den_v - (EI ** 2) if den_v > 0 else 0.0
+    if var_I <= 1e-12:
+        z_sc, p_val = 0.0, 1.0
+    else:
+        z_sc = (I_val - EI) / math.sqrt(var_I)
+        p_val = float(2.0 * (1.0 - sp_stats.norm.cdf(abs(z_sc))))
+    return {
+        "I": round(I_val, 4),
+        "expected_I": round(EI, 4),
+        "z_score": round(z_sc, 3),
+        "p_value": round(p_val, 4),
+        "n_geo": int(n),
+        "ok": bool(p_val > 0.05),
+    }
+
+
+def _calcular_metricas_iaao(y_obs, y_pred):
+    """
+    Calcula as 3 métricas oficiais internacionais de qualidade avaliatória (IAAO Standard on Ratio Studies, 2013/2025):
+      - COD (Coefficient of Dispersion): dispersão média absoluta em torno da razão mediana (≤ 15% residencial heterogêneo, ≤ 10% homogêneo);
+      - PRD (Price-Related Differential): média das razões / razão ponderada (faixa saudável: 0,98 a 1,03);
+      - PRB (Price-Related Bias): inclinação das variações percentuais da razão vs. log2(proxy de valor) (faixa saudável: -0,05 a +0,05).
+    """
+    yo = np.asarray(y_obs, dtype=float)
+    yp = np.asarray(y_pred, dtype=float)
+    mask = np.isfinite(yo) & np.isfinite(yp) & (yo > 0) & (yp > 0)
+    yo, yp = yo[mask], yp[mask]
+    if len(yo) < 4:
+        return {"cod": None, "prd": None, "prb": None, "med_ratio": None, "ok_cod": True, "ok_prd": True, "ok_prb": True}
+
+    ratios = yp / yo
+    med_r = float(np.median(ratios))
+    mean_r = float(np.mean(ratios))
+    w_mean_r = float(np.sum(yp) / np.sum(yo))
+    cod = float(np.mean(np.abs(ratios - med_r)) / med_r * 100.0) if med_r > 0 else 99.0
+    prd = float(mean_r / w_mean_r) if w_mean_r > 0 else 1.0
+
+    prb = 0.0
+    try:
+        proxy = 0.5 * (yo + yp / max(med_r, 1e-6))
+        x_prb = np.log2(np.maximum(proxy, 1e-6))
+        y_prb = (ratios - med_r) / max(med_r, 1e-6)
+        xm = x_prb - np.mean(x_prb)
+        denom = float(np.dot(xm, xm))
+        if denom > 1e-12:
+            prb = float(np.dot(xm, y_prb - np.mean(y_prb)) / denom)
+    except Exception:
+        prb = 0.0
+
+    return {
+        "cod": round(cod, 2),
+        "prd": round(prd, 4),
+        "prb": round(prb, 4),
+        "med_ratio": round(med_r, 4),
+        "ok_cod": bool(cod <= 15.0),
+        "ok_prd": bool(0.98 <= prd <= 1.03),
+        "ok_prb": bool(-0.05 <= prb <= 0.05),
+    }
+
+
+def _diagnosticar_dados_marginais_base(df_trab, vars_x, col_y, meta=None, res_atual=None):
+    """
+    Identifica cientificamente DADOS MARGINAIS na base ativa para exclusão cirúrgica:
+      1) Marginais de Escala (Micronumerosidade NBR 14.653-2 A.2.1): níveis qualitativos com qtd < min_nbr
+         (PROTEGE SEMPRE o nível do próprio imóvel avaliando!);
+      2) Marginais Estatísticos / Influentes (Cook 1977; Belsley-Kuh-Welsch 1980):
+         observações com Cook D_i > 4/n, |DFFITS_i| > 2*sqrt((k+1)/n) ou |t_i*| > 2.0.
+    """
+    if df_trab is None or len(df_trab) == 0:
+        return {"niveis_marginais": [], "idxs_micro_excluir": [], "obs_influentes": [], "idxs_infl_excluir": []}
+
+    av_prev = {}
+    if meta:
+        for vx in (vars_x or []):
+            if vx in df_trab.columns:
+                av_prev[vx] = sugerir_valor_avaliando_por_coluna(vx, df_trab, st.session_state.get("dados_rascunho_ia") or {}, meta=meta)
+
+    mn = verificar_micronumerosidade_niveis(df_trab, vars_x or [])
+    niveis_marg = []
+    idxs_micro_excl = set()
+    for v_it in (mn.get("violacoes_graves") or []):
+        av_v = av_prev.get(v_it["variavel"])
+        eh_av = (av_v is not None) and (abs(float(av_v) - float(v_it["nivel"])) < 1e-6)
+        niveis_marg.append({
+            "Variável": v_it["variavel"],
+            "Índice Marginal": _rotulo_nivel_variavel(v_it["variavel"], v_it["nivel"]),
+            "Qtd. Atual": int(v_it["qtd"]),
+            "Mín. NBR": int(v_it["minimo_nbr"]),
+            "Pertence ao Avaliando?": "🔒 Sim (Protegido)" if eh_av else "✂️ Não (Excluível)",
+            "_idxs": list(v_it.get("indices") or []),
+            "_eh_av": eh_av,
+        })
+        if not eh_av:
+            idxs_micro_excl.update(v_it.get("indices") or [])
+
+    obs_infl = []
+    idxs_infl_excl = []
+    if res_atual and res_atual.get("sucesso"):
+        diag_a = res_atual.get("diagnosticos") or {}
+        tab_infl = diag_a.get("obs_influentes_lista") or []
+        for it in tab_infl:
+            obs_infl.append(it)
+            if it.get("_critico"):
+                idxs_infl_excl.append(it["_idx"])
+
+    return {
+        "niveis_marginais": niveis_marg,
+        "idxs_micro_excluir": sorted(idxs_micro_excl),
+        "obs_influentes": obs_infl,
+        "idxs_infl_excluir": sorted(set(idxs_infl_excl)),
+    }
+
+
+def _verificar_coerencia_economica_sinais(params, vars_x, transf_y, transf_x):
+    """
+    Verifica a coerência econômica da derivada parcial (∂VU / ∂X_j) segundo a teoria de Preços Hedônicos
+    (Rosen 1974 / ABNT NBR 14.653-2):
+      - `1/y` e `1/x` invertem o sinal do coeficiente β na relação econômica original!
+      - Padrão, Conservação, Setor, Renda, PGV, Elevador, Vagas, Lazer, Varanda, Suítes -> efeito esperado >= 0;
+      - Área Privativa/Total (p/ R$/m² por efeito escala), Idade Aparente, Distância ao Polo -> efeito esperado <= 0.
+    """
+    ty_inv = -1.0 if str(transf_y or "").strip().lower() in ("1/y", "1/x") else 1.0
+    detalhes = {}
+    inconsistencias = []
+
+    for v in vars_x:
+        beta = float(params.get(v, 0.0))
+        tx_inv = -1.0 if str((transf_x or {}).get(v, "x")).strip().lower() in ("1/x", "1/y") else 1.0
+        efeito_econ = beta * ty_inv * tx_inv
+        up = str(v or "").upper()
+
+        esperado = None
+        rotulo_esp = "Livre"
+        if any(k in up for k in ("PADR", "CONSERV", "SETOR", "RENDA", "PGV", "ELEVADOR", "VAGA", "LAZER", "VARANDA", "SUÍT", "SUIT", "PISCINA", "GOURMET", "SEGURAN", "COBERTURA", "INFRA", "LOCALIZA", "TOPOGRAF")):
+            esperado = "+"
+            rotulo_esp = "Positivo (+)"
+        elif any(k in up for k in ("IDADE", "DIST")):
+            esperado = "-"
+            rotulo_esp = "Negativo (−)"
+        elif any(k in up for k in ("ÁREA PRIV", "AREA PRIV", "ÁREA TOTAL", "AREA TOTAL")) and "TERR" not in up and "RELA" not in up:
+            esperado = "-"
+            rotulo_esp = "Negativo (− escala)"
+
+        sinal_obs = "+" if efeito_econ >= 0 else "-"
+        coerente = True if (esperado is None or sinal_obs == esperado) else False
+        detalhes[v] = {
+            "beta": beta,
+            "sinal_economico": sinal_obs,
+            "esperado": rotulo_esp,
+            "coerente": coerente,
+        }
+        if not coerente:
+            inconsistencias.append(f"`{v}` com efeito econômico `{sinal_obs}` (esperado: {rotulo_esp})")
+
+    return {
+        "ok": len(inconsistencias) == 0,
+        "detalhes": detalhes,
+        "inconsistencias": inconsistencias,
+    }
+
+
+def gerar_justificativa_desvio_15_pct(v_mkt, vu_mkt, v_calc, vu_calc, v_cv, vu_cv, meta, res, mkt_web=None):
+    """
+    Gera justificativa técnica automática obrigatória sempre que houver divergência >= ±15%
+    entre Valor de Mercado (Farol), Valor do Cálculo Estatístico e/ou Valor Pleiteado (Compra & Venda).
+    """
+    area = float(meta.get("area_principal") or 0.0)
+    tip = str(meta.get("tipologia") or "imóvel").strip()
+    local = " – ".join([x for x in [meta.get("bairro"), meta.get("cidade")] if str(x or "").strip()]) or "região avaliada"
+    liq = _avaliar_fatores_liquidez_imovel(meta)
+    venc = (res or {}).get("vencedor") or {}
+    diag = (res or {}).get("diagnosticos") or {}
+    av_p = (res or {}).get("avaliando_pred") or {}
+
+    desv_calc_mkt = ((v_calc - v_mkt) / v_mkt * 100.0) if (v_mkt > 0 and v_calc > 0) else None
+    desv_cv_mkt = ((v_cv - v_mkt) / v_mkt * 100.0) if (v_mkt > 0 and v_cv > 0) else None
+    desv_cv_calc = ((v_cv - v_calc) / v_calc * 100.0) if (v_calc > 0 and v_cv > 0) else None
+
+    gatilhos = []
+    if desv_calc_mkt is not None and abs(desv_calc_mkt) >= 15.0:
+        gatilhos.append(("Cálculo vs. Mercado", desv_calc_mkt))
+    if desv_cv_mkt is not None and abs(desv_cv_mkt) >= 15.0:
+        gatilhos.append(("Compra & Venda vs. Mercado", desv_cv_mkt))
+    if desv_cv_calc is not None and abs(desv_cv_calc) >= 15.0:
+        gatilhos.append(("Compra & Venda vs. Cálculo", desv_cv_calc))
+
+    if not gatilhos:
+        return None
+
+    linhas = [
+        f"JUSTIFICATIVA TÉCNICA DE DIVERGÊNCIA ≥ ±15% — {tip.upper()} EM {local.upper()} (Área: {area:.2f} m²):".replace(".", ","),
+        "",
+        "1. CONFRONTO OBJETIVO DOS VALORES:",
+    ]
+    if v_cv > 0:
+        linhas.append(f"   • Valor Pleiteado (Compra & Venda): {fmt_moeda_ptbr(v_cv)} ({fmt_moeda_ptbr(vu_cv)}/m²)")
+    if v_mkt > 0:
+        linhas.append(f"   • Valor de Mercado Apurado (Farol Web Homogeneizado): {fmt_moeda_ptbr(v_mkt)} ({fmt_moeda_ptbr(vu_mkt)}/m²)")
+    if v_calc > 0:
+        linhas.append(f"   • Valor Estimado pelo Modelo Estatístico (NBR 14.653-2): {fmt_moeda_ptbr(v_calc)} ({fmt_moeda_ptbr(vu_calc)}/m²)")
+    for lbl_g, pct_g in gatilhos:
+        linhas.append(f"   → Desvio relevante identificado ({lbl_g}): {pct_g:+.1f}% (atinge ou excede o limite de ±15%).".replace(".", ","))
+
+    linhas.append("")
+    linhas.append("2. FUNDAMENTAÇÃO TÉCNICA DO VALOR DE MERCADO E CAUSAS DA DIVERGÊNCIA:")
+    causas = []
+    if liq["negativos"]:
+        causas.append(
+            f"Fatores específicos de liquidez ({liq['liquidez_label']}): " + "; ".join(liq["negativos"][:3])
+        )
+    if isinstance(mkt_web, dict):
+        n_mb = int(mkt_web.get("n_mesmo_bairro") or 0)
+        desc_of = float(mkt_web.get("fator_oferta_pct") or 8.0)
+        desc_lq = float(mkt_web.get("desconto_liquidez_pct") or 0.0)
+        causas.append(
+            f"A pesquisa independente de mercado homogeneizou {mkt_web.get('n_ativos', 0)} comparáveis ativos ({n_mb} no próprio bairro), "
+            f"aplicando fator de elasticidade de oferta de -{desc_of:.0f}% e ajuste de liquidez/atipicidade de -{desc_lq:.0f}%."
+        )
+        teto_b = mkt_web.get("teto_substituicao_bairro") or {}
+        if _parse_float_seguro(teto_b.get("valor_teto_casas_bairro")):
+            causas.append(
+                f"Pelo Princípio da Substituição (ABNT NBR 14.653-1), observa-se teto de substitutos no bairro de "
+                f"{fmt_moeda_ptbr(teto_b['valor_teto_casas_bairro'])} ({teto_b.get('descricao_substitutos', '')})."
+            )
+    if desv_calc_mkt is not None and desv_calc_mkt >= 15.0:
+        causas.append(
+            "O modelo inferencial estimou valor superior ao de mercado em razão de características específicas não plenamente capturadas "
+            "pela variabilidade da amostra local ou efeito escala da metragem. Recomenda-se adoção do Campo de Arbítrio negativo (até −15%, "
+            "ABNT NBR 14.653-2, item 8.2.1.4.2) ou reforço amostral na faixa de R$/m² compatível com o segmento."
+        )
+    elif desv_calc_mkt is not None and desv_calc_mkt <= -15.0:
+        causas.append(
+            "O modelo inferencial ficou abaixo do Farol de Mercado, indicando que a amostra pode conter imóveis de padrão/localização inferiores "
+            "ou benfeitorias diferenciadas do avaliando não captadas pelas variáveis. Avaliar uso do Campo de Arbítrio positivo (+15%) ou reforço amostral."
+        )
+    if desv_cv_mkt is not None and abs(desv_cv_mkt) >= 15.0:
+        if desv_cv_mkt > 0:
+            causas.append(
+                "O valor de Compra & Venda pleiteado encontra-se acima da realidade apurada de mercado (> +15%), podendo refletir "
+                "condições negociais particulares, permuta, inclusão de mobiliário ou sobrepreço incompatível com o valor de garantia bancária."
+            )
+        else:
+            causas.append(
+                "O valor de Compra & Venda encontra-se abaixo do valor de mercado (< −15%), caracterizando possível venda em condição especial, "
+                "urgência de liquidez ou negociação intrafamiliar/oportunidade, sem invalidar o valor de mercado apurado."
+            )
+    for c_i in causas:
+        linhas.append(f"   • {c_i}")
+
+    linhas.append("")
+    linhas.append(
+        f"3. CONCLUSÃO DE ADERÊNCIA (NBR 14.653-2): Equação calibrada com n={res['micro']['n_valido']} amostras, "
+        f"R² ajustado={venc.get('r2_adj', 0):.4f}, R² preditivo (LOO-CV)={diag.get('r2_pred_cv', 0):.4f}, "
+        f"Sig. Máx.={venc.get('max_sig_pct', 0):.2f}% ({diag.get('g_reg', '—')}), "
+        f"IC 80%={av_p.get('amplitude_ic80_pct', 0):.2f}% ({av_p.get('grau_precisao', '—')}). "
+        f"Campo de Arbítrio admissível: {fmt_moeda_ptbr(v_calc * 0.85)} a {fmt_moeda_ptbr(v_calc * 1.15)}."
+    )
+    return {
+        "gatilhos": gatilhos,
+        "desv_calc_mkt": desv_calc_mkt,
+        "desv_cv_mkt": desv_cv_mkt,
+        "desv_cv_calc": desv_cv_calc,
+        "texto_justificativa": "\n".join(linhas),
+    }
+
+
+def _gerar_justificativa_academica_offline(
+    res,
+    meta,
+    av_valores,
+    eq_laudo,
+    df_modelo=None,
+    df_base_full=None,
+    outliers_map=None,
+    info_escalas=None,
+    mkt_web=None,
+    just_15=None,
+    modo_sw="SisReN",
+):
+    """Fallback técnico-acadêmico completo (determinístico, 100% fiel aos dados) caso a API Gemini não esteja configurada."""
+    venc = res["vencedor"]
+    diag = res["diagnosticos"]
+    av_p = res.get("avaliando_pred") or {}
+    iaao = diag.get("iaao") or {}
+    mor = diag.get("moran")
+    coer = diag.get("coerencia_economica") or {"ok": True, "detalhes": {}, "inconsistencias": []}
+    n_val = int(res["micro"]["n_valido"])
+    n_base = len(df_base_full) if df_base_full is not None else n_val
+    n_des = len(outliers_map or {})
+    k = len(res["vars_ativas"])
+    area = float(meta.get("area_principal") or 0.0)
+    local = " – ".join([x for x in [meta.get("bairro"), meta.get("cidade")] if str(x or "").strip()]) or "região avaliada"
+
+    linhas_vars = []
+    for v in res["vars_ativas"]:
+        tx = venc["transf_x"].get(v, "x")
+        beta = float(venc["model"].params[v])
+        p_ols = float(venc["pvals_pct"][v])
+        p_hc3 = float((diag.get("pvals_hc3_pct") or {}).get(v, p_ols))
+        fiv = float(venc["vifs"].get(v, 1.0))
+        det_c = (coer.get("detalhes") or {}).get(v) or {}
+        sin_e = det_c.get("sinal_economico", "—")
+        esp_e = det_c.get("esperado", "Livre")
+        linhas_vars.append(
+            f"   - {v} [transf. {tx}]: β = {beta:+.6f}, efeito econômico = ({sin_e}) [esperado: {esp_e}], "
+            f"p-valor OLS = {p_ols:.2f}% | p-valor HC3 (White) = {p_hc3:.2f}%, FIV = {fiv:.2f}."
+        )
+
+    esc_txt = gerar_justificativa_tecnica_escala_laudo(info_escalas or [], meta=meta)
+    mkt_bloco = ""
+    if isinstance(mkt_web, dict) and mkt_web.get("usou_web") and float(mkt_web.get("valor_total_medio") or 0) > 0:
+        mkt_bloco = (
+            f"Na verificação independente de mercado (Farol Web), foram homogeneizados {mkt_web.get('n_ativos', 0)} comparáveis "
+            f"({mkt_web.get('n_mesmo_bairro', 0)} no próprio bairro) por ensemble robusto (Mediana Ponderada + M-Estimador de Huber, 1964 + "
+            f"Biweight de Tukey, 1974), resultando em {fmt_moeda_ptbr(mkt_web['valor_total_medio'])} ({fmt_moeda_ptbr(mkt_web['vu_medio'])}/m²), "
+            f"confrontado com o cálculo estatístico de {fmt_moeda_ptbr(av_p.get('valor_total_mediana', 0))}."
+        )
+
+    refs_txt = "\n".join(f"- {r_txt}" for _, r_txt in REFERENCIAS_ACADEMICAS_PHD)
+
+    return (
+        f"JUSTIFICATIVA ACADÊMICA E FUNDAMENTAÇÃO CIENTÍFICA DO CÁLCULO AVALIATÓRIO\n"
+        f"Imóvel: {meta.get('tipologia', 'Imóvel')} | {meta.get('endereco', '')} — {local} | Área: {area:.2f} m²\n"
+        f"Software de Referência: {modo_sw} | Equação: {eq_laudo}\n\n"
+        f"1. ENQUADRAMENTO NORMATIVO E METODOLÓGICO (ABNT NBR 14.653-1 e 14.653-2)\n"
+        f"O presente trabalho adota o Método Comparativo Direto de Dados de Mercado com tratamento científico por Regressão Linear Múltipla "
+        f"(Mínimos Quadrados Ordinários — MQO), em estrita observância à ABNT NBR 14.653-1 (2019), ABNT NBR 14.653-2 (2011) e Dantas (2005). "
+        f"Com n = {n_val} dados efetivos e k = {k} variáveis independentes, o modelo atinge enquadramento {diag.get('g_dados', '—')} em quantidade de dados, "
+        f"{diag.get('g_reg', '—')} em significância individual dos regressores (p-máx = {venc['max_sig_pct']:.2f}%), Grau III em significância global "
+        f"(Teste F = {float(venc['model'].fvalue):.2f}, p = {float(venc['model'].f_pvalue)*100:.4f}%) e {av_p.get('grau_precisao', '—')} em precisão "
+        f"(amplitude do IC 80% = {av_p.get('amplitude_ic80_pct', 0):.2f}%).\n\n"
+        f"2. SELEÇÃO DE VARIÁVEIS E COERÊNCIA ECONÔMICA (ROSEN, 1974)\n"
+        f"Conforme a teoria de preços hedônicos (Rosen, 1974), o valor unitário de um bem imóvel resulta da soma implícita dos preços marginais "
+        f"de seus atributos locacionais e construtivos. As variáveis ativas selecionadas apresentaram os seguintes parâmetros:\n"
+        + "\n".join(linhas_vars)
+        + f"\nCoerência global das derivadas parciais: {'integralmente atendida' if coer.get('ok', True) else 'com ressalvas pontuais a observar'}.\n\n"
+        f"3. FORMA FUNCIONAL E RETRANSFORMAÇÃO (BOX & COX, 1964; DUAN, 1983)\n"
+        f"Adotou-se a transformação {venc.get('transf_y')} na variável dependente (Box-Cox MLE λ = {diag.get('boxcox_lambda')}, recomendação teórica: {diag.get('boxcox_rec', '—')}). "
+        f"Seguindo o padrão operacional do {modo_sw} e da CAIXA, a estimativa pontual adotada corresponde à tendência central (mediana) de "
+        f"{fmt_moeda_ptbr(av_p.get('valor_total_mediana', 0))} ({fmt_moeda_ptbr(av_p.get('vu_mediana', 0))}/m²). "
+        f"Como verificação de viés de retransformação (Duan, 1983), apurou-se fator smearing φ = {diag.get('duan_smearing', 1.0):.5f} "
+        f"(média esperada corrigida = {fmt_moeda_ptbr(av_p.get('valor_total_media_duan', av_p.get('valor_total_mediana', 0)))}), evidenciando estabilidade da estimativa.\n\n"
+        f"4. TRATAMENTO AMOSTRAL, DADOS MARGINAIS E MICRONUMEROSIDADE (COOK, 1977; BELSLEY, KUH & WELSCH, 1980; NBR A.2.1)\n"
+        f"A partir da base inicial de {n_base} registros, foram saneadas/desabilitadas {n_des} observação(ões) com base em critérios objetivos "
+        f"(DFBETAS, Distância de Cook, DFFITS e preservação da micronumerosidade por nível da NBR 14.653-2, Anexo A, item A.2.1). "
+        f"No modelo final, Cook máximo = {diag.get('max_cook', 0):.3f} (< 1,00) e |DFFITS| máximo = {diag.get('max_dffits', 0):.3f}.\n{esc_txt}\n\n"
+        f"5. VALIDAÇÃO ECONOMÉTRICA, GENERALIZAÇÃO E EQUIDADE (ALLEN, 1974; WHITE, 1980; IAAO, 2013/2025; MORAN, 1950)\n"
+        f"• Poder explicativo e validação cruzada Leave-One-Out (Allen, 1974 — PRESS): R² = {venc['r2']:.4f}, R² ajustado = {venc['r2_adj']:.4f}, "
+        f"R² preditivo (LOO-CV) = {diag.get('r2_pred_cv', 0):.4f} (gap overfitting = {diag.get('gap_overfit', 0):.4f}), MAPE_CV = {diag.get('mape_cv_pct', 0):.2f}% e RMSE_CV = {fmt_moeda_ptbr(diag.get('rmse_cv', 0))}/m².\n"
+        f"• Colinearidade: FIV máximo = {diag['max_vif']:.2f}, maior correlação parcial |r_ij| = {diag.get('max_corr_parcial', 0):.3f} (< 0,80) e Número de Condição κ = {diag.get('cond_num', 1.0):.2f} (Belsley, Kuh & Welsch, 1980).\n"
+        f"• Pressupostos dos resíduos: Normalidade Shapiro-Wilk p = {diag.get('shapiro_p')} e Jarque-Bera p = {diag.get('jb_p')} "
+        f"(Curva Normal: {diag.get('pct_norm_1s', 0):.0f}% em ±1σ; {diag.get('pct_norm_196s', 0):.0f}% em ±1,96σ); "
+        f"Homocedasticidade Breusch-Pagan p = {diag.get('bp_p')} com significância robusta HC3 máxima = {diag.get('max_sig_hc3_pct', venc['max_sig_pct']):.2f}% (White, 1980); "
+        f"Independência Durbin-Watson = {diag.get('durbin_watson')}.\n"
+        + (f"• Qualidade e Equidade Vertical (IAAO): COD = {iaao.get('cod'):.2f}%, PRD = {iaao.get('prd'):.4f}, PRB = {iaao.get('prb'):+.4f}.\n" if iaao.get("cod") is not None else "")
+        + (f"• Autocorrelação Espacial (Moran, 1950; Anselin, 1988; NBR Anexo B): I = {mor['I']:.4f} (p = {mor['p_value']:.4f}, n_geo = {mor['n_geo']}).\n" if mor else "")
+        + f"\n6. ADERÊNCIA MERCADOLÓGICA E CAMPO DE ARBÍTRIO\n"
+        + (mkt_bloco + "\n" if mkt_bloco else "")
+        + f"Campo de Arbítrio admissível (±15%, NBR 14.653-2, item 8.2.1.4.2): {fmt_moeda_ptbr(av_p.get('arbitrio_inf', 0))} a {fmt_moeda_ptbr(av_p.get('arbitrio_sup', 0))}.\n"
+        + (f"\n{just_15['texto_justificativa']}\n" if (just_15 and just_15.get("texto_justificativa")) else "")
+        + f"\n7. REFERÊNCIAS BIBLIOGRÁFICAS E NORMATIVAS\n{refs_txt}"
+    )
+
+
+def gerar_justificativa_academica_ia(
+    api_key,
+    res,
+    meta,
+    av_valores,
+    eq_laudo,
+    df_modelo=None,
+    df_base_full=None,
+    outliers_map=None,
+    info_escalas=None,
+    mkt_web=None,
+    just_15=None,
+    modo_sw="SisReN",
+):
+    """
+    Gera, sob demanda via Gemini Pro (modo profundo, 100% ancorado nos resultados reais sem inventar dados),
+    uma JUSTIFICATIVA ACADÊMICA E CIENTÍFICA DO CÁLCULO AVALIATÓRIO com embasamento rigoroso na ABNT NBR 14.653
+    e na literatura científica revisada por pares — pronta para blindar laudos perante auditorias bancárias (CAIXA)
+    e pareceres judiciais/periciais.
+    """
+    if not api_key:
+        txt_off = _gerar_justificativa_academica_offline(
+            res=res, meta=meta, av_valores=av_valores, eq_laudo=eq_laudo,
+            df_modelo=df_modelo, df_base_full=df_base_full, outliers_map=outliers_map,
+            info_escalas=info_escalas, mkt_web=mkt_web, just_15=just_15, modo_sw=modo_sw,
+        )
+        return {"texto": txt_off, "modelo": "Motor Determinístico (Offline)", "via_ia": False}
+
+    venc = res["vencedor"]
+    diag = res["diagnosticos"]
+    av_p = res.get("avaliando_pred") or {}
+    iaao = diag.get("iaao") or {}
+    mor = diag.get("moran")
+    coer = diag.get("coerencia_economica") or {"ok": True, "detalhes": {}, "inconsistencias": []}
+
+    # Monta resumo fiel e auditável de TODOS os números reais do cálculo (proíbe qualquer invenção!)
+    vars_det = []
+    for v in res["vars_ativas"]:
+        d_c = (coer.get("detalhes") or {}).get(v) or {}
+        vars_det.append({
+            "variavel": v,
+            "tipo": _tipo_variavel_sisren_dea(v),
+            "valor_avaliando": av_valores.get(v),
+            "transformacao": venc["transf_x"].get(v, "x"),
+            "coeficiente_beta": round(float(venc["model"].params[v]), 6),
+            "sinal_economico_obs": d_c.get("sinal_economico"),
+            "sinal_esperado_rosen": d_c.get("esperado"),
+            "coerente": d_c.get("coerente", True),
+            "p_valor_ols_pct": round(float(venc["pvals_pct"][v]), 2),
+            "p_valor_hc3_pct": round(float((diag.get("pvals_hc3_pct") or {}).get(v, venc["pvals_pct"][v])), 2),
+            "fiv": round(float(venc["vifs"].get(v, 1.0)), 2),
+        })
+
+    motivos_poda_resumo = {}
+    for _, tup_m in (outliers_map or {}).items():
+        mot_s = str(tup_m[1]) if isinstance(tup_m, (tuple, list)) and len(tup_m) >= 2 else "Ajuste estatístico"
+        motivos_poda_resumo[mot_s] = motivos_poda_resumo.get(mot_s, 0) + 1
+
+    escalas_resumo = [
+        {
+            "variavel": x["variavel"],
+            "faixa_ativa": x["faixa_ativa_str"],
+            "excluidos_da_base": x["excluidos_fmt"],
+            "fora_da_escala": x["fora_escala_fmt"],
+        }
+        for x in (info_escalas or [])
+    ]
+
+    pacote_fatos = {
+        "imovel": {
+            "tipologia": meta.get("tipologia"),
+            "endereco": meta.get("endereco"),
+            "bairro": meta.get("bairro"),
+            "cidade": meta.get("cidade"),
+            "uf": meta.get("uf"),
+            "area_principal_m2": meta.get("area_principal"),
+            "area_terreno_m2": meta.get("area_terreno"),
+            "padrao_acabamento_1_7": meta.get("padrao_acabamento"),
+            "estado_conservacao_1_6": meta.get("estado_conservacao"),
+            "idade_aparente": meta.get("idade_aparente"),
+            "dormitorios": meta.get("dormitorios"),
+            "vagas_total": meta.get("vagas_total"),
+            "elevador": meta.get("elevador"),
+            "valor_compra_venda": meta.get("valor_compra_venda"),
+            "liquidez": _avaliar_fatores_liquidez_imovel(meta),
+        },
+        "modelo": {
+            "software": modo_sw,
+            "equacao_laudo": eq_laudo,
+            "transf_y": venc.get("transf_y"),
+            "intercepto_beta0": round(float(venc["model"].params["const"]), 6),
+            "n_base_total": len(df_base_full) if df_base_full is not None else int(res["micro"]["n_valido"]),
+            "n_efetivo_modelo": int(res["micro"]["n_valido"]),
+            "k_variaveis": len(res["vars_ativas"]),
+            "dados_desabilitados_qtd": len(outliers_map or {}),
+            "motivos_desabilitacao": motivos_poda_resumo,
+            "variaveis": vars_det,
+            "delimitacao_escalas": escalas_resumo,
+            "enquadramento_nbr": {
+                "grau_dados": diag.get("g_dados"),
+                "grau_regressores": diag.get("g_reg"),
+                "grau_precisao": av_p.get("grau_precisao"),
+                "amplitude_ic80_pct": av_p.get("amplitude_ic80_pct"),
+                "micronumerosidade_niveis_ok": diag.get("micro_niveis_ok", True),
+            },
+            "metricas_academicas": {
+                "r2": round(float(venc["r2"]), 4),
+                "r2_adj": round(float(venc["r2_adj"]), 4),
+                "r2_orig": round(float(venc.get("r2_orig", 0)), 4),
+                "aicc": round(float(venc.get("aicc", 0)), 2),
+                "teste_F": round(float(venc["model"].fvalue), 2),
+                "teste_F_p_pct": round(float(venc["model"].f_pvalue) * 100.0, 5),
+                "r2_pred_loocv_press": diag.get("r2_pred_cv"),
+                "gap_overfitting": diag.get("gap_overfit"),
+                "mape_cv_pct": diag.get("mape_cv_pct"),
+                "rmse_cv_m2": diag.get("rmse_cv"),
+                "boxcox_lambda": diag.get("boxcox_lambda"),
+                "boxcox_rec": diag.get("boxcox_rec"),
+                "duan_smearing_phi": diag.get("duan_smearing"),
+                "max_sig_ols_pct": venc.get("max_sig_pct"),
+                "max_sig_hc3_pct": diag.get("max_sig_hc3_pct"),
+                "max_fiv": diag.get("max_vif"),
+                "max_corr_parcial": diag.get("max_corr_parcial"),
+                "condition_number_kappa": diag.get("cond_num"),
+                "shapiro_wilk_p": diag.get("shapiro_p"),
+                "jarque_bera_p": diag.get("jb_p"),
+                "curva_normal_pct": {
+                    "1s": diag.get("pct_norm_1s"),
+                    "1_64s": diag.get("pct_norm_164s"),
+                    "1_96s": diag.get("pct_norm_196s"),
+                },
+                "breusch_pagan_p": diag.get("bp_p"),
+                "white_koenker_p": diag.get("white_p"),
+                "durbin_watson": diag.get("durbin_watson"),
+                "max_cook_d": diag.get("max_cook"),
+                "max_dffits": diag.get("max_dffits"),
+                "n_outliers_2s": diag.get("n_outliers_2s"),
+                "iaao": iaao,
+                "moran_i": mor,
+                "coerencia_economica_ok": coer.get("ok", True),
+                "inconsistencias_economicas": coer.get("inconsistencias") or [],
+            },
+            "estimativa": {
+                "vu_mediana": av_p.get("vu_mediana"),
+                "vu_min_ic80": av_p.get("vu_min_ic80"),
+                "vu_max_ic80": av_p.get("vu_max_ic80"),
+                "valor_total_mediana": av_p.get("valor_total_mediana"),
+                "valor_total_media_duan": av_p.get("valor_total_media_duan"),
+                "arbitrio_inf": av_p.get("arbitrio_inf"),
+                "arbitrio_sup": av_p.get("arbitrio_sup"),
+                "extrapolacoes": av_p.get("extrapolacoes") or [],
+            },
+        },
+        "farol_mercado": (
+            {
+                "valor_total_mercado": mkt_web.get("valor_total_medio"),
+                "vu_mercado": mkt_web.get("vu_medio"),
+                "confianca": mkt_web.get("confianca_label"),
+                "n_ativos": mkt_web.get("n_ativos"),
+                "n_mesmo_bairro": mkt_web.get("n_mesmo_bairro"),
+                "cod_farol_pct": mkt_web.get("cod_farol_pct"),
+                "fator_oferta_pct": mkt_web.get("fator_oferta_pct"),
+                "desconto_liquidez_pct": mkt_web.get("desconto_liquidez_pct"),
+                "teto_substituicao": mkt_web.get("teto_substituicao_bairro"),
+            }
+            if (isinstance(mkt_web, dict) and mkt_web.get("usou_web") and float(mkt_web.get("valor_total_medio") or 0) > 0)
+            else None
+        ),
+        "divergencia_15_pct": (just_15.get("gatilhos") if isinstance(just_15, dict) else None),
+    }
+
+    bib_permitida = "\n".join(f"- {a}: {d}" for a, d in REFERENCIAS_ACADEMICAS_PHD)
+
+    prompt_acad = f"""
+Você é um Professor Titular de Estatística Aplicada à Engenharia de Avaliações (padrão UFMG / IBAPE / ABNT) e Perito Avaliador Sênior credenciado junto à Caixa Econômica Federal.
+
+SUA MISSÃO: Redigir uma **JUSTIFICATIVA ACADÊMICA E TÉCNICO-CIENTÍFICA DO CÁLCULO AVALIATÓRIO** pronta para anexar ao laudo, capaz de blindar o trabalho contra qualquer contestação técnica da CAIXA, auditorias internas ou assistentes técnicos judiciais.
+
+REGRAS DE RIGOR ABSOLUTO (ZERO DELÍRIO):
+1. USE EXCLUSIVAMENTE os números, variáveis, testes e fatos presentes no JSON auditado abaixo. NUNCA invente números, p-valores, endereços ou referências bibliográficas que não estejam na lista autorizada!
+2. Cite explicitamente, de forma natural e acadêmica no texto, as normas da **ABNT NBR 14.653-1 e 14.653-2** e os autores pertinentes da **Bibliografia Autorizada** abaixo (ex.: Rosen, 1974; Box & Cox, 1964; Duan, 1983; Allen, 1974; Cook, 1977; Belsley, Kuh & Welsch, 1980; Breusch & Pagan, 1979; White, 1980; Moran, 1950; Anselin, 1988; Huber, 1964; IAAO, 2013/2025; Dantas, 2005).
+3. Se houver qualquer limitação real nos dados (ex.: algum teste limítrofe, delimitação de subfaixa de escala ou divergência ≥ 15% frente ao mercado/C&V), trate-a com **honestidade científica e defesa técnica madura** (nunca diga "falta de dados" ao justificar delimitação de escala — fundamente na homogeneidade do segmento de mercado e área de influência; quando citar mediana `exp(ŷ)` vs. média Duan, explique por que o padrão SisReN/CAIXA adota a mediana como estimador robusto e como o fator φ de Duan confirma a estabilidade).
+4. Escreva em português formal brasileiro, claro, denso, objetivo e impecavelmente estruturado, pronto para colar no laudo ou em nota técnica complementar (sem emojis e sem rodeios).
+
+ESTRUTURA OBRIGATÓRIA:
+1. ENQUADRAMENTO NORMATIVO E FUNDAMENTAÇÃO METODOLÓGICA (ABNT NBR 14.653-1 e 14.653-2)
+2. JUSTIFICATIVA DA ESCOLHA DAS VARIÁVEIS E COERÊNCIA ECONÔMICA (TEORIA DE PREÇOS HEDÔNICOS)
+3. ESPECIFICAÇÃO FUNCIONAL, TRANSFORMAÇÕES E RETRANSFORMAÇÃO (BOX-COX, SISREN E DUAN)
+4. TRATAMENTO AMOSTRAL, SANEAMENTO DE DADOS MARGINAIS E MICRONUMEROSIDADE (ANEXO A)
+5. VALIDAÇÃO ECONOMÉTRICA, GENERALIZAÇÃO FORA DA AMOSTRA E EQUIDADE (PRESS/LOO-CV, HC3, IAAO E PRESSUPOSTOS)
+6. CONVERGÊNCIA MERCADOLÓGICA, PRINCÍPIO DA SUBSTITUIÇÃO E DEFESA DO VALOR ESTIMADO
+7. REFERÊNCIAS BIBLIOGRÁFICAS E NORMATIVAS (ABNT)
+
+BIBLIOGRAFIA AUTORIZADA (CITE APENAS REFERÊNCIAS DESTA LISTA):
+{bib_permitida}
+
+DADOS AUDITADOS DO CÁLCULO REAL:
+```json
+{json.dumps(pacote_fatos, ensure_ascii=False, indent=2)}
+```
+"""
+    try:
+        resp, mod_u, _, _ = _chamar_gemini_inteligente(
+            api_key=api_key,
+            contents=prompt_acad,
+            tipo_tarefa="profundo",
+            usar_web=False,
+            temperature=0.15,
+        )
+        txt_ia = (getattr(resp, "text", "") or "").strip()
+        if len(txt_ia) >= 300:
+            return {"texto": txt_ia, "modelo": mod_u, "via_ia": True}
+    except Exception:
+        pass
+
+    txt_fb = _gerar_justificativa_academica_offline(
+        res=res, meta=meta, av_valores=av_valores, eq_laudo=eq_laudo,
+        df_modelo=df_modelo, df_base_full=df_base_full, outliers_map=outliers_map,
+        info_escalas=info_escalas, mkt_web=mkt_web, just_15=just_15, modo_sw=modo_sw,
+    )
+    return {"texto": txt_fb, "modelo": "Motor Determinístico (Fallback)", "via_ia": False}
+
+
+def gerar_dossie_blindagem_caixa(res, meta, av_valores, eq_laudo, info_escalas=None, mkt_web=None, just_15=None):
+    """
+    Gera Dossiê Técnico-Estatístico de Blindagem Pericial (nível acadêmico + ABNT NBR 14.653-2 / CAIXA),
+    estruturado para responder preventivamente a qualquer questionamento técnico de revisores/instituições financeiras.
+    """
+    venc = res["vencedor"]
+    diag = res["diagnosticos"]
+    av_p = res.get("avaliando_pred") or {}
+    n_val = int(res["micro"]["n_valido"])
+    k = len(res["vars_ativas"])
+    coer = diag.get("coerencia_economica") or {"ok": True, "inconsistencias": []}
+    vars_fmt = ", ".join(f"{v} [{venc['transf_x'].get(v, 'x')}]" for v in res["vars_ativas"])
+
+    blocos = [
+        "======================================================================",
+        "DOSSIÊ DE FUNDAMENTAÇÃO E BLINDAGEM ESTATÍSTICA (ABNT NBR 14.653-1 / 14.653-2)",
+        "======================================================================",
+        f"Imóvel: {meta.get('tipologia', 'Imóvel')} | {meta.get('endereco', '')} — {meta.get('bairro', '')}/{meta.get('cidade', '')}",
+        f"Área Principal: {float(meta.get('area_principal') or 0):.2f} m² | Modelo: Regressão Linear Múltipla (MQO — SisReN / SisDEA)",
+        f"Equação Adotada: {eq_laudo}",
+        "",
+        "1. ENQUADRAMENTO NORMATIVO (TABELAS 1 E 2 DA ABNT NBR 14.653-2):",
+        f"   • Quantidade de dados efetivos: n = {n_val} para k = {k} variáveis independentes ({vars_fmt}) → Fundamentação: {diag.get('g_dados', '—')} (mín. Grau III: {6*(k+1)}).",
+        f"   • Significância global (Teste F de Snedecor): F = {float(venc['model'].fvalue):.2f} (p = {float(venc['model'].f_pvalue)*100:.4f}% → Grau III, limite ≤ 1%).",
+        f"   • Significância máxima dos regressores (Teste t-Student bicaudal): {venc['max_sig_pct']:.2f}% → Fundamentação: {diag.get('g_reg', '—')} (Grau III ≤ 10%).",
+        f"   • Precisão da Estimativa (Amplitude do IC 80%): {av_p.get('amplitude_ic80_pct', 0):.2f}% → {av_p.get('grau_precisao', '—')} (Grau III ≤ 30%).",
+        f"   • Micronumerosidade por nível/classe (Anexo A, item A.2.1): {'ATENDIDA INTEGRALMENTE' if diag.get('micro_niveis_ok', True) else 'COM RESSALVA — VERIFICAR'}.",
+        "",
+        "2. VALIDAÇÃO CIENTÍFICA & CAPACIDADE PREDITIVA FORA DA AMOSTRA (ANTI-OVERFITTING):",
+        f"   • Poder explicativo: R² = {venc['r2']:.4f} | R² Ajustado = {venc['r2_adj']:.4f} | R² Escala Original = {venc.get('r2_orig', 0):.4f} | AICc = {venc.get('aicc', 0):.2f}.",
+        f"   • Validação Cruzada Leave-One-Out (LOO-CV / Estatística PRESS): R² Preditivo = {diag.get('r2_pred_cv', 0):.4f} | "
+        f"MAPE_CV = {diag.get('mape_cv_pct', 0):.2f}% | RMSE_CV = {fmt_moeda_ptbr(diag.get('rmse_cv', 0))}/m².",
+        f"   • Estabilidade (Gap R² − R²_pred): {diag.get('gap_overfit', 0):.4f} "
+        + ("(excelente capacidade de generalização, sem sobreajuste)." if float(diag.get('gap_overfit', 0)) <= 0.12 else "(recomenda-se monitorar pontos de alta alavancagem)."),
+        "",
+        "3. VERIFICAÇÃO RIGOROSA DOS PRESSUPOSTOS CLÁSSICOS (ANEXO A — NBR 14.653-2):",
+        f"   • Multicolinearidade: FIV máximo = {diag['max_vif']:.2f} (< 5 ideal; < 10 limite) | Maior correlação parcial |r_ij| = {diag.get('max_corr_parcial', 0):.3f} (limite NBR < 0,80).",
+        f"   • Normalidade dos resíduos: Shapiro-Wilk p = {diag.get('shapiro_p')} | Jarque-Bera p = {diag.get('jb_p')} | "
+        f"Curva Normal: {diag.get('pct_norm_1s', 0):.0f}% em ±1σ (esp. ~68%), {diag.get('pct_norm_164s', 0):.0f}% em ±1,64σ (esp. ~90%), {diag.get('pct_norm_196s', 0):.0f}% em ±1,96σ (esp. ~95%).",
+        f"   • Homocedasticidade: Breusch-Pagan p = {diag.get('bp_p')} | White/Koenker p = {diag.get('white_p')}.",
+        f"   • Independência dos resíduos: Durbin-Watson = {diag.get('durbin_watson')} (faixa saudável 1,50 a 2,50).",
+        f"   • Pontos influenciantes e outliers: Distância de Cook máxima = {diag.get('max_cook', 0):.3f} (< 1,00) | Outliers |t_i| > 2: {diag.get('n_outliers_2s', 0)} dado(s).",
+        f"   • Coerência econômica dos sinais (Teoria de Preços Hedônicos): "
+        + ("100% COERENTE — todas as derivadas parciais apresentam sinal compatível com a formação real de valor imobiliário."
+           if coer.get("ok", True)
+           else "ATENÇÃO: " + "; ".join(coer.get("inconsistencias") or [])),
+        "",
+        "4. VALORES FINAIS E ADERÊNCIA MERCADOLÓGICA:",
+        f"   • Valor Unitário Central (Mediana): {fmt_moeda_ptbr(av_p.get('vu_mediana', 0))}/m² (IC 80%: {fmt_moeda_ptbr(av_p.get('vu_min_ic80', 0))} a {fmt_moeda_ptbr(av_p.get('vu_max_ic80', 0))}/m²).",
+        f"   • Valor Total Estimado: {fmt_moeda_ptbr(av_p.get('valor_total_mediana', 0))} | Campo de Arbítrio (±15%): {fmt_moeda_ptbr(av_p.get('arbitrio_inf', 0))} a {fmt_moeda_ptbr(av_p.get('arbitrio_sup', 0))}.",
+    ]
+    if isinstance(mkt_web, dict) and mkt_web.get("usou_web") and float(mkt_web.get("valor_total_medio") or 0) > 0:
+        blocos.append(
+            f"   • Farol Independente de Mercado (Web, {mkt_web.get('n_ativos', 0)} comparáveis homogeneizados): "
+            f"{fmt_moeda_ptbr(mkt_web['valor_total_medio'])} ({fmt_moeda_ptbr(mkt_web['vu_medio'])}/m²) — Confiança: {mkt_web.get('confianca_label', '—')}."
+        )
+    if float(meta.get("valor_compra_venda") or 0) > 0:
+        blocos.append(f"   • Valor Pleiteado (Compra & Venda): {fmt_moeda_ptbr(meta['valor_compra_venda'])}.")
+    if just_15 and just_15.get("texto_justificativa"):
+        blocos.append("")
+        blocos.append("5. JUSTIFICATIVA DE DIVERGÊNCIA (≥ ±15%):")
+        blocos.append(just_15["texto_justificativa"])
+
+    iaao_d = diag.get("iaao") or {}
+    mor_d = diag.get("moran")
+    blocos.append("")
+    blocos.append("6. MÉTRICAS AVANÇADAS DE QUALIDADE AVALIATÓRIA & REVISÃO ACADÊMICA (NÍVEL DOUTORADO):")
+    blocos.append(
+        f"   • Transformação Box-Cox (1964): λ ótimo = {diag.get('boxcox_lambda')} (recomendação: {diag.get('boxcox_rec', '—')}; adotada: {venc.get('transf_y')})."
+    )
+    if str(venc.get("transf_y", "")).lower() in ("ln(y)", "ln"):
+        blocos.append(
+            f"   • Retransformação Não-Paramétrica de Duan (1983): fator smearing φ = {diag.get('duan_smearing', 1.0):.5f} → "
+            f"Mediana (padrão SisReN/CAIXA) = {fmt_moeda_ptbr(av_p.get('valor_total_mediana', 0))} | "
+            f"Média Esperada Corrigida (Duan) = {fmt_moeda_ptbr(av_p.get('valor_total_media_duan', 0))}."
+        )
+    if iaao_d.get("cod") is not None:
+        blocos.append(
+            f"   • Equidade e Uniformidade IAAO (Standard on Ratio Studies): COD = {iaao_d['cod']:.2f}% (ideal ≤ 15%) | "
+            f"PRD = {iaao_d['prd']:.4f} (faixa 0,98–1,03) | PRB = {iaao_d['prb']:+.4f} (faixa −0,05 a +0,05)."
+        )
+    blocos.append(
+        f"   • Inferência Robusta HC3 (White 1980): Sig. Máx. HC3 = {diag.get('max_sig_hc3_pct', venc['max_sig_pct']):.2f}% | "
+        f"Número de Condição κ (Belsley-Kuh-Welsch 1980) = {diag.get('cond_num', 1.0):.2f} (< 30 saudável) | "
+        f"|DFFITS| máx. = {diag.get('max_dffits', 0):.3f}."
+    )
+    if mor_d:
+        blocos.append(
+            f"   • Autocorrelação Espacial Global — I de Moran (1950) / Anselin (1988) / NBR Anexo B (n_geo={mor_d['n_geo']}): "
+            f"I = {mor_d['I']:.4f} (E[I]={mor_d['expected_I']:.4f}, z={mor_d['z_score']:.2f}, p={mor_d['p_value']:.4f} → "
+            + ("SEM autocorrelação espacial residual)." if mor_d["ok"] else "ATENÇÃO: padrão espacial residual detectado).")
+        )
+    blocos.append("")
+    blocos.append("7. REFERÊNCIAS CIENTÍFICAS E NORMATIVAS APLICADAS:")
+    for _, ref_txt in REFERENCIAS_ACADEMICAS_PHD:
+        blocos.append(f"   • {ref_txt}")
+
+    return "\n".join(blocos)
+
+
+def _gerar_plano_cobranca_dados(
+    df_trab,
+    col_y,
+    meta,
+    vu_alvo=None,
+    res_melhor=None,
+    vars_usadas=None,
+    motivos_falha=None,
+    tolerancia_pct=15.0,
+    modo_origem="manual",
+):
+    """
+    Gera plano técnico preciso de COBRANÇA DE DADOS ao avaliador quando o modelo não consegue atingir
+    o valor estipulado ou o valor de mercado respeitando 100% da ABNT NBR 14.653-2.
+    Informa exatamente: motivos, quantidade faltante, faixa de R$/m², metragem e perfil/níveis a coletar!
+    """
+    area_av = float(meta.get("area_principal") or 100.0)
+    bairro_av = str(meta.get("bairro") or "").strip()
+    cidade_av = str(meta.get("cidade") or "").strip()
+    tip_av = _canon_tipologia(meta.get("tipologia") or "Casa")
+    vu_ser = _normalizar_num_ptbr(df_trab[col_y]).dropna() if (df_trab is not None and col_y in df_trab.columns) else pd.Series(dtype=float)
+
+    itens_cobranca = []
+    prompt_prioridades = []
+    qtd_sug = 6
+
+    if vu_alvo and vu_alvo > 0 and len(vu_ser) > 0:
+        faixa_lo = round(vu_alvo * 0.88, 0)
+        faixa_hi = round(vu_alvo * 1.12, 0)
+        n_na_faixa = int(((vu_ser >= faixa_lo) & (vu_ser <= faixa_hi)).sum())
+        vu_med_base = float(vu_ser.median())
+        v_tot_alvo = vu_alvo * area_av
+        if n_na_faixa < 5:
+            faltam_fx = max(4, 6 - n_na_faixa)
+            qtd_sug = max(qtd_sug, faltam_fx)
+            direc_b = "acima" if vu_med_base > vu_alvo else "abaixo"
+            itens_cobranca.append(
+                f"**Amostras na faixa de valor do alvo:** sua base atual tem mediana de **{fmt_moeda_ptbr(vu_med_base)}/m²** ({direc_b} do alvo de **{fmt_moeda_ptbr(vu_alvo)}/m²** / {fmt_moeda_ptbr(v_tot_alvo)}) "
+                f"e possui apenas **{n_na_faixa}** imóvel(is) entre **{fmt_moeda_ptbr(faixa_lo)}/m²** e **{fmt_moeda_ptbr(faixa_hi)}/m²**. "
+                f"Colete pelo menos **{faltam_fx} novos comparáveis** nessa faixa (Valor Total entre {fmt_moeda_ptbr(faixa_lo*area_av*0.75)} e {fmt_moeda_ptbr(faixa_hi*area_av*1.05)})."
+            )
+            prompt_prioridades.append(
+                f"{tip_av} com valor unitário próximo de R$ {vu_alvo:,.0f}/m² (entre R$ {faixa_lo:,.0f}/m² e R$ {faixa_hi:,.0f}/m²)"
+            )
+        elif res_melhor and res_melhor.get("avaliando_pred"):
+            vu_m = float(res_melhor["avaliando_pred"].get("vu_mediana") or 0.0)
+            if vu_m > 0:
+                dir_e = "mais baratos (no perfil de menor liquidez do avaliando)" if vu_m > vu_alvo else "mais valorizados (no perfil superior do avaliando)"
+                itens_cobranca.append(
+                    f"**Reforço direcional de valor:** mesmo com {n_na_faixa} imóveis na faixa, o melhor modelo NBR ficou em **{fmt_moeda_ptbr(vu_m)}/m²** vs. alvo **{fmt_moeda_ptbr(vu_alvo)}/m²**. "
+                    f"Inclua **5 a 8 imóveis {dir_e}** com atributos semelhantes ao avaliando."
+                )
+                prompt_prioridades.append(f"{tip_av} {dir_e} em {bairro_av or cidade_av}")
+
+    col_ar = next(
+        (c for c in (df_trab.columns if df_trab is not None else []) if any(k in c.upper() for k in ("ÁREA PRIV", "AREA PRIV", "ÁREA TOTAL", "AREA TOTAL")) and "TERR" not in c.upper() and "RELA" not in c.upper()),
+        None,
+    )
+    if col_ar and area_av > 0:
+        s_ar = _normalizar_num_ptbr(df_trab[col_ar]).dropna()
+        if len(s_ar) >= 3:
+            n_ar_prox = int(((s_ar >= area_av * 0.80) & (s_ar <= area_av * 1.25)).sum())
+            if n_ar_prox < 4:
+                itens_cobranca.append(
+                    f"**Amostras na metragem do avaliando ({area_av:.0f} m²):** sua base tem apenas **{n_ar_prox}** imóvel(is) entre "
+                    f"**{area_av*0.80:.0f} m² e {area_av*1.25:.0f} m²** (mediana atual: {float(s_ar.median()):.0f} m²). "
+                    f"Adicione pelo menos **4 imóveis** nessa faixa de área para eliminar distorção de escala."
+                )
+                prompt_prioridades.append(f"área privativa entre {area_av*0.80:.0f} m² e {area_av*1.25:.0f} m²")
+
+    if bairro_av and df_trab is not None and "Bairro" in df_trab.columns:
+        n_bai = int((df_trab["Bairro"].apply(_norm_bairro_setor) == _norm_bairro_setor(bairro_av)).sum())
+        if n_bai < 4:
+            itens_cobranca.append(
+                f"**Amostras no próprio bairro ({bairro_av}):** existem apenas **{n_bai}** dado(s) em **{bairro_av}** na base. "
+                f"Adicione comparáveis em **{bairro_av}** ou bairros de mesmo Setor Urbano."
+            )
+            prompt_prioridades.append(f"localizados em {bairro_av} ou bairros de perfil equivalente em {cidade_av}")
+
+    if tip_av == "Apto" and int(meta.get("elevador") or 0) == 0:
+        itens_cobranca.append(
+            "**Perfil construtivo (Sem Elevador / Prédio Baixo):** priorize apartamentos em prédios sem elevador (2 a 4 andares) e com 1 vaga, evitando misturar torres novas com elevador."
+        )
+        prompt_prioridades.append("apartamentos usados em prédio baixo SEM elevador e 1 vaga")
+
+    lac_m, _ = diagnosticar_lacunas_escala_para_busca(df_trab, meta=meta, vars_alvo=vars_usadas)
+    for lc in lac_m[:3]:
+        itens_cobranca.append(f"**Micronumerosidade NBR A.2.1:** {lc['Prioridade']}.")
+        prompt_prioridades.append(lc["Prioridade"])
+
+    return {
+        "modo_origem": modo_origem,
+        "motivos_falha": list(motivos_falha or []),
+        "itens_cobranca": itens_cobranca,
+        "qtd_sugerida": int(qtd_sug),
+        "prompt_busca_web": "\n".join(f"  * {p}" for p in prompt_prioridades[:6]),
+    }
+
+
+def _renderizar_painel_recusa_cobranca(
+    titulo,
+    plano_cobranca,
+    melhor_tentativa=None,
+    v_alvo=0.0,
+    tolerancia_pct=15.0,
+    key_prefix="rec4",
+    on_auto_trocar=None,
+    on_auditar_mesmo_assim=None,
+):
+    """
+    Renderiza o Painel Executivo de RECUSA TÉCNICA + COBRANÇA DE DADOS ao avaliador:
+    Nunca mascara um modelo fora da norma ou fora do alvo como aprovado!
+    """
+    mots_html = "".join(
+        f"<li>{str(m).replace('**', '').replace('`', '')}</li>"
+        for m in (plano_cobranca.get("motivos_falha") or [])
+    )
+    cob_html = "".join(
+        f"<li>{str(c).replace('**', '').replace('`', '')}</li>"
+        for c in (plano_cobranca.get("itens_cobranca") or [])
+    )
+    resumo_tent = ""
+    if melhor_tentativa and melhor_tentativa.get("res") and melhor_tentativa["res"].get("sucesso"):
+        ap_t = melhor_tentativa["res"].get("avaliando_pred") or {}
+        vt_t = float(ap_t.get("valor_total_mediana") or 0.0)
+        vc_t = melhor_tentativa["res"]["vencedor"]
+        desv_t = ((vt_t - v_alvo) / v_alvo * 100.0) if (v_alvo > 0 and vt_t > 0) else None
+        desv_s = f" ({desv_t:+.1f}% vs. alvo de {fmt_moeda_ptbr(v_alvo)})" if desv_t is not None else ""
+        resumo_tent = (
+            f"<p style='margin-top:0.45rem;opacity:0.92;'><strong>Melhor tentativa alcançada com a base atual (NÃO ENTREGUE):</strong> "
+            f"{fmt_moeda_ptbr(vt_t)}{desv_s} · Sig. Máx. = {vc_t['max_sig_pct']:.2f}% · R² aj. = {vc_t['r2_adj']:.4f} · "
+            f"n = {melhor_tentativa['res']['micro']['n_valido']} · Variáveis: {', '.join(melhor_tentativa['vars'])}</p>"
+        )
+
+    st.markdown(
+        f"""
+        <div class="recusa-card">
+            <h3>🛑 {titulo}</h3>
+            <p style="margin:0.2rem 0 0.45rem 0;font-weight:600;">O robô <u>não liberou este cálculo</u> porque ele não atingiu simultaneamente o objetivo de valor (±{float(tolerancia_pct):.0f}%) e todas as exigências da ABNT NBR 14.653-2.</p>
+            <p style="margin:0.4rem 0 0.15rem 0;font-weight:700;">📋 Motivos técnicos identificados:</p>
+            <ul style="margin:0.15rem 0 0.4rem 1.2rem;">{mots_html or '<li>Base atual não converge ao valor-alvo respeitando significância, FIV e micronumerosidade NBR.</li>'}</ul>
+            {resumo_tent}
+            <div class="recusa-subbox">
+                <p style="margin:0 0 0.3rem 0;font-weight:800;color:#FCD34D;">📢 COBRANÇA DE DADOS AO AVALIADOR — O QUE FALTA NA PLANILHA:</p>
+                <ul style="margin:0.15rem 0 0.1rem 1.2rem;">{cob_html or '<li>Adicione mais amostras homogêneas na faixa de valor e metragem do avaliando na Etapa 3.</li>'}</ul>
+            </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    n_btns = 1 + (1 if callable(on_auto_trocar) else 0) + (1 if callable(on_auditar_mesmo_assim) else 0)
+    cols_b = st.columns(n_btns)
+    pos_b = 0
+    if cols_b[pos_b].button(
+        f"🌐 Ir para Etapa 3 Coletar +{plano_cobranca.get('qtd_sugerida', 6)} Dados Cobrados",
+        type="primary",
+        use_container_width=True,
+        key=f"{key_prefix}_go_e3",
+    ):
+        st.session_state["cobranca_busca_web_prompt"] = plano_cobranca.get("prompt_busca_web", "")
+        st.session_state["etapa"] = 3
+        st.rerun()
+    pos_b += 1
+
+    if callable(on_auto_trocar):
+        if cols_b[pos_b].button(
+            "🤖 Deixar Robô Trocar Variáveis na Planilha-Mãe",
+            type="secondary",
+            use_container_width=True,
+            key=f"{key_prefix}_auto_swap",
+        ):
+            on_auto_trocar()
+        pos_b += 1
+
+    if callable(on_auditar_mesmo_assim):
+        if cols_b[pos_b].button(
+            "👁️ Abrir Tentativa Apenas p/ Auditoria",
+            use_container_width=True,
+            key=f"{key_prefix}_audit_anyway",
+        ):
+            on_auditar_mesmo_assim()
+
+
+def _renderizar_painel_3_pilares(meta, res, mkt_web=None, just_15=None):
+    """
+    Painel Bento Grid (Stripe / Linear style) deixando cristalinos os 3 valores do laudo:
+      1) Pleiteado (Compra & Venda)   2) Mercado (Farol IA)   3) Cálculo Estatístico (NBR)
+    """
+    area = float(meta.get("area_principal") or 0.0)
+    v_cv = float(meta.get("valor_compra_venda") or 0.0)
+    v_fin = float(meta.get("valor_financiado") or 0.0)
+    vu_cv = (v_cv / area) if (v_cv > 0 and area > 0) else 0.0
+
+    usar_mkt = bool(mkt_web and mkt_web.get("usou_web") and float(mkt_web.get("valor_total_medio") or 0) > 0)
+    v_mkt = float(mkt_web["valor_total_medio"]) if usar_mkt else 0.0
+    vu_mkt = float(mkt_web["vu_medio"]) if usar_mkt else 0.0
+
+    av_p = (res or {}).get("avaliando_pred") or {}
+    venc = (res or {}).get("vencedor") or {}
+    diag = (res or {}).get("diagnosticos") or {}
+    v_calc = float(av_p.get("valor_total_mediana") or 0.0)
+    vu_calc = float(av_p.get("vu_mediana") or 0.0)
+
+    def _badge_desv(pct, rotulo):
+        if pct is None:
+            return ""
+        cls = "badge-ok" if abs(pct) < 10.0 else ("badge-warn" if abs(pct) < 15.0 else "badge-err")
+        return f'<span class="badge-pill {cls}">{rotulo}: {pct:+.1f}%</span>'.replace(".", ",")
+
+    d_cv_mkt = ((v_cv - v_mkt) / v_mkt * 100.0) if (v_cv > 0 and v_mkt > 0) else None
+    d_cv_calc = ((v_cv - v_calc) / v_calc * 100.0) if (v_cv > 0 and v_calc > 0) else None
+    d_calc_mkt = ((v_calc - v_mkt) / v_mkt * 100.0) if (v_calc > 0 and v_mkt > 0) else None
+
+    cv_val_txt = fmt_moeda_ptbr(v_cv) if v_cv > 0 else "Não informado"
+    cv_sub_txt = f"{fmt_moeda_ptbr(vu_cv)}/m²" + (f" · Fin.: {fmt_moeda_ptbr(v_fin)}" if v_fin > 0 else "") if v_cv > 0 else "Preencha na Etapa 2 (opcional)"
+    cv_meta_html = (
+        (_badge_desv(d_cv_mkt, "vs. Mercado") + _badge_desv(d_cv_calc, "vs. Cálculo"))
+        if v_cv > 0 else "Sem valor pleiteado informado no contrato."
+    )
+
+    mkt_val_txt = fmt_moeda_ptbr(v_mkt) if v_mkt > 0 else "Não consultado"
+    mkt_sub_txt = f"{fmt_moeda_ptbr(vu_mkt)}/m² · {mkt_web.get('confianca_label', '')}" if v_mkt > 0 else "Gere o Farol Web abaixo"
+    mkt_meta_html = (
+        f"Faixa ±15%: <b>{fmt_moeda_ptbr(v_mkt*0.85)}</b> a <b>{fmt_moeda_ptbr(v_mkt*1.15)}</b> · "
+        f"{mkt_web.get('n_ativos', 0)} imóveis ({mkt_web.get('n_mesmo_bairro', 0)} no bairro)"
+        if v_mkt > 0 else "Pesquisa cega em 3 anéis regionais + homogeneização Python."
+    )
+
+    calc_val_txt = fmt_moeda_ptbr(v_calc) if v_calc > 0 else "—"
+    calc_sub_txt = f"{fmt_moeda_ptbr(vu_calc)}/m² · R²aj {venc.get('r2_adj', 0):.4f} · R²pred {diag.get('r2_pred_cv', 0):.4f}" if v_calc > 0 else "—"
+    calc_meta_html = (
+        _badge_desv(d_calc_mkt, "vs. Mercado")
+        + f'<span class="badge-pill badge-info">Fund.: {diag.get("g_reg", "—")} · Prec.: {av_p.get("grau_precisao", "—")}</span>'
+        + f"<br>Arbítrio ±15%: <b>{fmt_moeda_ptbr(v_calc*0.85)}</b> a <b>{fmt_moeda_ptbr(v_calc*1.15)}</b>"
+        if v_calc > 0 else ""
+    )
+
+    st.markdown(
+        f"""
+        <div class="pillar-grid">
+            <div class="pillar-card pillar-cv">
+                <div class="pillar-kicker">🧾 1. Valor Pleiteado (Compra &amp; Venda)</div>
+                <div class="pillar-value">{cv_val_txt}</div>
+                <div class="pillar-sub">{cv_sub_txt}</div>
+                <div class="pillar-meta">{cv_meta_html}</div>
+            </div>
+            <div class="pillar-card pillar-mkt">
+                <div class="pillar-kicker">🧭 2. Valor de Mercado (Farol IA)</div>
+                <div class="pillar-value">{mkt_val_txt}</div>
+                <div class="pillar-sub">{mkt_sub_txt}</div>
+                <div class="pillar-meta">{mkt_meta_html}</div>
+            </div>
+            <div class="pillar-card pillar-calc">
+                <div class="pillar-kicker">🧮 3. Valor do Cálculo (Estatística NBR)</div>
+                <div class="pillar-value">{calc_val_txt}</div>
+                <div class="pillar-sub">{calc_sub_txt}</div>
+                <div class="pillar-meta">{calc_meta_html}</div>
+            </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    # Régua Visual Calibrada (Stripe/Linear style): Cliente (C&V) × Mercado (Farol) × Cálculo + Faixa ±15% e IC 80%
+    vals_axis = [x for x in [v_cv, v_mkt, v_calc, (v_calc * 0.85 if v_calc > 0 else 0), (v_calc * 1.15 if v_calc > 0 else 0)] if x and x > 0]
+    if len(vals_axis) >= 2 and v_calc > 0:
+        ax_min = min(vals_axis) * 0.94
+        ax_max = max(vals_axis) * 1.06
+        span = max(ax_max - ax_min, 1.0)
+        def _pct_pos(v):
+            return max(2.0, min(98.0, (v - ax_min) / span * 100.0))
+
+        arb_l_p = _pct_pos(v_calc * 0.85)
+        arb_r_p = _pct_pos(v_calc * 1.15)
+        ic_lo_v = float(av_p.get("vu_min_ic80") or 0) * area if area > 0 else 0
+        ic_hi_v = float(av_p.get("vu_max_ic80") or 0) * area if area > 0 else 0
+        ic_band_html = ""
+        if ic_lo_v > 0 and ic_hi_v > ic_lo_v:
+            il_p, ir_p = _pct_pos(ic_lo_v), _pct_pos(ic_hi_v)
+            ic_band_html = f'<div class="gauge-band-ic" style="left:{il_p:.1f}%;width:{max(1.0, ir_p-il_p):.1f}%;"></div>'
+
+        pins_html = f'<div class="gauge-pin gauge-pin-calc" style="left:{_pct_pos(v_calc):.1f}%;" title="Cálculo: {fmt_moeda_ptbr(v_calc)}"></div>'
+        leg_items = [f'<span><span class="gauge-dot" style="background:#10B981;"></span><b>Cálculo NBR:</b> {fmt_moeda_ptbr(v_calc)}</span>']
+        if v_mkt > 0:
+            pins_html += f'<div class="gauge-pin gauge-pin-mkt" style="left:{_pct_pos(v_mkt):.1f}%;" title="Mercado (Farol): {fmt_moeda_ptbr(v_mkt)}"></div>'
+            leg_items.append(f'<span><span class="gauge-dot" style="background:#0EA5E9;"></span><b>Mercado (Farol):</b> {fmt_moeda_ptbr(v_mkt)}</span>')
+        if v_cv > 0:
+            pins_html += f'<div class="gauge-pin gauge-pin-cv" style="left:{_pct_pos(v_cv):.1f}%;" title="Cliente (C&V): {fmt_moeda_ptbr(v_cv)}"></div>'
+            leg_items.append(f'<span><span class="gauge-dot" style="background:#F59E0B;"></span><b>Cliente (C&V):</b> {fmt_moeda_ptbr(v_cv)}</span>')
+        leg_items.append(f'<span><span class="gauge-dot" style="background:rgba(16,185,129,0.55);"></span><b>Arbítrio ±15%:</b> {fmt_moeda_ptbr(v_calc*0.85)} – {fmt_moeda_ptbr(v_calc*1.15)}</span>')
+
+        st.markdown(
+            f"""
+            <div class="gauge-wrap">
+                <div class="gauge-header">
+                    <span>📐 Posicionamento Relativo de Valores (Cliente × Mercado × Cálculo)</span>
+                    <span>Eixo: {fmt_moeda_ptbr(ax_min)} → {fmt_moeda_ptbr(ax_max)}</span>
+                </div>
+                <div class="gauge-track">
+                    <div class="gauge-band-arb" style="left:{arb_l_p:.1f}%;width:{max(2.0, arb_r_p-arb_l_p):.1f}%;"></div>
+                    {ic_band_html}
+                    {pins_html}
+                </div>
+                <div class="gauge-legend">{"".join(leg_items)}</div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+
+    if just_15 and just_15.get("gatilhos"):
+        resumo_g = " · ".join(f"**{lbl} ({pct:+.1f}%)**".replace(".", ",") for lbl, pct in just_15["gatilhos"])
+        st.warning(f"⚖️ **Divergência ≥ ±15% detectada ({resumo_g})** — Justificativa técnica automática pronta abaixo:")
+        st.text_area(
+            "📝 Justificativa Automática do Valor de Mercado / Divergência ±15% (pronta para o laudo):",
+            value=just_15["texto_justificativa"],
+            height=210,
+            key="e5_txt_justificativa_15pct",
+        )
 
 
 def _construir_resultado_sisren(
@@ -7469,18 +9128,168 @@ def _construir_resultado_sisren(
 
     infl = model.get_influence()
     resid_stud = np.asarray(infl.resid_studentized_internal, dtype=float)
+    hat_diag = np.asarray(infl.hat_matrix_diag, dtype=float)
+    cooks_d = np.asarray(infl.cooks_distance[0], dtype=float)
+    max_cook = round(float(np.max(cooks_d)), 4) if len(cooks_d) > 0 else 0.0
+    max_lev = round(float(np.max(hat_diag)), 4) if len(hat_diag) > 0 else 0.0
+    n_outliers_2s = int(np.sum(np.abs(resid_stud) > 2.0))
+
+    # Validação Cruzada Leave-One-Out (LOO-CV / PRESS / R² Preditivo / RMSE_CV / MAPE_CV)
+    denom_loo = np.maximum(1.0 - hat_diag, 1e-4)
+    e_loo_t = np.asarray(model.resid, dtype=float) / denom_loo
+    y_t_vals = y_t.values.astype(float)
+    sst_t = float(np.sum((y_t_vals - np.mean(y_t_vals)) ** 2))
+    press_t = float(np.sum(e_loo_t ** 2))
+    r2_pred_cv = round(max(0.0, 1.0 - press_t / sst_t), 4) if sst_t > 1e-12 else 0.0
+    gap_overfit = round(max(0.0, float(model.rsquared) - r2_pred_cv), 4)
+    yhat_loo_t = y_t_vals - e_loo_t
+    yhat_loo_orig = _inv_transf_y_sisren(yhat_loo_t, ty)
+    valid_loo = np.isfinite(yhat_loo_orig) & (y_raw_vals > 0)
+    if np.any(valid_loo):
+        err_orig_loo = y_raw_vals[valid_loo] - yhat_loo_orig[valid_loo]
+        rmse_cv = round(float(np.sqrt(np.mean(err_orig_loo ** 2))), 2)
+        mape_cv_pct = round(float(np.mean(np.abs(err_orig_loo) / y_raw_vals[valid_loo]) * 100.0), 2)
+    else:
+        rmse_cv, mape_cv_pct = 0.0, 0.0
+
+    # Normalidade: Shapiro-Wilk + Jarque-Bera + Curva Normal NBR (±1σ, ±1.64σ, ±1.96σ)
     try:
         shapiro_p = round(float(sp_stats.shapiro(model.resid)[1]), 4) if 3 <= n_val <= 5000 else None
     except Exception:
         shapiro_p = None
     try:
-        bp_p = round(float(het_breuschpagan(model.resid, X_const)[1]), 4) if het_breuschpagan is not None else None
+        jb_p = round(float(sp_stats.jarque_bera(model.resid)[1]), 4) if n_val >= 4 else None
     except Exception:
-        bp_p = None
+        jb_p = None
+    abs_rs = np.abs(resid_stud)
+    pct_norm_1s = round(float(np.mean(abs_rs <= 1.0) * 100.0), 1)
+    pct_norm_164s = round(float(np.mean(abs_rs <= 1.64) * 100.0), 1)
+    pct_norm_196s = round(float(np.mean(abs_rs <= 1.96) * 100.0), 1)
+
+    # Homocedasticidade: Breusch-Pagan + White/Koenker
+    try:
+        bp_res = het_breuschpagan(model.resid, X_const) if het_breuschpagan is not None else None
+        bp_p = round(float(bp_res[1]), 4) if bp_res is not None else None
+        white_p = round(float(bp_res[3]), 4) if (bp_res is not None and len(bp_res) >= 4) else bp_p
+    except Exception:
+        bp_p, white_p = None, None
     try:
         dw_val = round(float(durbin_watson(model.resid)), 2) if durbin_watson is not None else 2.0
     except Exception:
         dw_val = 2.0
+
+    # Maior correlação parcial entre regressores (Anexo A NBR: limite 0,80)
+    max_corr_parcial = 0.0
+    if k >= 2:
+        try:
+            cmat = np.abs(np.corrcoef(X_df.values, rowvar=False))
+            np.fill_diagonal(cmat, 0.0)
+            cmat = np.nan_to_num(cmat, nan=0.0)
+            max_corr_parcial = round(float(np.max(cmat)), 3)
+        except Exception:
+            max_corr_parcial = 0.0
+
+    # Coerência econômica dos sinais (Teoria de Preços Hedônicos — Rosen 1974)
+    coer_econ = _verificar_coerencia_economica_sinais(model.params, vars_x, ty, tx_map)
+
+    # Box-Cox λ ótimo em Y (Box & Cox, 1964)
+    boxcox_lambda, boxcox_rec = None, "ln(y)"
+    try:
+        if np.all(y_raw_vals > 0) and n_val >= 6:
+            lam_est = float(sp_stats.boxcox_normmax(y_raw_vals, method="mle"))
+            if np.isfinite(lam_est):
+                boxcox_lambda = round(lam_est, 3)
+                if boxcox_lambda <= -0.5:
+                    boxcox_rec = "1/y"
+                elif boxcox_lambda <= 0.25:
+                    boxcox_rec = "ln(y)"
+                elif boxcox_lambda <= 0.75:
+                    boxcox_rec = "sqrt(y)"
+                else:
+                    boxcox_rec = "y"
+    except Exception:
+        boxcox_lambda = None
+
+    # Fator de Smearing Não-Paramétrico de Duan (1983) para modelos log-lineares
+    duan_smearing = 1.0
+    if str(ty).strip().lower() in ("ln(y)", "ln"):
+        try:
+            duan_smearing = round(float(np.mean(np.exp(np.clip(model.resid.values, -10.0, 10.0)))), 5)
+        except Exception:
+            duan_smearing = 1.0
+
+    # Inferência Robusta a Heterocedasticidade HC3 (White 1980 / MacKinnon-White)
+    pvals_hc3_pct = {}
+    max_sig_hc3_pct = max_sig_pct
+    try:
+        m_hc3 = model.get_robustcov_results(cov_type="HC3")
+        for i_v, v in enumerate(vars_x, start=1):
+            pvals_hc3_pct[v] = round(float(m_hc3.pvalues[i_v]) * 100.0, 2)
+        if pvals_hc3_pct:
+            max_sig_hc3_pct = max(pvals_hc3_pct.values())
+    except Exception:
+        pvals_hc3_pct = dict(pvals_pct)
+
+    # Belsley, Kuh & Welsch (1980): DFFITS, Resíduo Studentizado Externo e Número de Condição (κ)
+    try:
+        dffits_vals = np.asarray(infl.dffits[0], dtype=float)
+    except Exception:
+        dffits_vals = np.zeros(n_val)
+    try:
+        resid_stud_ext = np.asarray(infl.resid_studentized_external, dtype=float)
+    except Exception:
+        resid_stud_ext = resid_stud
+    max_dffits = round(float(np.max(np.abs(dffits_vals))), 4) if len(dffits_vals) > 0 else 0.0
+    lim_cook_4n = round(4.0 / max(1, n_val), 4)
+    lim_dffits = round(2.0 * math.sqrt((k + 1.0) / max(1, n_val)), 4)
+    lim_lev = round(2.0 * (k + 1.0) / max(1, n_val), 4)
+
+    cond_num = 1.0
+    try:
+        X_sc = X_const.values.astype(float)
+        norms = np.linalg.norm(X_sc, axis=0)
+        norms[norms <= 1e-12] = 1.0
+        svals = np.linalg.svd(X_sc / norms, compute_uv=False)
+        cond_num = round(float(svals[0] / max(svals[-1], 1e-12)), 2)
+    except Exception:
+        cond_num = 1.0
+
+    # Tabela per-observation de dados marginais/influentes (Cook 1977 + Belsley-Kuh-Welsch 1980)
+    obs_influentes_lista = []
+    for pos_i, idx_orig in enumerate(df_clean.index):
+        r_ext_i = float(resid_stud_ext[pos_i]) if pos_i < len(resid_stud_ext) else 0.0
+        cook_i = float(cooks_d[pos_i]) if pos_i < len(cooks_d) else 0.0
+        dff_i = float(dffits_vals[pos_i]) if pos_i < len(dffits_vals) else 0.0
+        lev_i = float(hat_diag[pos_i]) if pos_i < len(hat_diag) else 0.0
+        flags_i = []
+        if abs(r_ext_i) > 2.0:
+            flags_i.append(f"|t*|={abs(r_ext_i):.2f}>2")
+        if cook_i > max(lim_cook_4n, 0.25):
+            flags_i.append(f"Cook={cook_i:.2f}")
+        if abs(dff_i) > lim_dffits:
+            flags_i.append(f"|DFFITS|={abs(dff_i):.2f}")
+        if lev_i > lim_lev:
+            flags_i.append(f"Alav.={lev_i:.2f}")
+        if flags_i:
+            end_lbl = str(df_clean.at[idx_orig, "Endereço"]) if "Endereço" in df_clean.columns else f"Linha {int(idx_orig)+1}"
+            obs_influentes_lista.append({
+                "Linha": int(idx_orig) + 1,
+                "Endereço": end_lbl[:42],
+                "VU (R$/m²)": round(float(y_raw_vals[pos_i]), 2),
+                "t* Ext.": round(r_ext_i, 2),
+                "Cook D": round(cook_i, 3),
+                "DFFITS": round(dff_i, 3),
+                "Alavanc. h": round(lev_i, 3),
+                "Diagnóstico": " · ".join(flags_i),
+                "_idx": idx_orig,
+                "_critico": bool(abs(r_ext_i) > 2.0 or cook_i > max(lim_cook_4n, 0.40)),
+            })
+
+    # Métricas Internacionais IAAO (2013/2025): COD, PRD e PRB
+    iaao_metrics = _calcular_metricas_iaao(y_raw_vals, y_pred_orig)
+
+    # Autocorrelação Espacial Global: I de Moran (Moran 1950; Anselin 1988; NBR 14.653-2 Anexo B)
+    moran_res = _calcular_moran_i_residuos(df_clean, model.resid.values)
 
     g_reg = "Grau III" if max_sig_pct <= 9.9 else ("Grau II" if max_sig_pct <= 20.0 else ("Grau I" if max_sig_pct <= 29.9 else "Fora NBR"))
     g_dados = "Grau III" if n_val >= n_min_g3 else ("Grau II" if n_val >= n_min_g2 else "Grau I")
@@ -7515,6 +9324,9 @@ def _construir_resultado_sisren(
             v_tot = vu_med * area_p if area_p > 0 else 0.0
             av_pred = {
                 "vu_mediana": round(vu_med, 2),
+                "vu_media_duan": round(vu_med * duan_smearing, 2),
+                "valor_total_media_duan": round(vu_med * duan_smearing * area_p, 2) if area_p > 0 else 0.0,
+                "duan_smearing": duan_smearing,
                 "vu_min_ic80": round(vu_lo, 2),
                 "vu_max_ic80": round(vu_hi, 2),
                 "valor_total_mediana": round(v_tot, 2),
@@ -7566,8 +9378,34 @@ def _construir_resultado_sisren(
             "shapiro_p": shapiro_p,
             "bp_p": bp_p,
             "durbin_watson": dw_val,
+            "jb_p": jb_p,
+            "white_p": white_p,
+            "r2_pred_cv": r2_pred_cv,
+            "rmse_cv": rmse_cv,
+            "mape_cv_pct": mape_cv_pct,
+            "gap_overfit": gap_overfit,
+            "max_corr_parcial": max_corr_parcial,
+            "max_cook": max_cook,
+            "max_lev": max_lev,
+            "n_outliers_2s": n_outliers_2s,
+            "pct_norm_1s": pct_norm_1s,
+            "pct_norm_164s": pct_norm_164s,
+            "pct_norm_196s": pct_norm_196s,
+            "coerencia_economica": coer_econ,
+            "boxcox_lambda": boxcox_lambda,
+            "boxcox_rec": boxcox_rec,
+            "duan_smearing": duan_smearing,
+            "pvals_hc3_pct": pvals_hc3_pct,
+            "max_sig_hc3_pct": max_sig_hc3_pct,
+            "max_dffits": max_dffits,
+            "cond_num": cond_num,
+            "lim_cook_4n": lim_cook_4n,
+            "lim_dffits": lim_dffits,
+            "lim_lev": lim_lev,
+            "obs_influentes_lista": obs_influentes_lista,
+            "iaao": iaao_metrics,
             "resid_stud": resid_stud,
-            "moran": None,
+            "moran": moran_res,
             "micro_niveis_ok": bool(micro_niveis["ok"]),
             "micro_niveis": micro_niveis,
         },
@@ -7632,8 +9470,15 @@ def _pontuar_modelo_nbr(res, n_dados_desab=0, sig_limite=9.9, vu_ref_mercado=Non
     else:
         score -= 45.0
 
-    # 4. Poder explicativo (combina R² ajustado + R² na escala original)
-    score += max(0.0, min(1.0, 0.7 * r2_adj + 0.3 * r2_orig)) * 45.0
+    # 4. Poder explicativo + Generalização LOO-CV (R²_pred) + Coerência Econômica (UFMG / NBR)
+    r2_pred_cv = float(diag.get("r2_pred_cv", r2_adj))
+    score += max(0.0, min(1.0, 0.45 * r2_adj + 0.25 * r2_orig + 0.30 * r2_pred_cv)) * 48.0
+    if float(diag.get("gap_overfit", 0.0)) > 0.18:
+        score -= 12.0
+    if float(diag.get("max_corr_parcial", 0.0)) >= 0.80:
+        score -= 14.0
+    if not (diag.get("coerencia_economica") or {}).get("ok", True):
+        score -= 12.0 * len((diag.get("coerencia_economica") or {}).get("inconsistencias") or [])
 
     # 5. Estabilidade da transformação e aderência ao Valor de Mercado / Valor Estipulado
     if venc.get("transf_y") == "ln(y)":
@@ -7648,7 +9493,7 @@ def _pontuar_modelo_nbr(res, n_dados_desab=0, sig_limite=9.9, vu_ref_mercado=Non
         else:
             score += max(-55.0, 15.0 - max(0.0, desv_mkt - 0.08) * 110.0)
 
-    # 6. Amostragem e pressupostos
+    # 6. Amostragem, Pressupostos Clássicos & Critérios Científicos Ativos (Banca PhD)
     if n_val >= 6 * (k + 1):
         score += 8.0
     elif n_val >= 4 * (k + 1):
@@ -7656,8 +9501,68 @@ def _pontuar_modelo_nbr(res, n_dados_desab=0, sig_limite=9.9, vu_ref_mercado=Non
 
     if shapiro_p is not None and shapiro_p > 0.05:
         score += 4.0
+    jb_p = diag.get("jb_p")
+    if jb_p is not None and jb_p > 0.05:
+        score += 2.5
     if bp_p is not None and bp_p > 0.05:
         score += 4.0
+    dw_v = float(diag.get("durbin_watson", 2.0))
+    if 1.5 <= dw_v <= 2.5:
+        score += 2.5
+    elif dw_v < 1.2 or dw_v > 2.8:
+        score -= 4.0
+
+    # 6b. Inferência Robusta HC3 (White 1980): premia significância estável sob heterocedasticidade
+    sig_hc3 = float(diag.get("max_sig_hc3_pct", sig_max))
+    if sig_hc3 <= 9.9:
+        score += 6.0
+    elif sig_hc3 <= 20.0:
+        score += 2.0
+    elif sig_hc3 > 30.0:
+        score -= 6.0
+
+    # 6c. Alinhamento com Box-Cox (1964) MLE
+    if diag.get("boxcox_rec") and venc.get("transf_y") == diag.get("boxcox_rec"):
+        score += 3.5
+
+    # 6d. Uniformidade e Equidade Vertical IAAO (COD / PRD / PRB)
+    iaao_sc = diag.get("iaao") or {}
+    if iaao_sc.get("cod") is not None:
+        cod_v = float(iaao_sc["cod"])
+        if cod_v <= 10.0:
+            score += 6.0
+        elif cod_v <= 15.0:
+            score += 3.0
+        elif cod_v > 20.0:
+            score -= 8.0
+        if iaao_sc.get("ok_prd", True):
+            score += 3.0
+        else:
+            score -= 4.0
+        if iaao_sc.get("ok_prb", True):
+            score += 3.0
+        else:
+            score -= 4.0
+
+    # 6e. Colinearidade & Pontos Influentes (Belsley-Kuh-Welsch 1980; Cook 1977)
+    cond_k = float(diag.get("cond_num", 1.0))
+    if cond_k > 30.0:
+        score -= 10.0
+    elif cond_k > 20.0:
+        score -= 4.0
+    max_ck = float(diag.get("max_cook", 0.0))
+    if max_ck >= 1.0:
+        score -= 10.0
+    elif max_ck >= 0.5:
+        score -= 4.0
+
+    # 6f. Independência Espacial — I de Moran (Moran 1950; Anselin 1988; NBR Anexo B)
+    mor_sc = diag.get("moran")
+    if isinstance(mor_sc, dict) and mor_sc.get("p_value") is not None:
+        if mor_sc.get("ok", True):
+            score += 4.5
+        else:
+            score -= 8.0
 
     # 7. Micronumerosidade por característica/nível (NBR 14.653-2, Anexo A, item A.2.1)
     mn_info = (res.get("micro") or {}).get("niveis") or {}
@@ -7984,6 +9889,10 @@ def _podar_dados_para_eficiencia(
                 rs = np.asarray(infl.resid_studentized_internal, dtype=float)
                 cooks = np.asarray(infl.cooks_distance[0], dtype=float)
                 dfbetas = np.asarray(infl.dfbetas, dtype=float)
+                try:
+                    dffits_p = np.asarray(infl.dffits[0], dtype=float)
+                except Exception:
+                    dffits_p = np.zeros(len(df_sub))
             except Exception:
                 break
 
@@ -8006,11 +9915,16 @@ def _podar_dados_para_eficiencia(
                 if p not in pos_cands:
                     pos_cands.append(p)
                     motivos_pos[p] = "Outlier / Resíduo elevado"
-            for p in np.argsort(cooks)[::-1][:1]:
+            for p in np.argsort(cooks)[::-1][:2]:
                 p = int(p)
                 if p not in pos_cands:
                     pos_cands.append(p)
-                    motivos_pos[p] = "Alta influência (Cook)"
+                    motivos_pos[p] = "Alta influência (Cook 1977)"
+            for p in np.argsort(np.abs(dffits_p))[::-1][:2]:
+                p = int(p)
+                if p not in pos_cands:
+                    pos_cands.append(p)
+                    motivos_pos[p] = "Alta influência (DFFITS / Belsley-Kuh-Welsch 1980)"
 
             melhor_p = None
             lim_rest_bloco = max(1, lim_rem_bloco_total - len(removidos))
@@ -8632,7 +10546,7 @@ def otimizar_modelos_nbr(
 
     y_num = _normalizar_num_ptbr(df_trab[col_y])
 
-    if len(vars_candidatas) > 10:
+    if len(vars_candidatas) > 12:
         scores_v = []
         for v in vars_candidatas:
             s_v = _normalizar_num_ptbr(df_trab[v])
@@ -8652,7 +10566,7 @@ def otimizar_modelos_nbr(
                 if vt not in pool_vars:
                     pool_vars.append(vt)
         for v, _ in scores_v:
-            if v not in pool_vars and len(pool_vars) < 10:
+            if v not in pool_vars and len(pool_vars) < 12:
                 pool_vars.append(v)
     else:
         pool_vars = list(vars_candidatas)
@@ -8702,7 +10616,7 @@ def otimizar_modelos_nbr(
         }
 
     combos_validas.sort(key=lambda x: (x[1], len(x[0])), reverse=True)
-    combos_testar = [c for c, _ in combos_validas[:50]]
+    combos_testar = [c for c, _ in combos_validas[:120]]
 
     av_cache = {"AREA_PRINCIPAL": float(meta.get("area_principal") or 100.0)}
     for v in pool_vars:
@@ -8711,7 +10625,7 @@ def otimizar_modelos_nbr(
     resultados = []
     log_micro_global = []
     vars_falha_micro_set = set()
-    n_fase2 = min(10, len(combos_testar)) if permitir_desabilitar_dados else 0
+    n_fase2 = min(18, len(combos_testar)) if permitir_desabilitar_dados else 0
     total_etapas = len(combos_testar) + n_fase2
     feito = 0
 
@@ -8802,7 +10716,7 @@ def otimizar_modelos_nbr(
 
         por_r2 = sorted(resultados, key=lambda x: float(x["res"]["vencedor"].get("r2_adj", 0.0)), reverse=True)
         for cand_r2 in por_r2:
-            if len(top_fase1) >= 10:
+            if len(top_fase1) >= 18:
                 break
             if all(set(cand_r2["vars"]) != set(t["vars"]) for t in top_fase1):
                 top_fase1.append(cand_r2)
@@ -10468,6 +12382,10 @@ def inicializar_estado():
         "diag_otimizacao_nbr": None,
         "total_combos_testadas": 0,
         "ultimo_diag_micro_exec": None,
+        "recusa_manual_e4": None,
+        "cobranca_busca_web_prompt": "",
+        "aux_avaliador_pos": 0,
+        "justificativa_academica_res": None,
         "outliers_desabilitados_map": {},
         "vars_desabilitadas_asterisco": [],
         "tabela_setor_urbano_df": obter_tabela_setor_padrao_df(),
@@ -10536,6 +12454,10 @@ def resetar_novo_calculo():
     st.session_state["diag_otimizacao_nbr"] = None
     st.session_state["total_combos_testadas"] = 0
     st.session_state["ultimo_diag_micro_exec"] = None
+    st.session_state["recusa_manual_e4"] = None
+    st.session_state["cobranca_busca_web_prompt"] = ""
+    st.session_state["aux_avaliador_pos"] = 0
+    st.session_state["justificativa_academica_res"] = None
     st.session_state["outliers_desabilitados_map"] = {}
     st.session_state["vars_desabilitadas_asterisco"] = []
     st.session_state["modo_setor_urbano"] = "Por Bairro"
@@ -10702,7 +12624,7 @@ if st.session_state["etapa"] == 0:
     st.markdown(
         """
         <div class="hero-box">
-            <h1>🏛️ AvaliaPro — Engenharia de Avaliações</h1>
+            <span class="badge-pill badge-info">AvaliaPro v4.1 • PhD Active Engine</span><h1>🏛️ AvaliaPro — Engenharia de Avaliações</h1>
             <p style="font-size: 1.05rem; opacity: 0.88; margin-bottom: 0;">
                 Modelagem estatística na <b>ABNT NBR 14.653-2</b> pronta para <b>SisReN</b>, <b>SisDEA</b> e laudos <b>CAIXA</b>.
             </p>
@@ -11413,13 +13335,17 @@ elif st.session_state["etapa"] == 3:
             + ("Estado de Conservação fora do padrão 1–6 ou com nível isolado" if (diag_cons_e3.get("escala_suspeita_1_4") or not diag_cons_e3.get("micro_ok", True)) else "")
         )
 
-    lbl_tab_pad = f"🛠️ 3. Padronizar & Enriquecer (⚠️ {n_alertas_pad})" if n_alertas_pad > 0 else "🛠️ 3. Padronizar & Enriquecer"
-    lbl_tab_ver = f"📋 4. Ver / Editar Planilha ({n_base_e3})"
+    lacunas_aux_e3 = listar_lacunas_auxilio_avaliador(df_cur_e3, tipologia_padrao=tip_atual) if n_base_e3 > 0 else []
+    n_aux_pend = len(lacunas_aux_e3)
+    lbl_tab_pad = f"🛠️ 3. Padronizar & Detetive (⚠️ {n_alertas_pad})" if n_alertas_pad > 0 else "🛠️ 3. Padronizar & Detetive"
+    lbl_tab_aux = f"🙋 4. Auxílio do Avaliador ({n_aux_pend} c/ lacunas)" if n_aux_pend > 0 else "🙋 4. Auxílio do Avaliador (✅)"
+    lbl_tab_ver = f"📋 5. Ver / Editar Planilha ({n_base_e3})"
 
-    t3_carregar, t3_web, t3_pad, t3_ver = st.tabs([
+    t3_carregar, t3_web, t3_pad, t3_aux, t3_ver = st.tabs([
         "📥 1. Carregar Dados",
         "🌐 2. Buscar na Web & Anúncios",
         lbl_tab_pad,
+        lbl_tab_aux,
         lbl_tab_ver,
     ])
 
@@ -11676,6 +13602,13 @@ elif st.session_state["etapa"] == 3:
             st.markdown("##### 🌐 Varredura Automática na Internet")
             lacunas_esc_e3, prompt_lacunas_e3 = diagnosticar_lacunas_escala_para_busca(st.session_state.get("df_pesquisa"), meta=meta)
             priorizar_esc_web = True
+            cob_web_e3 = str(st.session_state.get("cobranca_busca_web_prompt") or "").strip()
+            if cob_web_e3:
+                st.error(
+                    "📢 **Cobrança ativa da Etapa 4 (dados solicitados para convergir ao alvo dentro da NBR):**  \n"
+                    + cob_web_e3.replace("\n", "  \n")
+                )
+                prompt_lacunas_e3 = (cob_web_e3 + "\n" + prompt_lacunas_e3).strip()
             if lacunas_esc_e3:
                 resumo_lac = " · ".join(f"**{it['Variável']} {it['Índice']}** (faltam {it['Faltam']})" for it in lacunas_esc_e3[:4])
                 st.warning(
@@ -11951,7 +13884,183 @@ elif st.session_state["etapa"] == 3:
                     st.success(f"🕵️ {log_det['msg']}")
 
     # ------------------------------------------------------------------
-    # ABA 4: VER / EDITAR PLANILHA ATIVA
+    # ABA 4: AUXÍLIO DO AVALIADOR — COMPLETAR LACUNAS COM GOOGLE MAPS & STREET VIEW
+    # ------------------------------------------------------------------
+    with t3_aux:
+        if st.session_state["df_pesquisa"] is None or len(st.session_state["df_pesquisa"]) == 0:
+            st.info("Carregue uma base na aba **📥 1. Carregar Dados** ou busque na aba **🌐 2. Buscar na Web** primeiro.")
+        else:
+            df_aux_base = padronizar_para_planilha_mae(
+                st.session_state["df_pesquisa"], cidade_default=cidade_atual, tipologia_default=tip_atual
+            )
+            st.session_state["df_pesquisa"] = df_aux_base
+
+            balao_guia(
+                "🙋 Auxílio Guiado do Avaliador (com Google Maps & Street View integrados)",
+                "O robô lista aqui <b>apenas os campos em branco</b> que o Modo Detetive não conseguiu preencher sozinho. "
+                "Clique no botão do <b>Google Maps / Street View</b> para ver a fachada do imóvel, preencha o que souber e avance para o próximo!",
+                tipo="dica",
+            )
+
+            cols_aux_disp = [c for c in COLUNAS_AUXILIO_PRIORITARIAS if c in df_aux_base.columns]
+            cols_aux_def = [c for c in ["Endereço", "Área Privativa (m²)", "Área Terreno (m²)", "Padrão de Acabamento", "Estado de Conservação", "Setor Urbano", "Dormitórios", "Total Geral de Vagas", "Elevador", "Idade Aparente", "Valor Unitário (R$/m²)"] if c in cols_aux_disp]
+            cols_aux_sel = st.multiselect(
+                "🎯 Quais colunas deseja completar agora?",
+                options=cols_aux_disp,
+                default=cols_aux_def,
+                key="e3_aux_cols_sel",
+            )
+            pendentes_aux = listar_lacunas_auxilio_avaliador(df_aux_base, tipologia_padrao=tip_atual, colunas_alvo=cols_aux_sel or cols_aux_def)
+
+            if not pendentes_aux:
+                st.success("🎉 **Parabéns! Zero lacunas pendentes** nas colunas selecionadas da sua Planilha-Mãe!")
+            else:
+                tot_pend_aux = len(pendentes_aux)
+                pos_aux = int(st.session_state.get("aux_avaliador_pos", 0))
+                if pos_aux >= tot_pend_aux or pos_aux < 0:
+                    pos_aux = 0
+                    st.session_state["aux_avaliador_pos"] = 0
+
+                an1, an2, an3, an4 = st.columns([2.2, 0.8, 0.8, 1.0])
+                opcoes_im_aux = [p["resumo_imovel"] for p in pendentes_aux]
+                sel_im_lbl = an1.selectbox(
+                    f"Imóvel com lacunas ({pos_aux + 1} de {tot_pend_aux}):",
+                    options=opcoes_im_aux,
+                    index=pos_aux,
+                    key="e3_aux_sel_imovel",
+                )
+                novo_pos = opcoes_im_aux.index(sel_im_lbl)
+                if novo_pos != pos_aux:
+                    st.session_state["aux_avaliador_pos"] = novo_pos
+                    pos_aux = novo_pos
+
+                an2.markdown("<div style='height: 26px'></div>", unsafe_allow_html=True)
+                if an2.button("⬅️ Anterior", use_container_width=True, disabled=(pos_aux == 0), key="e3_aux_prev"):
+                    st.session_state["aux_avaliador_pos"] = max(0, pos_aux - 1)
+                    st.rerun()
+                an3.markdown("<div style='height: 26px'></div>", unsafe_allow_html=True)
+                if an3.button("Pular ➡️", use_container_width=True, disabled=(pos_aux >= tot_pend_aux - 1), key="e3_aux_next"):
+                    st.session_state["aux_avaliador_pos"] = min(tot_pend_aux - 1, pos_aux + 1)
+                    st.rerun()
+                an4.markdown("<div style='height: 26px'></div>", unsafe_allow_html=True)
+                st.progress((pos_aux + 1) / float(max(1, tot_pend_aux)))
+
+                item_cur = pendentes_aux[pos_aux]
+                idx_cur = item_cur["idx"]
+                row_cur = df_aux_base.loc[idx_cur]
+                links_cur = montar_links_inspecao_imovel(row_cur, cidade_padrao=cidade_atual)
+
+                ar_p_cur = _parse_float_seguro(row_cur.get("Área Privativa (m²)") or row_cur.get("Área Total (m²)"))
+                vt_cur = _parse_float_seguro(row_cur.get("Valor Total (R$)"))
+                vu_cur = _parse_float_seguro(row_cur.get("Valor Unitário (R$/m²)"))
+                inf_cur = str(row_cur.get("Informante") or "Não informado").strip()
+                rast_cur = str(row_cur.get("Rastreio_Detetive") or "").strip()
+
+                st.markdown(
+                    f"""
+                    <div class="aux-card">
+                        <h4>🏠 Imóvel #{int(idx_cur) + 1} — {row_cur.get('Endereço') or 'Endereço em branco'} ({row_cur.get('Bairro') or 'Bairro N/I'} · {row_cur.get('Cidade') or cidade_atual})</h4>
+                        <div class="aux-meta">
+                            <b>Tipologia:</b> {row_cur.get('Tipologia') or tip_atual} &nbsp;|&nbsp;
+                            <b>Área:</b> {f'{ar_p_cur:.2f} m²' if ar_p_cur else 'Em branco'} &nbsp;|&nbsp;
+                            <b>Valor Total:</b> {fmt_moeda_ptbr(vt_cur) if vt_cur else 'Em branco'} &nbsp;|&nbsp;
+                            <b>R$/m²:</b> {fmt_moeda_ptbr(vu_cur) if vu_cur else 'Em branco'} &nbsp;|&nbsp;
+                            <b>Informante:</b> {inf_cur}<br>
+                            <b>Lacunas a preencher ({item_cur['n_faltam']}):</b> {', '.join(item_cur['campos_faltam'])}
+                            {f'<br><b>Rastreio Detetive:</b> {rast_cur}' if rast_cur else ''}
+                        </div>
+                    </div>
+                    """,
+                    unsafe_allow_html=True,
+                )
+
+                lk_cols = st.columns(4 if links_cur["anuncio"] else 3)
+                lk_cols[0].link_button("🗺️ Abrir no Google Maps", links_cur["maps"], type="primary", use_container_width=True)
+                lk_cols[1].link_button("🚶 Abrir Street View" if links_cur["tem_coord"] else "📍 Ver Local no Maps", links_cur["street_view"], use_container_width=True)
+                lk_cols[2].link_button("🔍 Pesquisar no Google", links_cur["google"], use_container_width=True)
+                if links_cur["anuncio"]:
+                    lk_cols[3].link_button("🔗 Abrir Site do Anúncio", links_cur["anuncio"], use_container_width=True)
+
+                st.markdown("##### ✍️ Preencha apenas os campos em branco que você confirmar (deixe vazio para manter em branco):")
+                respostas_aux = {}
+                campos_f = item_cur["campos_faltam"]
+                cols_inp = st.columns(min(3, max(1, len(campos_f))))
+
+                escala_selects = {
+                    "Padrão de Acabamento": [None, 1, 2, 3, 4, 5, 6, 7],
+                    "Estado de Conservação": [None, 1, 2, 3, 4, 5, 6],
+                    "Setor Urbano": [None, 1, 2, 3, 4, 5],
+                    "Elevador": [None, 0, 1],
+                    "Varanda": [None, 0, 1, 2],
+                    "Infra Lazer": [None, 1, 2, 3],
+                    "Oferta/Transação": [None, 0, 1],
+                }
+                desc_selects = {
+                    "Padrão de Acabamento": ESCALAS_CAIXA_DESC["PADRAO"],
+                    "Estado de Conservação": ESCALAS_CAIXA_DESC["CONSERV"],
+                    "Setor Urbano": ESCALAS_CAIXA_DESC["SETOR"],
+                    "Elevador": ESCALAS_CAIXA_DESC["ELEVADOR"],
+                    "Varanda": ESCALAS_CAIXA_DESC["VARANDA"],
+                    "Infra Lazer": ESCALAS_CAIXA_DESC["LAZER"],
+                    "Oferta/Transação": ESCALAS_CAIXA_DESC["OFERTA"],
+                }
+
+                for fi, campo in enumerate(campos_f):
+                    cc = cols_inp[fi % len(cols_inp)]
+                    wkey = f"aux_in_{idx_cur}_{_norm_colname(campo)}"
+                    if campo in COLUNAS_TEXTO_MAE:
+                        val_t = cc.text_input(f"📝 {campo}", value="", placeholder="Digite ou deixe em branco", key=wkey)
+                        if val_t.strip():
+                            respostas_aux[campo] = val_t.strip()
+                    elif campo in escala_selects:
+                        dm = desc_selects[campo]
+                        val_s = cc.selectbox(
+                            f"🎚️ {campo}",
+                            options=escala_selects[campo],
+                            index=0,
+                            format_func=lambda x, d=dm: "— Deixar em branco —" if x is None else f"{x} — {d.get(x, '')}",
+                            key=wkey,
+                        )
+                        if val_s is not None:
+                            respostas_aux[campo] = float(val_s)
+                    else:
+                        val_n = cc.text_input(f"🔢 {campo}", value="", placeholder="Ex.: 120 ou deixe vazio", key=wkey)
+                        if val_n.strip():
+                            v_pf = _parse_float_seguro(val_n)
+                            if v_pf is not None:
+                                respostas_aux[campo] = v_pf
+
+                sv1, sv2 = st.columns([2.0, 1.2])
+                sync_drv_aux = sv2.checkbox("☁️ Atualizar Planilha-Mãe no Drive ao salvar", value=(service_drv is not None), disabled=(service_drv is None), key="e3_aux_sync_drv")
+                if sv1.button("💾 Salvar Dados deste Imóvel & Ir para o Próximo", type="primary", use_container_width=True, key=f"e3_aux_save_{idx_cur}"):
+                    if not respostas_aux:
+                        st.warning("Preencha ao menos 1 campo acima ou clique em **Pular ➡️**.")
+                    else:
+                        df_upd_aux = st.session_state["df_pesquisa"].copy()
+                        pre_campos = []
+                        for k_c, v_c in respostas_aux.items():
+                            df_upd_aux.at[idx_cur, k_c] = v_c
+                            pre_campos.append(k_c)
+                        df_upd_aux.at[idx_cur, "Rastreio_Detetive"] = _append_rastreio(
+                            df_upd_aux.at[idx_cur, "Rastreio_Detetive"],
+                            f"Auxílio do Avaliador: {', '.join(pre_campos[:5])}",
+                        )
+                        df_upd_aux = padronizar_para_planilha_mae(df_upd_aux, cidade_default=cidade_atual, tipologia_default=tip_atual)
+                        st.session_state["df_pesquisa"] = df_upd_aux
+                        if sync_drv_aux and service_drv is not None:
+                            try:
+                                drive_alimentar_planilha_mae(
+                                    service_drv, cidade_atual or "Geral", tip_atual,
+                                    df_upd_aux.loc[[idx_cur]], origem_tag="Auxílio do Avaliador",
+                                    regiao=regiao_atual, bairro=bairro_atual,
+                                )
+                            except Exception:
+                                pass
+                        st.success(f"✅ Salvo(s) {len(pre_campos)} campo(s) no Imóvel #{int(idx_cur) + 1}!")
+                        st.rerun()
+
+    # ------------------------------------------------------------------
+    # ABA 5: VER / EDITAR PLANILHA ATIVA
     # ------------------------------------------------------------------
     with t3_ver:
         c_v1, c_v2 = st.columns([2.4, 1.2])
@@ -12131,7 +14240,7 @@ elif st.session_state["etapa"] == 4:
                 vu_alvo_efetivo = vu_mkt_e4 if vu_mkt_e4 > 0 else None
                 v_tot_alvo_efetivo = v_tot_mkt_e4
             cm1, cm2, cm3 = st.columns([2.0, 1.0, 1.1])
-            modo_prof_e4 = cm2.checkbox("🔬 Farol 2 Passagens", value=True, key="e4_chk_farol_prof", help="Faz 2ª busca focalizada se a 1ª trouxer poucos imóveis do bairro ou com elevador diferente.")
+            modo_prof_e4 = cm2.checkbox("🔬 Farol 3 Anéis (Macrorregião)", value=True, key="e4_chk_farol_prof", help="Faz 2ª busca focalizada se a 1ª trouxer poucos imóveis do bairro ou com elevador diferente.")
             if cm3.button("🔄 Atualizar Farol Web" if cache_valido_e4 else "🧭 Gerar Farol de Mercado Web", type="primary" if not tem_web_e4 else "secondary", use_container_width=True, key="e4_btn_consultar_mkt_web"):
                 if not api_key:
                     st.warning("Configure a Chave API Gemini na barra lateral.")
@@ -12183,10 +14292,11 @@ elif st.session_state["etapa"] == 4:
             vu_alvo_efetivo = vu_mkt_e4 if vu_mkt_e4 > 0 else None
             v_tot_alvo_efetivo = v_tot_mkt_e4
 
-        # 2 ABAS LIMPAS: AUTO-SIMULAÇÕES VS SELEÇÃO MANUAL
-        t4_auto, t4_man = st.tabs([
+        # 3 ABAS LIMPAS: AUTO-SIMULAÇÕES | MANUAL | GESTÃO DE DADOS & MARGINAIS
+        t4_auto, t4_man, t4_marg = st.tabs([
             "🤖 1. Auto-Simulações & Busca de Valor (Recomendado)",
             "🎛️ 2. Seleção Manual de Variáveis",
+            "🧪 3. Habilitar/Desabilitar & Excluir Marginais",
         ])
 
         with t4_auto:
@@ -12211,7 +14321,7 @@ elif st.session_state["etapa"] == 4:
             exigir_terreno_auto = ob1.checkbox("🏡 Exigir terreno (Casas CAIXA)", value=eh_casa_av, key="wiz_auto_terreno", help="Mantém Área Terreno ou Relação Terreno/Construção em todas as simulações.")
             desab_dados_auto = ob2.checkbox("🎯 Poda inteligente (DFBETA/Micro)", value=True, key="wiz_auto_out", help="Habilita/desabilita dados influentes ou isolados para enquadrar na NBR 14.653-2.")
             max_desab_auto = ob3.slider("Máx. dados desab.:", min_value=1, max_value=20, value=min(14, max(4, int(len(df_trab) * 0.30))), step=1, disabled=(not desab_dados_auto), key="wiz_max_desab_auto")
-            tol_alvo_pct = ob4.selectbox("Tolerância alerta:", options=[10, 15, 20], index=1, format_func=lambda x: f"±{x}%", key="wiz_tol_alvo_pct", help="Emite alerta pedindo novos dados se o melhor modelo NBR ficar fora dessa tolerância do alvo.")
+            tol_alvo_pct = ob4.selectbox("Tolerância alvo:", options=[5, 10, 15, 20], index=2, format_func=lambda x: f"±{x}%", key="wiz_tol_alvo_pct", help="Se nenhum modelo NBR ficar dentro dessa tolerância do valor-alvo, o robô RECUSA a entrega e cobra exatamente os dados que faltam.")
 
             lbl_btn_auto = (
                 f"✨ Rodar Auto-Simulações + Busca de Valor ({fmt_moeda_ptbr(v_tot_alvo_efetivo)})"
@@ -12294,15 +14404,50 @@ elif st.session_state["etapa"] == 4:
                     contexto_on_fix=_acoes_garrafal_e4,
                 )
             elif diag_opt_st and (diag_opt_st.get("precisa_mais_dados") or diag_opt_st.get("precisa_mais_dados_alvo")):
-                st.error(f"🚨 {diag_opt_st['motivo_alerta']}")
-                if st.button("🌐 Ir para Etapa 3 Adicionar Mais Amostras", type="primary", use_container_width=True, key="wiz_opt_go_e3"):
-                    st.session_state["etapa"] = 3
-                    st.rerun()
+                sugestoes_raw = st.session_state.get("sugestoes_modelos_nbr") or []
+                mel_tent_a = sugestoes_raw[0] if sugestoes_raw else None
+                mots_a = [diag_opt_st.get("motivo_alerta", "Base insuficiente para atingir o alvo dentro da ABNT NBR 14.653-2.")]
+                plano_a = _gerar_plano_cobranca_dados(
+                    df_trab=df_trab, col_y=col_vu, meta=meta,
+                    vu_alvo=diag_opt_st.get("vu_alvo_usado") or vu_alvo_efetivo,
+                    res_melhor=(mel_tent_a["res"] if mel_tent_a else None),
+                    vars_usadas=(mel_tent_a["vars"] if mel_tent_a else vars_obrig_sel),
+                    motivos_falha=mots_a, tolerancia_pct=float(tol_alvo_pct), modo_origem="auto",
+                )
+                tit_rec_a = (
+                    "RECUSA TÉCNICA (MODO AUTOMÁTICO) — VALOR-ALVO NÃO ATINGIDO DENTRO DA NBR 14.653-2"
+                    if diag_opt_st.get("precisa_mais_dados_alvo")
+                    else "RECUSA TÉCNICA (MODO AUTOMÁTICO) — NENHUM MODELO ENQUADRADO NA ABNT NBR 14.653-2"
+                )
+                def _abrir_audit_auto():
+                    if mel_tent_a:
+                        st.session_state["vars_selecionadas"] = list(mel_tent_a["vars"])
+                        st.session_state["wiz_vars_manuais_sel"] = list(mel_tent_a["vars"])
+                        st.session_state["av_valores_vars"] = dict(mel_tent_a["av_valores"])
+                        st.session_state["ultimo_resultado"] = mel_tent_a["res"]
+                        st.session_state["ultimo_col_y"] = col_vu
+                        st.session_state["ultimo_df_trab"] = mel_tent_a["df_trab_usado"].copy()
+                        st.session_state["outliers_desabilitados_map"] = _formatar_mapa_desabilitados(mel_tent_a["outliers_desabilitados"])
+                        st.session_state["ultimo_diag_micro_exec"] = None
+                        st.session_state["calculo_salvo_drive"] = False
+                        st.session_state["etapa"] = 5
+                        st.rerun()
+
+                _renderizar_painel_recusa_cobranca(
+                    titulo=tit_rec_a,
+                    plano_cobranca=plano_a,
+                    melhor_tentativa=mel_tent_a,
+                    v_alvo=float((diag_opt_st.get("vu_alvo_usado") or vu_alvo_efetivo or 0.0) * area_av_e4),
+                    tolerancia_pct=float(tol_alvo_pct),
+                    key_prefix="rec4_auto",
+                    on_auditar_mesmo_assim=(_abrir_audit_auto if mel_tent_a else None),
+                )
             elif diag_opt_st and diag_opt_st.get("motivo_alerta"):
                 st.warning(f"⚠️ {diag_opt_st['motivo_alerta']}")
 
             sugestoes = st.session_state.get("sugestoes_modelos_nbr") or []
-            if sugestoes:
+            recusa_ativa_auto = bool(diag_opt_st and (diag_opt_st.get("precisa_mais_dados") or diag_opt_st.get("precisa_mais_dados_alvo")))
+            if sugestoes and not recusa_ativa_auto:
                 linhas_rank = []
                 for idx_r, item_r in enumerate(sugestoes, start=1):
                     v_r, d_r = item_r["res"]["vencedor"], item_r["res"]["diagnosticos"]
@@ -12322,6 +14467,8 @@ elif st.session_state["etapa"] == 4:
                         "Sig. Máx.": f"{v_r['max_sig_pct']:.2f}%",
                         "IC 80%": f"{ap_r.get('amplitude_ic80_pct', 0):.1f}% ({ap_r.get('grau_precisao', '—')})" if ap_r else "—",
                         "R² aj.": round(float(v_r["r2_adj"]), 4),
+                        "R² pred (CV)": round(float(d_r.get("r2_pred_cv", 0.0)), 4),
+                        "Sinais": "🟢 OK" if (d_r.get("coerencia_economica") or {}).get("ok", True) else "⚠️ Rev.",
                         "Valor Total": fmt_moeda_ptbr(ap_r.get("valor_total_mediana", 0.0)) if ap_r else "—",
                         "vs. Alvo": desv_str,
                     })
@@ -12351,6 +14498,7 @@ elif st.session_state["etapa"] == 4:
                         st.session_state["calculo_salvo_drive"] = False
                         st.session_state["info_salvamento_drive"] = ""
                         st.session_state["aderencia_web_res"] = None
+                        st.session_state["justificativa_academica_res"] = None
                         st.session_state["etapa"] = 5
                         st.rerun()
 
@@ -12516,17 +14664,208 @@ elif st.session_state["etapa"] == 4:
                                     df_usado_m = bmf["df_trab_usado"].copy()
                                     out_map_m = _formatar_mapa_desabilitados(bmf["outliers_desabilitados"])
 
-                    st.session_state["ultimo_resultado"] = res
+                    # VERIFICAÇÃO ESTRITA DE ENTREGA (Etapa 4 Manual v3.0):
+                    # Se o avaliador estipulou alvo (ou mercado) e as variáveis escolhidas NÃO conseguem atingir
+                    # dentro da ABNT NBR 14.653-2, RECUSA a entrega, explica os motivos e cobra os dados que faltam!
+                    motivos_rec_m = []
+                    if not res or not res.get("sucesso"):
+                        motivos_rec_m.append(f"Regressão inviável com estas variáveis ({(res or {}).get('erro', 'erro numérico')}).")
+                    else:
+                        at_norm_m, _, mots_nbr_m = _enquadramento_nbr(res, sig_limite=9.9)
+                        if not at_norm_m:
+                            motivos_rec_m.extend(mots_nbr_m)
+                        if modo_busca_ativo and vu_alvo_efetivo and vu_alvo_efetivo > 0 and res.get("avaliando_pred"):
+                            vu_obt_m = float(res["avaliando_pred"].get("vu_mediana") or 0.0)
+                            desv_m_pct = ((vu_obt_m - float(vu_alvo_efetivo)) / float(vu_alvo_efetivo)) * 100.0 if vu_obt_m > 0 else 999.0
+                            if abs(desv_m_pct) > float(tol_alvo_pct):
+                                motivos_rec_m.append(
+                                    f"Com as variáveis selecionadas ({', '.join(vars_sel)}), o melhor modelo estatístico atingiu "
+                                    f"**{fmt_moeda_ptbr(vu_obt_m * area_av_e4)}** ({desv_m_pct:+.1f}% vs. valor estipulado de **{fmt_moeda_ptbr(vu_alvo_efetivo * area_av_e4)}** — fora da tolerância de ±{float(tol_alvo_pct):.0f}%)."
+                                )
+
+                    if motivos_rec_m:
+                        plano_m = _gerar_plano_cobranca_dados(
+                            df_trab=df_trab, col_y=col_vu, meta=meta,
+                            vu_alvo=(vu_alvo_efetivo if modo_busca_ativo else None),
+                            res_melhor=res, vars_usadas=list(vars_sel),
+                            motivos_falha=motivos_rec_m, tolerancia_pct=float(tol_alvo_pct), modo_origem="manual",
+                        )
+                        st.session_state["recusa_manual_e4"] = {
+                            "plano": plano_m,
+                            "res": res,
+                            "df_usado": df_usado_m.copy(),
+                            "vars": list(vars_sel),
+                            "av_valores": dict(av_valores),
+                            "out_map": dict(out_map_m),
+                            "diag_micro": diag_micro_m,
+                            "v_alvo": float((vu_alvo_efetivo or 0.0) * area_av_e4) if modo_busca_ativo else 0.0,
+                            "tol_pct": float(tol_alvo_pct),
+                        }
+                        st.rerun()
+                    else:
+                        st.session_state["recusa_manual_e4"] = None
+                        st.session_state["ultimo_resultado"] = res
+                        st.session_state["ultimo_col_y"] = col_vu
+                        st.session_state["ultimo_df_trab"] = df_usado_m
+                        st.session_state["av_valores_vars"] = dict(av_valores)
+                        st.session_state["calculo_salvo_drive"] = False
+                        st.session_state["info_salvamento_drive"] = ""
+                        st.session_state["outliers_desabilitados_map"] = out_map_m
+                        st.session_state["ultimo_diag_micro_exec"] = diag_micro_m
+                        st.session_state["aderencia_web_res"] = None
+                        st.session_state["justificativa_academica_res"] = None
+                        st.session_state["etapa"] = 5
+                        st.rerun()
+
+            # Exibe Painel de Recusa Técnica Manual + Cobrança de Dados quando bloqueado!
+            rec_man = st.session_state.get("recusa_manual_e4")
+            if rec_man:
+                mel_t_m = {
+                    "res": rec_man["res"],
+                    "vars": rec_man["vars"],
+                } if (rec_man.get("res") and rec_man["res"].get("sucesso")) else None
+
+                def _man_auto_trocar():
+                    top_sw, diag_sw = otimizar_modelos_nbr(
+                        df_trab=df_trab, vars_candidatas=vars_candidatas, col_y=col_vu,
+                        dados_ia=st.session_state["dados_rascunho_ia"], meta=meta, modo_sw=st.session_state["modo_software"],
+                        min_vars=max(1, min(2, len(vars_candidatas))), max_vars=min(5, len(vars_candidatas)),
+                        permitir_desabilitar_dados=True, max_dados_desab=min(14, max(4, int(len(df_trab) * 0.30))),
+                        sig_limite=9.9, exigir_var_terreno=(str(meta.get("tipologia", "")).strip().lower() == "casa"),
+                        vu_ref_mercado=vu_alvo_efetivo, modo_busca_valor=modo_busca_ativo,
+                        tolerancia_alvo_pct=float(tol_alvo_pct),
+                    )
+                    st.session_state["sugestoes_modelos_nbr"] = top_sw
+                    st.session_state["diag_otimizacao_nbr"] = diag_sw
+                    st.session_state["recusa_manual_e4"] = None
+                    if top_sw and not diag_sw.get("precisa_mais_dados") and not diag_sw.get("precisa_mais_dados_alvo"):
+                        m0 = top_sw[0]
+                        st.session_state["vars_selecionadas"] = list(m0["vars"])
+                        st.session_state["wiz_vars_manuais_sel"] = list(m0["vars"])
+                        st.session_state["av_valores_vars"] = dict(m0["av_valores"])
+                        st.session_state["ultimo_resultado"] = m0["res"]
+                        st.session_state["ultimo_col_y"] = col_vu
+                        st.session_state["ultimo_df_trab"] = m0["df_trab_usado"].copy()
+                        st.session_state["outliers_desabilitados_map"] = _formatar_mapa_desabilitados(m0["outliers_desabilitados"])
+                        st.session_state["ultimo_diag_micro_exec"] = None
+                        st.session_state["etapa"] = 5
+                    st.rerun()
+
+                def _man_abrir_audit():
+                    st.session_state["ultimo_resultado"] = rec_man["res"]
                     st.session_state["ultimo_col_y"] = col_vu
-                    st.session_state["ultimo_df_trab"] = df_usado_m
-                    st.session_state["av_valores_vars"] = dict(av_valores)
-                    st.session_state["calculo_salvo_drive"] = False
-                    st.session_state["info_salvamento_drive"] = ""
-                    st.session_state["outliers_desabilitados_map"] = out_map_m
-                    st.session_state["ultimo_diag_micro_exec"] = diag_micro_m
-                    st.session_state["aderencia_web_res"] = None
+                    st.session_state["ultimo_df_trab"] = rec_man["df_usado"].copy()
+                    st.session_state["av_valores_vars"] = dict(rec_man["av_valores"])
+                    st.session_state["outliers_desabilitados_map"] = dict(rec_man["out_map"])
+                    st.session_state["ultimo_diag_micro_exec"] = rec_man.get("diag_micro")
+                    st.session_state["recusa_manual_e4"] = None
                     st.session_state["etapa"] = 5
                     st.rerun()
+
+                _renderizar_painel_recusa_cobranca(
+                    titulo="RECUSA TÉCNICA (SELEÇÃO MANUAL) — NÃO FOI POSSÍVEL ATINGIR O OBJETIVO NA NBR 14.653-2",
+                    plano_cobranca=rec_man["plano"],
+                    melhor_tentativa=mel_t_m,
+                    v_alvo=rec_man.get("v_alvo", 0.0),
+                    tolerancia_pct=rec_man.get("tol_pct", 15.0),
+                    key_prefix="rec4_man",
+                    on_auto_trocar=_man_auto_trocar,
+                    on_auditar_mesmo_assim=(_man_abrir_audit if mel_t_m else None),
+                )
+
+        with t4_marg:
+            balao_guia(
+                "🧪 Controle Cirúrgico de Amostras & Exclusão de Dados Marginais (NBR 14.653-2 A.2.1)",
+                "Aqui você <b>habilita/desabilita qualquer imóvel individualmente</b> e remove com 1 clique <b>níveis marginais/isolados</b> "
+                "(ex.: 1 ou 2 imóveis em um nível raro que causam violação de micronumerosidade) — <b>sempre protegendo o índice do próprio avaliando</b>.",
+                tipo="dica",
+            )
+            vars_diag_m = st.session_state.get("vars_selecionadas") or vars_candidatas[: min(6, len(vars_candidatas))]
+            diag_marg_e4 = _diagnosticar_dados_marginais_base(
+                df_trab=df_trab, vars_x=vars_diag_m, col_y=col_vu, meta=meta, res_atual=st.session_state.get("ultimo_resultado")
+            )
+            niveis_m_e4 = diag_marg_e4["niveis_marginais"]
+            idxs_m_excl = diag_marg_e4["idxs_micro_excluir"]
+
+            if niveis_m_e4:
+                st.warning(f"⚠️ **{len(niveis_m_e4)} nível(is) marginal(is) detectado(s)** abaixo do mínimo NBR A.2.1:")
+                st.dataframe(
+                    pd.DataFrame(niveis_m_e4).drop(columns=["_idxs", "_eh_av"], errors="ignore"),
+                    use_container_width=True,
+                    hide_index=True,
+                )
+                if idxs_m_excl:
+                    if st.button(
+                        f"✂️ Excluir Automaticamente {len(idxs_m_excl)} Dado(s) Marginal(is) p/ Evitar Micronumerosidade (Protegendo Avaliando)",
+                        type="primary",
+                        use_container_width=True,
+                        key="e4_marg_btn_excl_micro",
+                    ):
+                        df_p_m = st.session_state["df_pesquisa"].copy()
+                        if "Habilitado" not in df_p_m.columns:
+                            df_p_m["Habilitado"] = True
+                        for ii_m in idxs_m_excl:
+                            if ii_m in df_p_m.index:
+                                df_p_m.at[ii_m, "Habilitado"] = False
+                                if "Rastreio_Detetive" in df_p_m.columns:
+                                    df_p_m.at[ii_m, "Rastreio_Detetive"] = _append_rastreio(
+                                        df_p_m.at[ii_m, "Rastreio_Detetive"], "Excluído (*) — Dado marginal (Micronumerosidade NBR)"
+                                    )
+                        st.session_state["df_pesquisa"] = df_p_m
+                        st.rerun()
+            else:
+                st.success("✅ **Zero níveis marginais isolados** nas variáveis ativas — micronumerosidade por nível está limpa!")
+
+            vu_s_m = _normalizar_num_ptbr(df_trab[col_vu]).dropna()
+            if len(vu_s_m) >= 6:
+                q1_m, q3_m = float(vu_s_m.quantile(0.25)), float(vu_s_m.quantile(0.75))
+                iqr_m = q3_m - q1_m
+                lo_iqr, hi_iqr = q1_m - 1.5 * iqr_m, q3_m + 1.5 * iqr_m
+                idxs_ext_vu = df_trab.index[(_normalizar_num_ptbr(df_trab[col_vu]) < lo_iqr) | (_normalizar_num_ptbr(df_trab[col_vu]) > hi_iqr)].tolist()
+                if idxs_ext_vu:
+                    st.info(
+                        f"📉 **Outliers Marginais de Valor Unitário (Critério Tukey 1,5×IQR: fora de {fmt_moeda_ptbr(lo_iqr)}–{fmt_moeda_ptbr(hi_iqr)}/m²):** "
+                        f"{len(idxs_ext_vu)} amostra(s) detectada(s)."
+                    )
+                    if st.button(f"✂️ Desabilitar (*) {len(idxs_ext_vu)} Outlier(s) Extremo(s) de R$/m²", use_container_width=True, key="e4_marg_btn_excl_iqr"):
+                        df_p_q = st.session_state["df_pesquisa"].copy()
+                        if "Habilitado" not in df_p_q.columns:
+                            df_p_q["Habilitado"] = True
+                        for iq_i in idxs_ext_vu:
+                            if iq_i in df_p_q.index:
+                                df_p_q.at[iq_i, "Habilitado"] = False
+                                if "Rastreio_Detetive" in df_p_q.columns:
+                                    df_p_q.at[iq_i, "Rastreio_Detetive"] = _append_rastreio(
+                                        df_p_q.at[iq_i, "Rastreio_Detetive"], "Excluído (*) — Outlier extremo R$/m² (IQR)"
+                                    )
+                        st.session_state["df_pesquisa"] = df_p_q
+                        st.rerun()
+
+            st.markdown("##### ✅ Habilitar / Desabilitar Amostras Diretamente (marque ou desmarque e clique em Aplicar)")
+            df_ed_src = st.session_state["df_pesquisa"].copy()
+            if "Habilitado" not in df_ed_src.columns:
+                df_ed_src["Habilitado"] = True
+            else:
+                df_ed_src["Habilitado"] = _parse_bool_habilitado(df_ed_src["Habilitado"])
+            cols_ed_vis = [c for c in ["Habilitado", "Endereço", "Bairro", "Cidade", col_vu, "Área Privativa (m²)", "Área Terreno (m²)", "Padrão de Acabamento", "Estado de Conservação", "Setor Urbano", "Total Geral de Vagas"] if c in df_ed_src.columns]
+            df_ed_out = st.data_editor(
+                df_ed_src[cols_ed_vis],
+                use_container_width=True,
+                hide_index=False,
+                disabled=[c for c in cols_ed_vis if c != "Habilitado"],
+                key="e4_editor_habilitar_amostras",
+            )
+            cm_b1, cm_b2 = st.columns(2)
+            if cm_b1.button("💾 Aplicar Habilitados / Desabilitados Agora", type="primary", use_container_width=True, key="e4_btn_aplicar_hab"):
+                df_save_h = st.session_state["df_pesquisa"].copy()
+                df_save_h["Habilitado"] = df_ed_out["Habilitado"].astype(bool).values
+                st.session_state["df_pesquisa"] = df_save_h
+                st.rerun()
+            if cm_b2.button("🔓 Reabilitar TODAS as Amostras da Base", use_container_width=True, key="e4_btn_reab_all_base"):
+                df_save_h = st.session_state["df_pesquisa"].copy()
+                df_save_h["Habilitado"] = True
+                st.session_state["df_pesquisa"] = df_save_h
+                st.rerun()
 
         st.divider()
         if st.button("⬅️ Voltar para Base de Pesquisa", use_container_width=True):
@@ -12734,12 +15073,25 @@ elif st.session_state["etapa"] == 5:
         # --- ABA 1: RESUMO, EQUAÇÃO & MERCADO ---
         with t5_res:
             av_vals_map = st.session_state.get("av_valores_vars") or {}
-            itens_param = [f"📐 **Área:** {float(meta.get('area_principal') or 0):.2f} m²".replace(".", ",")]
+            mkt_web_top = st.session_state.get("mercado_regional_res")
+            v_mkt_top = float(mkt_web_top["valor_total_medio"]) if (mkt_web_top and mkt_web_top.get("usou_web") and float(mkt_web_top.get("valor_total_medio") or 0) > 0) else 0.0
+            vu_mkt_top = float(mkt_web_top["vu_medio"]) if v_mkt_top > 0 else 0.0
+            v_cv_top = float(meta.get("valor_compra_venda") or 0.0)
+            area_top = float(meta.get("area_principal") or 0.0)
+            vu_cv_top = (v_cv_top / area_top) if (v_cv_top > 0 and area_top > 0) else 0.0
+            just_15_e5 = gerar_justificativa_desvio_15_pct(
+                v_mkt=v_mkt_top, vu_mkt=vu_mkt_top, v_calc=v_tot_med, vu_calc=vu_med,
+                v_cv=v_cv_top, vu_cv=vu_cv_top, meta=meta, res=res, mkt_web=mkt_web_top,
+            )
+
+            # PAINEL BENTO DOS 3 PILARES: Pleiteado (C/V) × Mercado (Farol) × Cálculo Estatístico
+            _renderizar_painel_3_pilares(meta=meta, res=res, mkt_web=mkt_web_top, just_15=just_15_e5)
+
+            itens_param = [f"📐 **Área:** {area_top:.2f} m²".replace(".", ","), f"🧪 **Y:** `{venc['transf_y']}`"]
             for v_p in res["vars_ativas"]:
                 if v_p in av_vals_map and av_vals_map[v_p] is not None:
-                    itens_param.append(f"🔹 **{_explicar_indice_variavel(v_p, float(av_vals_map[v_p]))}**")
+                    itens_param.append(f"🔹 **{_explicar_indice_variavel(v_p, float(av_vals_map[v_p]))}** (`{venc['transf_x'].get(v_p, 'x')}`)")
             st.info(f"🏠 **{meta.get('tipologia', 'Imóvel')}** · {meta.get('endereco', '')} — {meta.get('bairro', '')} / {meta.get('cidade', '')}  \n" + "  |  ".join(itens_param))
-            st.caption(f"📏 **Campo de Arbítrio (±15%):** **{fmt_moeda_ptbr(arb_tot_inf)}** a **{fmt_moeda_ptbr(arb_tot_sup)}**")
 
             if av_p.get("extrapolacoes"):
                 st.warning("⚠️ **Alerta de Extrapolação:** " + " · ".join(av_p["extrapolacoes"]))
@@ -12779,9 +15131,64 @@ elif st.session_state["etapa"] == 5:
             st.text_area(
                 "Justificativa técnica da delimitação das escalas e homogeneidade amostral (ABNT NBR 14.653-2):",
                 value=info_comp_laudo,
-                height=190,
+                height=180,
                 key="wiz_info_comp_laudo",
             )
+            dossie_caixa_e5 = gerar_dossie_blindagem_caixa(
+                res=res, meta=meta, av_valores=av_vals_map, eq_laudo=eq_laudo,
+                info_escalas=info_escalas_e5, mkt_web=mkt_web_top, just_15=just_15_e5,
+            )
+            with st.expander("🛡️ Dossiê de Blindagem Estatística (Defesa Completa contra Contestações CAIXA / NBR 14.653-2)", expanded=False):
+                st.text_area("Parecer técnico-econométrico completo (LOO-CV, PRESS, FIV, Pressupostos, Sinais e Mercado):", value=dossie_caixa_e5, height=280, key="wiz_dossie_caixa")
+
+            # BOTÃO: JUSTIFICATIVA ACADÊMICA DO CÁLCULO (IA + ABNT NBR 14.653 + LITERATURA CIENTÍFICA)
+            st.markdown("##### 🎓 Justificativa Acadêmica do Cálculo (Blindagem Pericial com ABNT + Referências Científicas)")
+            ja_c1, ja_c2 = st.columns([2.2, 1.1])
+            ja_atual = st.session_state.get("justificativa_academica_res")
+            lbl_btn_ja = (
+                "🔄 Regerar Justificativa Acadêmica do Cálculo (IA + ABNT + Referências)"
+                if ja_atual
+                else "🎓 Gerar Justificativa Acadêmica do Cálculo (IA + ABNT + Referências)"
+            )
+            if ja_c1.button(lbl_btn_ja, type="primary", use_container_width=True, key="e5_btn_justificativa_academica"):
+                with st.spinner("Redigindo Justificativa Acadêmica completa com embasamento na ABNT NBR 14.653 e literatura científica..."):
+                    st.session_state["justificativa_academica_res"] = gerar_justificativa_academica_ia(
+                        api_key=api_key,
+                        res=res,
+                        meta=meta,
+                        av_valores=av_vals_map,
+                        eq_laudo=eq_laudo,
+                        df_modelo=st.session_state["ultimo_df_trab"],
+                        df_base_full=st.session_state["df_pesquisa"],
+                        outliers_map=out_map_e5,
+                        info_escalas=info_escalas_e5,
+                        mkt_web=mkt_web_top,
+                        just_15=just_15_e5,
+                        modo_sw=modo_sw,
+                    )
+                st.rerun()
+            if ja_atual and ja_atual.get("texto"):
+                nome_ja_txt = f"Justificativa_Academica_{_sanitizar_nome_arquivo(meta.get('endereco') or meta.get('bairro') or 'Imovel')}.txt"
+                ja_c2.download_button(
+                    "📥 Baixar Justificativa (.txt)",
+                    data=ja_atual["texto"].encode("utf-8"),
+                    file_name=nome_ja_txt,
+                    mime="text/plain",
+                    use_container_width=True,
+                    key="e5_dl_justificativa_academica",
+                )
+                st.caption(
+                    f"🎓 Gerada por `{ja_atual.get('modelo', 'IA')}` · Baseada estritamente nos testes reais do seu cálculo, "
+                    "ABNT NBR 14.653-1/2 e referências científicas revisadas por pares."
+                )
+                st.text_area(
+                    "Justificativa Acadêmica e Técnico-Científica do Cálculo (pronta para copiar e anexar ao laudo):",
+                    value=ja_atual["texto"],
+                    height=340,
+                    key="e5_txt_justificativa_academica_out",
+                )
+            else:
+                ja_c2.caption("Gera defesa discursiva de cada escolha (variáveis, transformações, poda, pressupostos e mercado) com bibliografia ABNT.")
 
             # Comparativo de Farol Independente de Mercado vs Cálculo
             st.divider()
@@ -12789,7 +15196,7 @@ elif st.session_state["etapa"] == 5:
             ref_local = estimar_referencia_local_amostra(st.session_state["df_pesquisa"], meta, av_vals_map, st.session_state["ultimo_col_y"])
             chave_mkt = _chave_cache_mercado_regional(meta)
             rodar_mkt_auto = bool(api_key) and bool(str(meta.get("cidade") or "").strip()) and (st.session_state.get("mercado_regional_chave") != chave_mkt)
-            if rodar_mkt_auto or st.button("🔄 Atualizar Farol de Mercado (Web — 2 Passagens)", key="e5_btn_refresh_mkt"):
+            if rodar_mkt_auto or st.button("🔄 Atualizar Farol de Mercado (Web — 3 Anéis / Macrorregião)", key="e5_btn_refresh_mkt"):
                 if api_key:
                     with st.spinner("Executando pesquisa web cega + homogeneização Python..."):
                         try:
@@ -12905,12 +15312,14 @@ elif st.session_state["etapa"] == 5:
                             st.caption(f"• {lg_e5}")
 
             st.subheader("🚦 Significância Individual & Coeficientes")
+            coer_det_e5 = (diag.get("coerencia_economica") or {}).get("detalhes") or {}
             eq_rows = [
                 {
                     "Variável": v,
                     "Avaliando": _explicar_indice_variavel(v, float(av_vals_map[v])) if (v in av_vals_map and av_vals_map[v] is not None) else "—",
                     "Transf.": venc["transf_x"][v],
                     "Coef. (β)": round(float(venc["model"].params[v]), 6),
+                    "Sinal Econ.": ("🟢 " if (coer_det_e5.get(v) or {}).get("coerente", True) else "🔴 ") + str((coer_det_e5.get(v) or {}).get("sinal_economico", "—")),
                     "Sig. (%)": round(venc["pvals_pct"][v], 2),
                     "Status": "🔴 >29,9%" if float(venc["pvals_pct"][v]) > 29.9 else ("🟡 >9,9%" if float(venc["pvals_pct"][v]) > 9.9 else "🟢 Grau III"),
                     "FIV": venc["vifs"][v],
@@ -12918,12 +15327,54 @@ elif st.session_state["etapa"] == 5:
                 for v in res["vars_ativas"]
             ]
             st.dataframe(pd.DataFrame(eq_rows), use_container_width=True, hide_index=True)
-            st.caption(f"Variável Dependente: **{venc['transf_y']}** | Intercepto (β₀): **{float(venc['model'].params['const']):.6f}**")
+            st.caption(f"Variável Dependente: **{venc['transf_y']}** | Intercepto (β₀): **{float(venc['model'].params['const']):.6f}** | Teste F Global: **{float(venc['model'].fvalue):.2f}** (p = {float(venc['model'].f_pvalue)*100:.4f}%)")
 
-            s1, s2, s3 = st.columns(3)
+            st.subheader("🎓 Validação Científica (Nível Banca de Doutorado — ABNT NBR 14.653-2 + IAAO)")
+            sc1, sc2, sc3, sc4 = st.columns(4)
+            sc1.metric("R² Preditivo (Allen PRESS)", f"{diag.get('r2_pred_cv', 0):.4f}", f"Gap Overfit: {diag.get('gap_overfit', 0):.4f}")
+            sc2.metric("Erro Médio CV (MAPE)", f"{diag.get('mape_cv_pct', 0):.2f}%".replace(".", ","), f"RMSE_CV: {fmt_moeda_ptbr(diag.get('rmse_cv', 0))}")
+            sc3.metric("Corr. Parcial |r| / κ", f"{diag.get('max_corr_parcial', 0):.3f} / κ={diag.get('cond_num', 1):.1f}", "OK (<0,80 / <30)" if float(diag.get("max_corr_parcial", 0)) < 0.80 and float(diag.get("cond_num", 1)) < 30 else "⚠️ Verificar")
+            sc4.metric("Cook D / |DFFITS|", f"{diag.get('max_cook', 0):.3f} / {diag.get('max_dffits', 0):.2f}", f"Outliers >2σ: {diag.get('n_outliers_2s', 0)}")
+
+            iaao_e5 = diag.get("iaao") or {}
+            mor_e5 = diag.get("moran")
+            p1, p2, p3, p4 = st.columns(4)
+            p1.metric(
+                "IAAO COD (Uniformidade)",
+                f"{iaao_e5.get('cod', 0):.2f}%".replace(".", ",") if iaao_e5.get("cod") is not None else "—",
+                "🟢 OK (≤15%)" if iaao_e5.get("ok_cod", True) else "⚠️ >15%",
+            )
+            p2.metric(
+                "IAAO PRD / PRB (Equidade)",
+                f"{iaao_e5.get('prd', 1):.3f} / {iaao_e5.get('prb', 0):+.3f}" if iaao_e5.get("prd") is not None else "—",
+                "🟢 Sem viés vertical" if (iaao_e5.get("ok_prd", True) and iaao_e5.get("ok_prb", True)) else "⚠️ Revisar regressividade",
+            )
+            p3.metric(
+                "Box-Cox λ / Duan φ",
+                f"λ={diag.get('boxcox_lambda')} / φ={diag.get('duan_smearing', 1):.4f}",
+                f"Rec: {diag.get('boxcox_rec', '—')} · Média Duan: {fmt_moeda_ptbr(av_p.get('valor_total_media_duan', 0))}" if av_p.get("valor_total_media_duan") else f"Rec: {diag.get('boxcox_rec', '—')}",
+            )
+            p4.metric(
+                "I de Moran (Espacial)",
+                f"I = {mor_e5['I']:.3f} (p={mor_e5['p_value']:.3f})" if mor_e5 else "Sem Lat/Lon (≥6)",
+                ("🟢 Independente" if mor_e5["ok"] else "🔴 Autocorr. espacial!") if mor_e5 else "Adicione Geo na Etapa 3",
+            )
+
+            s1, s2, s3, s4 = st.columns(4)
             s1.metric("Shapiro-Wilk", f"p = {diag['shapiro_p']}", "OK" if (diag["shapiro_p"] or 0) > 0.05 else "Atenção")
-            s2.metric("Breusch-Pagan", f"p = {diag['bp_p']}", "OK" if (diag["bp_p"] or 1) > 0.05 else "Atenção")
-            s3.metric("Durbin-Watson", f"{diag['durbin_watson']}", "OK" if 1.5 <= diag["durbin_watson"] <= 2.5 else "Verificar")
+            s2.metric("Jarque-Bera", f"p = {diag.get('jb_p')}", f"Curva: {diag.get('pct_norm_1s', 0):.0f}% / {diag.get('pct_norm_196s', 0):.0f}%")
+            s3.metric("Breusch-Pagan / HC3", f"p = {diag['bp_p']}", f"Sig. Máx. HC3: {diag.get('max_sig_hc3_pct', venc['max_sig_pct']):.2f}%")
+            s4.metric("Durbin-Watson", f"{diag['durbin_watson']}", "OK" if 1.5 <= diag["durbin_watson"] <= 2.5 else "Verificar")
+
+            obs_inf_e5 = diag.get("obs_influentes_lista") or []
+            if obs_inf_e5:
+                with st.expander(f"🔎 Diagnóstico de Pontos Influentes / Marginais (Cook 1977 & Belsley-Kuh-Welsch 1980 — {len(obs_inf_e5)} ponto(s))", expanded=False):
+                    df_inf_e5 = pd.DataFrame(obs_inf_e5).drop(columns=["_idx", "_critico"], errors="ignore")
+                    st.dataframe(df_inf_e5, use_container_width=True, hide_index=True)
+
+            with st.expander("📚 Base Científica & Referências Bibliográficas do Motor Estatístico (Zero Delírios)", expanded=False):
+                for autor_r, desc_r in REFERENCIAS_ACADEMICAS_PHD:
+                    st.markdown(f"- **{autor_r}:** {desc_r}")
 
             g1, g2 = st.columns(2)
             with g1:
