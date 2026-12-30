@@ -1,5 +1,5 @@
 """
-app.py — AvaliaPro v4.4 — Área Unificada & Auto-Leitura de Laudos • Fluxo Guiado NBR 14.653 (SisReN / SisDEA)
+app.py — AvaliaPro v4.5 — Leitura de Laudo Escaneado/Contingencial & Sync SIOPI • Fluxo Guiado NBR 14.653 (SisReN / SisDEA)
 Interface passo a passo intuitiva para Engenharia de Avaliações (CAIXA).
 """
 import io
@@ -46,7 +46,7 @@ except Exception:
 
 
 st.set_page_config(
-    page_title="AvaliaPro v4.4 • Engenharia de Avaliações NBR 14.653",
+    page_title="AvaliaPro v4.5 • Engenharia de Avaliações NBR 14.653",
     page_icon="🏛️",
     layout="wide",
 )
@@ -1069,16 +1069,64 @@ def _extrair_metadados_grounding(resp):
 
 
 def _extrair_json_bloco(texto):
-    """Extrai o último bloco ```json ... ``` de uma resposta textual da IA."""
+    """Extrai JSON válido da resposta da IA (suporta ```json, ``` sem rótulo ou JSON puro sem crases)."""
     if not texto:
         return {}
+
+    def _tentar_parse(raw_s):
+        s = str(raw_s or "").strip()
+        if not s:
+            return None
+        try:
+            obj = json.loads(s)
+            if isinstance(obj, dict):
+                return obj
+        except Exception:
+            pass
+        # Fallback: remove vírgulas finais inválidas antes de } ou ]
+        try:
+            s_fix = re.sub(r",\s*([}\]])", r"\1", s)
+            obj = json.loads(s_fix)
+            if isinstance(obj, dict):
+                return obj
+        except Exception:
+            pass
+        return None
+
+    # 1) Bloco ```json { ... } ```
     matches = re.findall(r"```json\s*(\{.*?\})\s*```", texto, flags=re.DOTALL | re.IGNORECASE)
-    if matches:
-        for m in reversed(matches):
-            try:
-                return json.loads(m)
-            except Exception:
-                continue
+    for m in reversed(matches):
+        res = _tentar_parse(m)
+        if res is not None:
+            return res
+
+    # 2) Bloco ``` { ... } ``` (sem a palavra json)
+    matches2 = re.findall(r"```\s*(\{.*?\})\s*```", texto, flags=re.DOTALL)
+    for m in reversed(matches2):
+        res = _tentar_parse(m)
+        if res is not None:
+            return res
+
+    # 3) JSON puro sem markdown fences (pega o maior objeto {...} válido)
+    dec = json.JSONDecoder()
+    best_obj = None
+    for m_start in re.finditer(r"\{", texto):
+        idx_s = m_start.start()
+        try:
+            obj, _ = dec.raw_decode(texto, idx_s)
+            if isinstance(obj, dict) and (best_obj is None or len(obj) > len(best_obj)):
+                best_obj = obj
+        except Exception:
+            continue
+    if best_obj is not None:
+        return best_obj
+
+    # 4) Último recurso: primeiro '{' até último '}' com limpeza de vírgula final
+    i1, i2 = texto.find("{"), texto.rfind("}")
+    if i1 != -1 and i2 > i1:
+        res = _tentar_parse(texto[i1 : i2 + 1])
+        if res is not None:
+            return res
     return {}
 
 
@@ -3603,6 +3651,26 @@ def _mapear_conservacao_texto_caixa(texto):
     return None
 
 
+def _recortar_pdf_paginas_formulario(pdf_bytes, max_paginas=4):
+    """Recorta apenas as primeiras páginas do PDF (onde ficam as fichas/tabelas CAIXA), descartando o relatório fotográfico."""
+    if not pdf_bytes:
+        return pdf_bytes, 0, 0
+    try:
+        from pypdf import PdfReader, PdfWriter
+        reader = PdfReader(io.BytesIO(pdf_bytes))
+        n_tot = len(reader.pages)
+        if n_tot <= max_paginas:
+            return pdf_bytes, n_tot, n_tot
+        writer = PdfWriter()
+        for i in range(max_paginas):
+            writer.add_page(reader.pages[i])
+        out_buf = io.BytesIO()
+        writer.write(out_buf)
+        return out_buf.getvalue(), max_paginas, n_tot
+    except Exception:
+        return pdf_bytes, 0, 0
+
+
 def _extrair_texto_pdf_completo(pdf_bytes, max_chars=35000):
     """Extrai texto puro do PDF (somente descrição textual, ignorando completamente fotos embutidas)."""
     if not pdf_bytes:
@@ -4739,8 +4807,6 @@ def extrair_dados_laudo_texto_primeiro(api_key, pdf_bytes):
         condomínio/empreendimento, lazer, portaria, posição solar, localização/infraestrutura e valores;
       - Combina parser determinístico CAIXA/SIOPI com Gemini em modo SOMENTE TEXTO.
     """
-    from google.genai import types
-
     txt_pdf = _extrair_texto_pdf_completo(pdf_bytes, max_chars=35000)
     pares_cx = _extrair_pares_caixa_pdf(pdf_bytes=pdf_bytes, txt_layout=txt_pdf)
     det = _extrair_campos_deterministico_laudo(txt_pdf, pares_caixa=pares_cx)
@@ -4771,7 +4837,11 @@ REGRAS CRÍTICAS (OBRIGATÓRIAS):
     - `Equipamentos da Unidade` vs `Empreendimento` (SIOPI/CAIXA): SEPARE RIGOROSAMENTE itens **PRIVATIVOS** da unidade (`piscina_privativa`, `churrasqueira_privativa`, `sauna_hidro_privativa`, `armarios_embutidos`, `ar_condicionado`, `aquecimento_solar`, `lareira`) de itens **COMUNS** do condomínio (`piscina_condominio`, `churrasqueira_condominio`, `sauna_hidro_condominio`, `salao_festas`, `playground`, `quadra_esportiva`, `portaria_guarita`, `tem_seguranca`, `gerador`, `rede_interna_gas`, `central_aquec_agua`, `pilotis`, `poco_artesiano`). Se a seção de equipamentos existir no laudo, marque `1` nos presentes e `0` nos ausentes!
     - `Características da Região` (SIOPI): extraia `padrao_edificacoes_regiao` (1–7), `infraestrutura_urbana` (1–5), `servicos_publicos_regiao` (1–5), `influencias_valorizantes`, `influencias_desvalorizantes`, `via_acesso` e `regiao_contexto_urbano`.
     - `Prédio`: `Nº de Pavimentos` do prédio em `pavimentos` (NÃO confunda com `Nº Pav. da Unidade`!), `Nº de Subsolos` em `subsolos`, `Nº de Elevadores` (`0`→`elevador=0`).
-    - `Idade Estimada (Anos)` em faixa (ex.: `> 5 <= 10`): calcule o ponto médio (`8`).
+    - `Idade Estimada (Anos)` em faixa (ex.: `> 5 <= 10` → `8`; `<= 5` ou `≤ 5` → `3`; `> 10 <= 15` → `13`): calcule o ponto médio inteiro!
+    - **MODELO CONTINGENCIAL CAIXA (Unidade Isolada / Condomínio de Casas):**
+      * `Terreno da Unidade` vs `Terreno do Empreendimento`: extraia SEMPRE a área e a testada do **`Terreno da Unidade`** (ex.: `150,00 m²` e `6,00 m`), NUNCA do `Terreno do Empreendimento` (`300,00 m²`)!
+      * `Áreas de Construção Totais`: extraia `Privativa Unidade` (ou `Privativa Unidade + Privativa Descontínua` quando for casa) em `area_privativa`, `Comuns` em `area_comum` e `Total Construída` em `area_total_comuns`.
+      * `Características da Região`: preencha também as listas exatas `usos_predominantes_regiao`, `infra_urbana_itens` e `servicos_publicos_itens` com os nomes dos itens marcados no laudo.
 
 Retorne SOMENTE um bloco JSON válido delimitado por ```json e ```:
 ```json
@@ -4850,6 +4920,9 @@ Retorne SOMENTE um bloco JSON válido delimitado por ```json e ```:
   "poco_artesiano": null,
   "padrao_edificacoes_regiao": null,
   "servicos_publicos_regiao": null,
+  "usos_predominantes_regiao": [],
+  "infra_urbana_itens": [],
+  "servicos_publicos_itens": [],
   "influencias_valorizantes": "",
   "influencias_desvalorizantes": "",
   "via_acesso": "",
@@ -4868,26 +4941,41 @@ Retorne SOMENTE um bloco JSON válido delimitado por ```json e ```:
 ```
 """
 
-    if api_key:
+    eh_pdf_imagem = len(txt_pdf.strip()) < 80
+    if not api_key and eh_pdf_imagem:
+        avisos.append(
+            "⚠️ **PDF escaneado / em imagem (0 caracteres de texto selecionável):** "
+            "para ler laudos no Modelo Contingencial CAIXA ou PDFs escaneados, configure a **Chave API Gemini** na barra lateral (ou conecte o Google Drive da empresa)."
+        )
+    elif api_key:
         try:
-            if len(txt_pdf.strip()) >= 80:
+            from google.genai import types
+            if not eh_pdf_imagem:
                 conteudos = [prompt_laudo_txt, f"=== TEXTO COMPLETO DO LAUDO ===\n{txt_pdf}"]
             else:
-                avisos.append("PDF escaneado (sem texto selecionável): aplicado OCR focado apenas na descrição escrita, ignorando fotos.")
+                pdf_form_bytes, n_env, n_orig = _recortar_pdf_paginas_formulario(pdf_bytes, max_paginas=4)
+                info_pags = f" (recortadas apenas as páginas 1–{n_env} de {n_orig}, descartando o relatório fotográfico)" if n_orig > n_env > 0 else ""
+                avisos.append(
+                    f"PDF em imagem / Modelo Contingencial (sem texto selecionável): aplicado OCR via IA focado estritamente nas tabelas do formulário{info_pags}."
+                )
                 conteudos = [
-                    prompt_laudo_txt + "\nATENÇÃO: Este PDF é escaneado. Leia APENAS os textos/tabelas/campos do formulário e IGNORE as fotografias.",
-                    types.Part.from_bytes(data=pdf_bytes, mime_type="application/pdf"),
+                    prompt_laudo_txt
+                    + "\nATENÇÃO: Este PDF é um formulário em imagem (Modelo Contingencial/escaneado). Leia TODOS os campos preenchidos nas tabelas das páginas 1 a 4 (Identificação, Endereço, Cidade, Bairro, CEP, Coordenadas, Região, Edificação, Padrão, Conservação, Idade, Vagas, Áreas, Divisão Interna, Equipamentos, Terreno da Unidade e Empreendimento) e IGNORE completamente fotografias.",
+                    types.Part.from_bytes(data=pdf_form_bytes, mime_type="application/pdf"),
                 ]
-            resp, _, _, _ = _chamar_gemini_inteligente(
+            resp, mod_lido, _, _ = _chamar_gemini_inteligente(
                 api_key=api_key,
                 contents=conteudos,
                 tipo_tarefa="profundo",
                 usar_web=False,
                 temperature=0.05,
             )
-            dados_ia = _extrair_json_bloco(getattr(resp, "text", "") or "") or {}
+            txt_ia_raw = getattr(resp, "text", "") or ""
+            dados_ia = _extrair_json_bloco(txt_ia_raw) or {}
+            if not dados_ia and eh_pdf_imagem:
+                avisos.append(f"⚠️ O modelo `{mod_lido}` respondeu sem JSON estruturado ao ler o PDF em imagem. Tente novamente ou troque o perfil Gemini na barra lateral.")
         except Exception as exc_ia:
-            avisos.append(f"Leitura via IA indisponível ({exc_ia}); aplicados os campos extraídos diretamente do texto do PDF.")
+            avisos.append(f"⚠️ Leitura via IA indisponível ({exc_ia}); aplicados apenas os campos extraídos localmente.")
 
     d = dict(dados_ia)
 
@@ -5058,6 +5146,10 @@ def aplicar_dados_extraidos_em_meta(dados_ia, meta):
         ("posicao_fisica", "posicao_fisica"),
         ("data_coleta", "data_coleta"),
         ("posicao_solar", "posicao_solar"),
+        ("influencias_valorizantes", "influencias_valorizantes"),
+        ("influencias_desvalorizantes", "influencias_desvalorizantes"),
+        ("via_acesso", "via_acesso"),
+        ("regiao_contexto_urbano", "regiao_contexto_urbano"),
     ]:
         val = str(dados_ia.get(k_src) or "").strip()
         if val and val.lower() not in ("null", "none", "nan"):
@@ -5160,6 +5252,73 @@ def aplicar_dados_extraidos_em_meta(dados_ia, meta):
     if v_fn_i and v_fn_i > 0:
         meta["valor_financiado"] = round(v_fn_i, 2)
         st.session_state["valor_financiado_txt"] = fmt_moeda_ptbr(v_fn_i).replace("R$ ", "")
+
+    # Se idade_aparente veio como faixa textual (ex.: "<= 5" ou "> 5 <= 10"), converte para ponto médio
+    if dados_ia.get("idade_aparente") is not None and isinstance(dados_ia.get("idade_aparente"), str):
+        id_p, _ = _parse_idade_estimada_texto(dados_ia.get("idade_aparente"))
+        if id_p is not None:
+            meta["idade_aparente"] = max(0, min(120, int(id_p)))
+
+    # Coerência de vagas: se o laudo informou total de vagas (ex.: 1 coberta, 0 descoberta) sem Livres/Presas,
+    # ajusta Livres = Total e Presas = 0 para não manter o padrão antigo (2 vagas)!
+    v_tot_ia = _parse_float_seguro(dados_ia.get("vagas"))
+    v_cob_ia = _parse_float_seguro(dados_ia.get("vagas_cobertas"))
+    v_des_ia = _parse_float_seguro(dados_ia.get("vagas_descobertas"))
+    if v_tot_ia is None and (v_cob_ia is not None or v_des_ia is not None):
+        v_tot_ia = (v_cob_ia or 0) + (v_des_ia or 0)
+        meta["vagas_total"] = max(0, min(20, int(round(v_tot_ia))))
+    if v_tot_ia is not None:
+        vt_int = max(0, min(20, int(round(v_tot_ia))))
+        if _parse_float_seguro(dados_ia.get("vagas_livres")) is None and _parse_float_seguro(dados_ia.get("vagas_presas")) is None:
+            meta["vagas_livres"] = vt_int
+            meta["vagas_presas"] = 0
+        if v_cob_ia is not None and v_des_ia is None:
+            meta["vagas_descobertas"] = max(0, vt_int - int(round(v_cob_ia)))
+        elif v_des_ia is not None and v_cob_ia is None:
+            meta["vagas_cobertas"] = max(0, vt_int - int(round(v_des_ia)))
+
+    # Listas SIOPI da Região (Usos Predominantes, Infra-Estrutura Urbana e Serviços Públicos)
+    def _casar_itens_siopi(raw_val, catalogo):
+        if not raw_val:
+            return []
+        if isinstance(raw_val, str):
+            toks = [t.strip() for t in re.split(r"[,;/]+", raw_val) if t.strip()]
+        elif isinstance(raw_val, (list, tuple, set)):
+            toks = [str(t).strip() for t in raw_val if str(t).strip()]
+        else:
+            return []
+        achados = []
+        for cat in catalogo:
+            cat_n = _norm_colname(cat)
+            for tk in toks:
+                tk_n = _norm_colname(tk)
+                if tk_n and (tk_n == cat_n or tk_n in cat_n or cat_n in tk_n):
+                    if cat not in achados:
+                        achados.append(cat)
+                    break
+        return achados
+
+    usos_m = _casar_itens_siopi(dados_ia.get("usos_predominantes_regiao"), SIOPI_USOS_PREDOMINANTES)
+    if usos_m:
+        meta["usos_predominantes_regiao"] = usos_m
+    inf_m = _casar_itens_siopi(dados_ia.get("infra_urbana_itens"), SIOPI_INFRA_URBANA_ITENS)
+    if inf_m:
+        meta["infra_urbana_itens"] = inf_m
+        n_im = len(inf_m)
+        meta["infraestrutura_urbana"] = 5 if n_im >= 7 else (4 if n_im >= 5 else (3 if n_im >= 3 else (2 if n_im >= 1 else 1)))
+    srv_m = _casar_itens_siopi(dados_ia.get("servicos_publicos_itens"), SIOPI_SERVICOS_PUBLICOS_ITENS)
+    if srv_m:
+        meta["servicos_publicos_itens"] = srv_m
+        n_sm = len(srv_m)
+        meta["servicos_publicos_regiao"] = 5 if n_sm >= 6 else (4 if n_sm >= 4 else (3 if n_sm >= 2 else (2 if n_sm >= 1 else 1)))
+
+    # Limpa caches de widgets com `key="e2_..."` no session_state para que a tela reflita 100% os dados lidos do PDF!
+    try:
+        for k_ss in list(st.session_state.keys()):
+            if str(k_ss).startswith(("e2_priv_", "e2_cond_", "e2_reg_")):
+                del st.session_state[k_ss]
+    except Exception:
+        pass
 
     return meta
 
@@ -13590,6 +13749,7 @@ elif st.session_state["etapa"] == 2:
                     dados_ia, avisos_rasc = extrair_dados_laudo_texto_primeiro(api_key=api_key, pdf_bytes=pdf_raw_av)
                     st.session_state["dados_rascunho_ia"] = dados_ia or {}
                     st.session_state["avisos_rascunho_ia"] = avisos_rasc
+                    st.session_state["tentou_ler_rascunho"] = True
                     st.session_state["modo_avaliando"] = "rascunho"
                     aplicar_dados_extraidos_em_meta(dados_ia, meta)
                     # Consulta automática de Renda IBGE nos KMLs salvos em _Ferramentas (se Drive conectado e renda ausente)
@@ -13641,6 +13801,13 @@ elif st.session_state["etapa"] == 2:
             st.info(f"🛡️ {av_r}")
         with st.expander("🔍 Ver JSON bruto extraído do texto do laudo", expanded=False):
             st.json(d_r)
+    elif st.session_state.get("tentou_ler_rascunho"):
+        st.error(
+            "❌ **Não foi possível extrair os campos do laudo rascunho.** "
+            "Verifique os avisos abaixo (em PDFs escaneados / Modelo Contingencial CAIXA, a Chave API Gemini precisa estar ativa na barra lateral)."
+        )
+        for av_r in (st.session_state.get("avisos_rascunho_ia") or []):
+            st.warning(av_r)
 
     if st.session_state["modo_avaliando"] is None:
         st.session_state["modo_avaliando"] = "manual"
